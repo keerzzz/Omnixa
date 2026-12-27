@@ -4,6 +4,7 @@
     "composite": false,
     "emitDeclarationOnly": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "rootDir": "..",
     "types": ["node", "bun"]
   },

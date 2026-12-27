@@ -1,4 +1,5 @@
 import { Predicate } from "effect"
+import type { Platform } from "@omnixa/app/desktop"
 import { createPackageWindow } from "./package-window"
 import type { Bridge, BridgeMessage, WebPanelPortTransfer } from "@omnixa/gui-extensions/sdk/bridge"
 import type { ExtensionFailure } from "../shared/ipc-rpc/extensions"
@@ -11,16 +12,15 @@ type Attachment = { stop?: () => void }
 
 function isWebPanelPortMeta(value: unknown): value is WebPanelPortMeta {
   return (
-    typeof value === "object" &&
-    value !== null &&
+    Predicate.isObjectOrArray(value) &&
     "mountID" in value &&
-    typeof value.mountID === "string" &&
+    Predicate.isString(value.mountID) &&
     "epoch" in value &&
-    typeof value.epoch === "number" &&
+    Predicate.isNumber(value.epoch) &&
     "entryUrl" in value &&
-    typeof value.entryUrl === "string" &&
+    Predicate.isString(value.entryUrl) &&
     "frameToken" in value &&
-    typeof value.frameToken === "string"
+    Predicate.isString(value.frameToken)
   )
 }
 
@@ -30,17 +30,23 @@ function createWebPanelBridgeClient(): NonNullable<Bridge["webPanels"]> {
 
   const ensurePortListener = () => {
     if (stopWindowListener) return
+
     const handler = (event: MessageEvent) => {
       if (event.source !== window) return
       const payload: unknown = event.data
-      if (typeof payload !== "object" || payload === null || !("channel" in payload)) return
+
+      if (!Predicate.isObjectOrArray(payload) || !("channel" in payload)) return
+
       if (payload.channel !== WebPanelPortChannel || !("meta" in payload)) return
+
       if (!isWebPanelPortMeta(payload.meta)) return
       const transferred = event.ports[0]
+
       if (!transferred) return
       const transfer: WebPanelPortTransfer = { ...payload.meta, port: transferred }
       portListeners.forEach((listener) => listener(transfer))
     }
+
     window.addEventListener("message", handler)
     stopWindowListener = () => {
       window.removeEventListener("message", handler)
@@ -64,6 +70,8 @@ function createWebPanelBridgeClient(): NonNullable<Bridge["webPanels"]> {
       manage(invoke("WebPanelPurgePreview", { extensionId, contentDigest })),
     purgeStorage: (input) => manage(invoke("WebPanelPurgeStorage", input)),
     mount: (extensionId, target) => manage(invoke("WebPanelMount", { extensionId, target })),
+    managementStatus: (extensionId, target) => manage(invoke("WebPanelManagementStatus", { extensionId, target })),
+    managementMount: (extensionId, target) => manage(invoke("WebPanelManagementMount", { extensionId, target })),
     updateTarget: (mountID, target) => manage(invoke("WebPanelUpdateTarget", { mountID, target })),
     setHidden: (mountID, hidden) => manage(invoke("WebPanelSetHidden", { mountID, hidden })),
     reportMountFailure: (input) => manage(invoke("WebPanelReportMountFailure", input)),
@@ -105,8 +113,10 @@ function createWebPanelBridgeClient(): NonNullable<Bridge["webPanels"]> {
     onPort(listener) {
       portListeners.add(listener)
       ensurePortListener()
+
       return () => {
         portListeners.delete(listener)
+
         if (portListeners.size === 0) stopWindowListener?.()
       }
     },
@@ -114,12 +124,14 @@ function createWebPanelBridgeClient(): NonNullable<Bridge["webPanels"]> {
 }
 
 /** The renderer end of the GUI extension bridge; main hosts every Ipc, embed, and archive. */
-export function createExtensionBridge(): Bridge {
+export function createExtensionBridge(): NonNullable<Platform["extensions"]> {
   const webPanels = createWebPanelBridgeClient()
   const listeners = new Set<(message: BridgeMessage) => void>()
+
   const packageWindow = createPackageWindow({
     confirmWindow: (input) => manage(invoke("ExtensionPackageWindowConfirm", input)),
   })
+
   const dispatch = (message: BridgeMessage) => listeners.forEach((listener) => listener(message))
   const attached: Attachment = {}
   // MenubarItem contributions change through events; a window that starts listening late asks once.
@@ -135,9 +147,8 @@ export function createExtensionBridge(): Bridge {
         dispatch({ type: "available", ipc: event.ipc, available: event.available }),
       ),
       listen("ExtensionsChanged", (event) => dispatch({ type: "extensions", list: event.list })),
-      listen(
-        "PackageComposerRevoked",
-        (event) => void packageWindow.revoke(event.instance, event.directory, event.packageID, event.digest),
+      listen("PackageComposerRevoked", (event) =>
+        packageWindow.revoke(event.instance, event.directory, event.packageID, event.digest),
       ),
       listen("ExtensionMenubarItemsChanged", (event) => {
         menubar.revision++
@@ -180,6 +191,9 @@ export function createExtensionBridge(): Bridge {
       initial: window.electron.extensions,
       list: () => invoke("ExtensionList"),
       connection: () => manage(invoke("ExtensionPackageConnection")),
+      target: (input) => manage(invoke("ExtensionPackageTarget", input)),
+      storageList: (input) => manage(invoke("ExtensionPackageStorageList", input)),
+      changeStorage: (input) => manage(invoke("ExtensionPackageStorageChange", input)),
       onPackage: (listener) => packageWindow.onPackage(listener),
       onPackageRevoked: (listener) =>
         listen("PackageComposerRevoked", (event) =>
@@ -188,6 +202,7 @@ export function createExtensionBridge(): Bridge {
       managePackage: (input) =>
         packageWindow.run(input, () => {
           const operation = input.operation
+
           return manage(
             invoke("ExtensionPackageManage", {
               ...input,

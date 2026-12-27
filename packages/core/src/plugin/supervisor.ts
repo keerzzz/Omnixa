@@ -1,7 +1,7 @@
 export * as PluginSupervisor from "./supervisor.js"
 
 import { Event } from "@omnixa/schema/config"
-import { Cause, Effect, Layer, Queue, Stream } from "effect"
+import { Cause, Effect, Layer, Queue, Stream, Struct } from "effect"
 import path from "path"
 import { Config } from "../config.js"
 import { ConfigPluginSource } from "../config/plugin/source.js"
@@ -187,23 +187,24 @@ const layer = Layer.effectDiscard(
           })
           continue
         }
-        const loaded = yield* modules
-          .load({ type: "add", target: entry.entryPath, options: {} }, { install: false })
-          .pipe(
-            Effect.catchCause((cause) => {
-              const error = Cause.squash(cause)
-              return Effect.logWarning("failed to load managed server package", {
-                package: entry.id,
-                serverID: entry.serverID,
-                cause,
-              }).pipe(
-                Effect.as({
-                  error:
-                    error instanceof PluginModule.LoadError ? error.message : "Managed server package failed to load",
-                }),
-              )
-            }),
-          )
+        // Resolve the host adapter before the module loader. An isolated entry must never be imported by Core.
+        const loaded = entry.isolated
+          ? { id: entry.serverID, isolated: entry.isolated, source: pluginSource(entry.entryPath) }
+          : yield* modules.load({ type: "add", target: entry.entryPath, options: {} }, { install: false }).pipe(
+              Effect.catchCause((cause) => {
+                const error = Cause.squash(cause)
+                return Effect.logWarning("failed to load managed server package", {
+                  package: entry.id,
+                  serverID: entry.serverID,
+                  cause,
+                }).pipe(
+                  Effect.as({
+                    error:
+                      error instanceof PluginModule.LoadError ? error.message : "Managed server package failed to load",
+                  }),
+                )
+              }),
+            )
         if ("blocked" in loaded) {
           managedPendingStates.set(entry.id, {
             id: entry.id,
@@ -241,6 +242,7 @@ const layer = Layer.effectDiscard(
             id: entry.id,
             version: entry.version,
             digest: entry.digest,
+            ...(entry.managementRpc ? { managementRpc: entry.managementRpc } : {}),
             current: entry.current,
           },
         })
@@ -258,7 +260,7 @@ const layer = Layer.effectDiscard(
       const apply = (resolved: typeof immediate) =>
         registry.activate(
           resolved.plugins.map((plugin) => (plugin.source ? { ...plugin, source: source(plugin.source) } : plugin)),
-          resolved.failures.map((failure) => ({ ...failure, source: source(failure.source) })),
+          resolved.failures.map((failure) => Struct.assign(failure, { source: source(failure.source) })),
         )
       yield* apply(immediate)
       const resolved = immediate.pending.length
@@ -266,7 +268,7 @@ const layer = Layer.effectDiscard(
         : immediate
       if (resolved !== immediate) yield* apply(resolved)
       const activeList = yield* registry.list()
-      const nextManagedStates: LocalPackage.ServerPackageState[] = []
+      const nextManagedStates: ManagedPackages.Status[] = []
       for (const entry of managedEntries) {
         const predetermined = managedPendingStates.get(entry.id)
         if (predetermined) {
@@ -281,33 +283,42 @@ const layer = Layer.effectDiscard(
           origin !== undefined &&
           origin.id === entry.id &&
           origin.digest === entry.digest &&
-          origin.current() &&
-          entry.current()
+          origin.current === entry.current
         if (matchesOrigin) {
-          const rpcReady = entry.managementRpc
-            ? yield* rpc.hasManagedRegistration(entry.managementRpc, {
-                packageID: entry.id,
-                digest: entry.digest,
-                pluginID: entry.serverID,
-                activationGeneration: activeInfo.generation,
-              })
-            : true
-          if (rpcReady) {
+          const state = {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            activationGeneration: activeInfo.generation,
+            unavailable: activeInfo.unavailable,
+          }
+          if (!entry.managementRpc) {
+            nextManagedStates.push({ ...state, status: "active" })
+            continue
+          }
+          const snapshot = yield* rpc.recordManagedRegistration(entry.managementRpc, {
+            packageID: entry.id,
+            digest: entry.digest,
+            pluginID: entry.serverID,
+            activationGeneration: activeInfo.generation,
+          })
+          if (snapshot === "changed" || snapshot === "missing") {
             nextManagedStates.push({
-              id: entry.id,
-              serverID: entry.serverID,
-              digest: entry.digest,
-              activationGeneration: activeInfo.generation,
-              status: "active",
+              ...state,
+              status: "failed",
+              error:
+                snapshot === "changed"
+                  ? "management_registration_changed: " + entry.managementRpc
+                  : "Declared management RPC is not registered by active managed plugin: " + entry.managementRpc,
             })
             continue
           }
           nextManagedStates.push({
-            id: entry.id,
-            serverID: entry.serverID,
-            digest: entry.digest,
-            status: "failed",
-            error: `Declared management RPC is not registered by active managed plugin: ${entry.managementRpc}`,
+            ...state,
+            status: "active",
+            managementRpc: snapshot.rpcID,
+            registrationID: snapshot.registrationID,
+            methods: snapshot.methods,
           })
           continue
         }
@@ -327,7 +338,7 @@ const layer = Layer.effectDiscard(
           error: conflictReason,
         })
       }
-      managedPackages.setStatuses(nextManagedStates)
+      managedPackages.setStatuses(nextManagedStates, managedEntries)
       running = resolved.packages
       const targets = new Set(
         [...resolved.plugins, ...resolved.failures].flatMap((plugin) =>
@@ -368,6 +379,12 @@ const layer = Layer.effectDiscard(
     yield* watch(managedPackages.changes())
     yield* watch(modules.changes())
     yield* watch(managed.changes())
+    // A managed package's declared management RPC registration changing in place must be re-evaluated.
+    yield* watch(
+      rpc.changes.pipe(
+        Stream.filter((change) => managedPackages.list().some((entry) => entry.managementRpc === change.rpcID)),
+      ),
+    )
     yield* watch(Stream.fromEffectRepeat(Effect.sleep("24 hours")))
     yield* watch(bus.subscribe([Event.Updated, SdkPlugins.Updated]))
     yield* watch(

@@ -1943,6 +1943,70 @@ describe("P3 model groups through the original runner", () => {
     }),
   )
 
+  for (const replace of [false, true]) {
+    groupIt.effect(
+      replace
+        ? "rejects a replaced fallback generation before retry"
+        : "binds a fallback to its own managed generation through a retry",
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* setupGroup()
+          const integrations = yield* Integration.Service
+          const activate = (activationGeneration: string) =>
+            integrations
+              .transform((editor) => {
+                editor.runtime(Integration.ID.make(groupB.providerID), [
+                  {
+                    info: {
+                      type: "credential",
+                      id: Credential.ID.make("isolated_backup"),
+                      label: "Backup",
+                      method: "external",
+                    },
+                    methodID: Integration.MethodID.make("test"),
+                    providerID: groupB.providerID,
+                    activationGeneration,
+                    current: () => true,
+                    baseURL: "https://fixture.invalid/v1",
+                  },
+                ])
+              })
+              .pipe(Effect.andThen(integrations.reload()))
+          yield* activate("backup-generation")
+          yield* fixture.admit("Retry the backup")
+          const s = fixture.s
+          yield* s.llm.push(
+            Stream.fail(new AIError({ reason: new AuthenticationError({ message: "Account A rejected" }) })),
+            Stream.fail(rateLimited()),
+            TestLLM.text("Done", "backup-retry"),
+          )
+          const scheduled = yield* subscribeRetries(s)
+          const run = yield* s.resume.pipe(Effect.forkChild)
+          yield* Queue.take(scheduled)
+          yield* TestClock.adjust(RETRY_GAPS_MAX[0])
+          yield* Effect.raceFirst(Queue.take(scheduled), Fiber.join(run))
+          if (replace) yield* activate("replacement-generation")
+          yield* TestClock.adjust(RETRY_GAPS_MAX[1])
+          if (replace) {
+            expect(yield* Fiber.join(run).pipe(Effect.result)).toMatchObject({
+              _tag: "Failure",
+              failure: { _tag: "Session.StepFailedError", error: { type: "model.managed-generation-changed" } },
+            })
+            expect(s.requests.map((request) => String(request.model.id))).toEqual(["api-a", "api-b"])
+            return
+          }
+          yield* Fiber.join(run)
+          expect(s.requests.map((request) => String(request.model.id))).toEqual(["api-a", "api-b", "api-b"])
+          const message = requireAssistant(yield* s.context)
+          expect(message.attempts?.map((attempt) => attempt.connection)).toMatchObject([
+            { type: "credential" },
+            { type: "credential", id: "isolated_backup" },
+            { type: "credential", id: "isolated_backup" },
+          ])
+        }),
+    )
+  }
+
   groupIt.effect(
     "keeps fallback B across following tool Steps and retains physical catalog and account identities",
     () =>

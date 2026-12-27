@@ -4,7 +4,7 @@ import { Authorization } from "@omnixa/protocol/middleware/authorization"
 export { Authorization } from "@omnixa/protocol/middleware/authorization"
 import { hasPtyConnectTicketURL } from "@omnixa/protocol/groups/pty"
 import { hasPersistentPtyConnectTicketURL } from "@omnixa/protocol/groups/persistent-pty"
-import { isPairingConnectURL } from "@omnixa/protocol/groups/server"
+import { isLocalPackageBindingURL, isPairingConnectURL } from "@omnixa/protocol/groups/server"
 import { Effect, Layer, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -78,10 +78,16 @@ export const authorizationLayer = Layer.effect(
     return Authorization.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        // Ticketed PTY connects (browsers cannot set headers on WebSocket upgrades) and pairing links
-        // skip credential checks here; their handlers consume and validate the ticket or code.
+        // Ticketed PTY connects (browsers cannot set headers on WebSocket upgrades), pairing links, and the
+        // read-only binding view skip ordinary credential checks here; their handlers validate the ticket,
+        // pairing code, or independent management read proof.
         const url = new URL(request.url, "http://localhost")
-        if (hasPtyConnectTicketURL(url) || hasPersistentPtyConnectTicketURL(url) || isPairingConnectURL(url))
+        if (
+          hasPtyConnectTicketURL(url) ||
+          hasPersistentPtyConnectTicketURL(url) ||
+          isPairingConnectURL(url) ||
+          isLocalPackageBindingURL(url)
+        )
           return yield* effect
         if (yield* authorizedRequest(request, config)) return yield* effect
         if (challengeRequest(request))

@@ -11494,7 +11494,7 @@ export type ServerLocalPackageInput = {
             readonly digest: string
             readonly name: string
             readonly capabilities: ReadonlyArray<string>
-            readonly management?: { readonly page: string; readonly rpc: string }
+            readonly management?: { readonly rpc: string; readonly page?: string }
             readonly origin?:
               | { readonly kind: "archive" }
               | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -11513,7 +11513,7 @@ export type ServerLocalPackageInput = {
             readonly digest: string
             readonly name: string
             readonly capabilities: ReadonlyArray<string>
-            readonly management?: { readonly page: string; readonly rpc: string }
+            readonly management?: { readonly rpc: string; readonly page?: string }
             readonly origin?:
               | { readonly kind: "archive" }
               | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -11532,7 +11532,7 @@ export type ServerLocalPackageInput = {
             readonly digest: string
             readonly name: string
             readonly capabilities: ReadonlyArray<string>
-            readonly management?: { readonly page: string; readonly rpc: string }
+            readonly management?: { readonly rpc: string; readonly page?: string }
             readonly origin?:
               | { readonly kind: "archive" }
               | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -11575,7 +11575,7 @@ export type ServerLocalPackageOutput = {
       digest: string
       name: string
       capabilities: Array<string>
-      management?: { page: string; rpc: string }
+      management?: { rpc: string; page?: string }
       origin?:
         | { kind: "archive" }
         | { kind: "directory"; builtFromSource: boolean }
@@ -11594,7 +11594,7 @@ export type ServerLocalPackageOutput = {
       digest: string
       name: string
       capabilities: Array<string>
-      management?: { page: string; rpc: string }
+      management?: { rpc: string; page?: string }
       origin?:
         | { kind: "archive" }
         | { kind: "directory"; builtFromSource: boolean }
@@ -11613,7 +11613,7 @@ export type ServerLocalPackageOutput = {
       digest: string
       name: string
       capabilities: Array<string>
-      management?: { page: string; rpc: string }
+      management?: { rpc: string; page?: string }
       origin?:
         | { kind: "archive" }
         | { kind: "directory"; builtFromSource: boolean }
@@ -11634,6 +11634,88 @@ export type ServerLocalPackageOutput = {
     serverID: string
     digest: string
     activationGeneration?: string
+    registrationID?: string
+    managementRpc?: string
+    methods?: Array<string>
+    status: "active" | "failed" | "policy_blocked"
+    error?: string
+  }>
+}
+
+export type ServerLocalPackageBindingInput = { readonly directory: string; readonly instance: string }
+
+export type ServerLocalPackageBindingOutput = {
+  instance: string
+  location: LocationPublicInfo
+  packages: Array<{
+    selected: {
+      id: string
+      version: string
+      digest: string
+      name: string
+      capabilities: Array<string>
+      management?: { rpc: string; page?: string }
+      origin?:
+        | { kind: "archive" }
+        | { kind: "directory"; builtFromSource: boolean }
+        | {
+            kind: "git"
+            repository: string
+            ref: string
+            commit: string
+            objectFormat?: "sha1" | "sha256"
+            builtFromSource: boolean
+          }
+    }
+    candidate?: {
+      id: string
+      version: string
+      digest: string
+      name: string
+      capabilities: Array<string>
+      management?: { rpc: string; page?: string }
+      origin?:
+        | { kind: "archive" }
+        | { kind: "directory"; builtFromSource: boolean }
+        | {
+            kind: "git"
+            repository: string
+            ref: string
+            commit: string
+            objectFormat?: "sha1" | "sha256"
+            builtFromSource: boolean
+          }
+    }
+    recovery?: {
+      id: string
+      version: string
+      digest: string
+      name: string
+      capabilities: Array<string>
+      management?: { rpc: string; page?: string }
+      origin?:
+        | { kind: "archive" }
+        | { kind: "directory"; builtFromSource: boolean }
+        | {
+            kind: "git"
+            repository: string
+            ref: string
+            commit: string
+            objectFormat?: "sha1" | "sha256"
+            builtFromSource: boolean
+          }
+    }
+    enabled: boolean
+  }>
+  active?: Array<string>
+  serverPackages?: Array<{
+    id: string
+    serverID: string
+    digest: string
+    activationGeneration?: string
+    registrationID?: string
+    managementRpc?: string
+    methods?: Array<string>
     status: "active" | "failed" | "policy_blocked"
     error?: string
   }>

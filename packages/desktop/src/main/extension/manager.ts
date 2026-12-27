@@ -130,6 +130,7 @@ export function createManager(
       }
       return {
         manifest,
+        origin: { kind: "archive" },
         installedVersion: previous?.manifest?.version,
         unclassified: archive.unclassified,
         issues: archive.issues,

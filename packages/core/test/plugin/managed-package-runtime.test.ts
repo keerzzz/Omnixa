@@ -25,6 +25,41 @@ const WriteRpc = Rpc.define({
   },
 })
 
+it.live("an isolated setup failure stays failed across registry reordering until an explicit new revision", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    let launches = 0
+    const entry: Plugin.Generation = {
+      id: "isolated.server",
+      revision: "initial",
+      managedPackage: { id: "isolated.pkg", version: "1", digest: "a".repeat(64), current: () => true },
+      isolated: {
+        entry: "server.mjs",
+        signal: new AbortController().signal,
+        capabilities: [],
+        files: [],
+        host: {
+          policy: { packages: [] },
+          async resources() {
+            launches++
+            throw new Error("private resource detail")
+          },
+        },
+      },
+    }
+    yield* plugins.activate([entry])
+    expect(launches).toBe(1)
+    expect(yield* plugins.activeManaged(entry.id)).toBeUndefined()
+    expect((yield* plugins.list())[0]?.state).toEqual({ status: "failed", error: "server_isolation_unavailable" })
+    const healthy = { id: "other", revision: "1", effect: () => Effect.void }
+    yield* plugins.activate([healthy, entry])
+    expect(launches).toBe(1)
+    expect(yield* plugins.activationGeneration(entry.id)).toBeUndefined()
+    yield* plugins.activate([healthy, { ...entry, revision: "explicit-retry" }])
+    expect(launches).toBe(2)
+  }),
+)
+
 it.effect(
   "R2: verifies activation generation, package digest, and registrant atomically on the selected RPC entry",
   () =>

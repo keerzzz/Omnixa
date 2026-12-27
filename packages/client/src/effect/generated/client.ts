@@ -8,6 +8,8 @@ import type {
   ServerInfoOutput,
   ServerLocalPackageInput,
   ServerLocalPackageOutput,
+  ServerLocalPackageBindingInput,
+  ServerLocalPackageBindingOutput,
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
@@ -923,6 +925,14 @@ const EndpointServerLocalPackage = (raw: RawClient["server.server"]) => (input: 
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointServerLocalPackageBinding =
+  (raw: RawClient["server.server"]) => (input: ServerLocalPackageBindingInput) =>
+    preserveEffect<ServerLocalPackageBindingOutput>()(
+      raw["server.localPackageBinding"]({
+        payload: { directory: input["directory"], instance: input["instance"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointServerPair = (raw: RawClient["server.server"]) => () =>
   preserveEffect<ServerPairOutput>()(raw["server.pair"]({}).pipe(Effect.mapError(mapClientError)))
 
@@ -934,6 +944,7 @@ const EndpointServerConnect = (raw: RawClient["server.server"]) => (input: Serve
 const adaptGroupServer = (raw: RawClient["server.server"]) => ({
   info: EndpointServerInfo(raw),
   localPackage: EndpointServerLocalPackage(raw),
+  localPackageBinding: EndpointServerLocalPackageBinding(raw),
   pair: EndpointServerPair(raw),
   connect: EndpointServerConnect(raw),
 })

@@ -2,7 +2,7 @@ export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@omnixa/ai"
 import { and, desc, eq, sql } from "drizzle-orm"
-import { Cause, Effect, Exit, FiberMap, Layer, Schema } from "effect"
+import { Cause, Effect, Exit, FiberMap, Layer, Schema, Struct } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
@@ -517,6 +517,7 @@ const layer = Layer.effect(
       const logicalStepID = turn.logicalStepID ?? assistantMessageID
       const retry = yield* SessionRunnerRetry.make(bus, sessionID)
       let initial: SessionContext.Loaded | undefined = first
+      let activationGeneration = first.model.activationGeneration
       let recoverOverflow = true
       let recoverContinuation = true
       let boundary: SessionStep.Boundary = {}
@@ -539,6 +540,13 @@ const layer = Layer.effect(
               : false
           const loaded =
             (appended || correctionAppended) && selected ? yield* reloadMemoryContext(observed, selected) : observed
+          if (transition !== "initial" && activationGeneration !== loaded.model.activationGeneration)
+            return yield* new StepFailedError({
+              error: {
+                type: "model.managed-generation-changed",
+                message: "The managed model changed during this request. Select the model again to continue.",
+              },
+            })
           initial = undefined
           const compacted = yield* compaction.compact({ reason: "auto", context: compactionContext(loaded) })
           if (compacted.status === "failed") return yield* new StepFailedError({ error: compacted.error })
@@ -614,13 +622,10 @@ const layer = Layer.effect(
                     loaded.model.binding !== undefined &&
                     SessionRunnerModel.fallbackEligible(cause, loaded.model.binding.behavior.strategy)
                       ? yield* context
-                          .resolveModel(
-                            { ...current, agent: loaded.agent.id },
-                            {
-                              binding: loaded.model.binding,
-                              advance: { from: loaded.model, cause },
-                            },
-                          )
+                          .resolveModel(Struct.assign(current, { agent: loaded.agent.id }), {
+                            binding: loaded.model.binding,
+                            advance: { from: loaded.model, cause },
+                          })
                           .pipe(
                             Effect.catchTag("ModelGroup.Unavailable", (error) =>
                               error.reason === "no-candidates" &&
@@ -653,6 +658,8 @@ const layer = Layer.effect(
                     })
                   if (decision.retry) {
                     turn.binding = binding
+                    // Only a deliberate fallback selects a new activation. Retries stay pinned to that choice.
+                    if (next !== undefined) activationGeneration = next.activationGeneration
                     transition = outputStarted ? "continuation" : next === undefined ? "retry" : "fallback"
                     reason = SessionStep.failureDetails(cause)
                   }
@@ -678,13 +685,10 @@ const layer = Layer.effect(
             .pipe(PluginHooks.withSnapshot(loaded.tools.hooks))
           const completed = yield* SessionStep.Outcome.$match(outcome, {
             Reprepare: Effect.fnUntraced(function* () {
-              turn.binding = (yield* context.resolveModel(
-                { ...loaded.session, agent: loaded.agent.id },
-                {
-                  binding: loaded.model.binding,
-                  reprepare: true,
-                },
-              )).binding
+              turn.binding = (yield* context.resolveModel(Struct.assign(loaded.session, { agent: loaded.agent.id }), {
+                binding: loaded.model.binding,
+                reprepare: true,
+              })).binding
             }),
             Completed: (outcome) => Effect.succeed(outcome.needsContinuation),
             Retry: (outcome) =>

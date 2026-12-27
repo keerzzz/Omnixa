@@ -29,7 +29,7 @@ import { AbsolutePath } from "@omnixa/core/schema"
 import { Money } from "@omnixa/schema/money"
 import { Skill } from "@omnixa/schema/skill"
 import { Shell } from "@omnixa/schema/shell"
-import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { DateTime, Effect, Fiber, Layer, Schema, Stream, Struct } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 
@@ -201,10 +201,10 @@ it.effect("auto compaction estimates current content against the buffered prompt
           ToolDefinition.make({ name: "read", description: "Read files", inputSchema: { type: "object" } }),
         ],
         catalog: [
-          {
-            ...ToolDefinition.make({ name: "read", description: "Read files", inputSchema: { type: "object" } }),
-            placement: "direct" as const,
-          },
+          Struct.assign(
+            ToolDefinition.make({ name: "read", description: "Read files", inputSchema: { type: "object" } }),
+            { placement: "direct" as const },
+          ),
         ],
         execute: () => Effect.die("unused"),
       },
@@ -284,7 +284,7 @@ it.effect("auto compaction estimates current content against the buffered prompt
     ] as const) {
       const selected = {
         ...grown,
-        model: { ...grown.model, capabilities: { ...grown.model.capabilities, input: modalities } },
+        model: { ...grown.model, capabilities: Struct.assign(grown.model.capabilities, { input: modalities }) },
       }
       expect(SessionCompaction.estimateContext({ ...selected, messages: [...messages, user] })).toBe(tokens)
       expect(SessionCompaction.estimateContext({ ...selected, messages: [user] })).toBe(fallback + 20)
@@ -300,6 +300,16 @@ it.effect("auto compaction estimates current content against the buffered prompt
       time: { created: 0, completed: 0 },
     })
     expect(yield* due({ ...grown, messages: [checkpoint] })).toBe(false)
+    const update = SessionMessage.System.make({
+      id: SessionMessage.ID.create(),
+      type: "system",
+      text: "Updated project instructions",
+      time: { created: DateTime.makeUnsafe(1) },
+    })
+
+    // An instruction update after the checkpoint adds no conversation to summarize.
+    expect(yield* due({ ...grown, messages: [checkpoint, update] })).toBe(false)
+    expect(yield* due({ ...grown, messages: [checkpoint, update, user] })).toBe(true)
   }),
 )
 

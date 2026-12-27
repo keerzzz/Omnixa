@@ -118,6 +118,28 @@ describe("web UI", () => {
       const session = yield* Effect.promise(() =>
         client.session.create({ location: { directory: root }, mode: "chat" }),
       )
+      const tasksURL = new URL(`/session/${session.id}/task`, origin)
+      tasksURL.searchParams.set("directory", root)
+      const signedOutTasks = yield* Effect.promise(() => fetch(tasksURL))
+      expect(signedOutTasks.status).toBe(401)
+      expect(signedOutTasks.headers.get("content-type")).toContain("application/json")
+      yield* Effect.promise(() => signedOutTasks.arrayBuffer())
+
+      const tasks = yield* Effect.promise(() =>
+        fetch(tasksURL, { headers: { authorization: `Basic ${btoa("omnixa:secret")}` } }),
+      )
+      expect(tasks.status).toBe(200)
+      expect(tasks.headers.get("content-type")).toContain("application/json")
+      expect(yield* Effect.promise(() => tasks.json())).toEqual([])
+
+      tasksURL.searchParams.set("directory", path.dirname(root))
+      const otherProject = yield* Effect.promise(() =>
+        fetch(tasksURL, { headers: { authorization: `Basic ${btoa("omnixa:secret")}` } }),
+      )
+      expect(otherProject.status).toBe(404)
+      expect(otherProject.headers.get("content-type")).toContain("application/json")
+      yield* Effect.promise(() => otherProject.arrayBuffer())
+
       const candidate = {
         name: "desktop-route-check",
         description: "Check the managed server asset route.",

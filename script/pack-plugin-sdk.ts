@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 const root = path.resolve(import.meta.dir, "..")
-const packages = ["schema", "protocol", "util", "ai", "client", "plugin", "gui-extensions", "ui"] as const
+const packages = ["schema", "protocol", "util", "ai", "client", "theme", "plugin", "gui-extensions", "ui"] as const
 type SdkPackage = (typeof packages)[number]
 
 type JsonRecord = Record<string, unknown>
@@ -180,7 +180,8 @@ async function main() {
         `packages/${dirName}/package.json`,
       )
       const name = String(raw.name)
-      const version = String(raw.version ?? rootVersion)
+      const version = raw.version ?? rootVersion
+      if (typeof version !== "string") throw new Error("Invalid package version for " + name)
       const slug = name.replace(/^@/, "").replaceAll("/", "-")
       const tarballName = `${slug}-${version}.tgz`
       const tarballPath = path.join(outDir, tarballName)
@@ -210,6 +211,7 @@ async function main() {
           ? {
               "./sdk": "./src/sdk/index.ts",
               "./sdk/bridge": "./src/sdk/bridge.ts",
+              "./sdk/web-panel": "./src/sdk/web-panel.ts",
               "./sdk/main": "./src/sdk/main.ts",
             }
           : dirName === "ui"

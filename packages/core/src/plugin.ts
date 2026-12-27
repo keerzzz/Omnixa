@@ -7,6 +7,9 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import type { PersistentPty } from "./persistent-pty.js"
 import { Cause, Context, Effect, Exit, Latch, Layer, Logger, Queue, References, Scope, Semaphore } from "effect"
 import { Bus } from "./bus.js"
+import { Database } from "./database/database.js"
+import { Integration } from "./integration.js"
+import { PluginHooks } from "./plugin/hooks.js"
 import { App } from "./app.js"
 import { CompositionDigest } from "./composition/digest.js"
 import { PluginHost } from "./plugin/host.js"
@@ -44,21 +47,31 @@ const layer = Layer.effect(
     const list = Effect.fn("Plugin.list")(function* () {
       return inventory
     })
+    const currentActivation = (pluginID: string) => {
+      const activation = active.get(Plugin.ID.make(pluginID))?.activation
+      if (closed || !activation || activation.failure || activation.disposed) return undefined
+      if (!generationCurrent(activation.plugin)) return undefined
+      return activation
+    }
     const activationGeneration = Effect.fn("Plugin.activationGeneration")(function* (pluginID: string) {
-      const slot = active.get(Plugin.ID.make(pluginID))
-      if (!slot?.activation || slot.activation.failure || slot.activation.disposed) return undefined
-      return slot.activation.generation
+      return currentActivation(pluginID)?.generation
     })
     const activeManaged = Effect.fn("Plugin.activeManaged")(function* (pluginID: string) {
-      const slot = active.get(Plugin.ID.make(pluginID))
-      if (!slot?.activation || slot.activation.failure || slot.activation.disposed) return undefined
+      const activation = currentActivation(pluginID)
+      if (!activation) return
       return {
-        generation: slot.activation.generation,
-        managedPackage: slot.activation.plugin.managedPackage,
+        generation: activation.generation,
+        managedPackage: activation.plugin.managedPackage,
+        unavailable: () =>
+          activation.failure?.error ??
+          (currentActivation(pluginID) === activation ? undefined : "Managed server plugin is not active"),
       }
     })
     // Service handles belong to this layer, not the context that later calls activate().
     const host = yield* PluginHost.make({ list })
+    const database = yield* Database.Service
+    const integration = yield* Integration.Service
+    const hooks = yield* PluginHooks.Service
     const load = Effect.fnUntraced(function* (plugin: Generation) {
       const activation: Activation = {
         plugin,
@@ -82,9 +95,13 @@ const layer = Layer.effect(
             })
           : undefined)
       const inherit = yield* State.inherit()
-      const grouped = State.group((failure, refresh) => {
+      const report = (failure: State.Failure, refresh: Effect.Effect<void>) => {
+        if (activation.failure || activation.disposed || closed) return
         activation.failure = {
-          error: `Plugin disabled after ${failure.state}.transform failed. Check server logs for details.`,
+          error:
+            failure.state === "isolated"
+              ? "server_isolation_unavailable"
+              : `Plugin disabled after ${failure.state}.transform failed. Check server logs for details.`,
           ref: `err_${crypto.randomUUID().slice(0, 8)}`,
         }
         Queue.offerUnsafe(pendingFailures, {
@@ -95,18 +112,30 @@ const layer = Layer.effect(
           ref: activation.failure.ref,
           release: holdUnsafe(),
         })
-      })
+      }
+      const grouped = State.group(report)
       const rpcOwner = {
         pluginID: plugin.id,
         activationGeneration: activation.generation,
         managedPackage: plugin.managedPackage,
-        active: () =>
-          !closed &&
-          !activation.disposed &&
-          !activation.failure &&
-          (plugin.managedPackage ? plugin.managedPackage.current() : true),
+        active: () => !closed && !activation.disposed && !activation.failure && generationCurrent(plugin),
       }
-      const exit = yield* Effect.suspend(() => plugin.effect(host.forPlugin(plugin.id, producer, rpcOwner))).pipe(
+      const setup = Effect.gen(function* () {
+        const context = host.forPlugin(plugin.id, producer, rpcOwner)
+        if (!("isolated" in plugin)) {
+          yield* plugin.effect(context)
+          return
+        }
+        const { IsolatedRuntime } = yield* Effect.promise(() => import("./plugin/isolated-runtime.js"))
+        activation.isolatedClosed = yield* IsolatedRuntime.activate(plugin.isolated, context, rpcOwner, (reason) =>
+          report({ state: "isolated", cause: reason }, Effect.void),
+        ).pipe(
+          Effect.provideService(Database.Service, database),
+          Effect.provideService(Integration.Service, integration),
+          Effect.provideService(PluginHooks.Service, hooks),
+        )
+      })
+      const exit = yield* setup.pipe(
         grouped,
         inherit,
         Effect.updateContext((context: Context.Context<never>) =>
@@ -126,7 +155,7 @@ const layer = Layer.effect(
         "plugin.id": plugin.id,
         cause: exit.cause,
       })
-      return { error: Cause.pretty(exit.cause) } as const
+      return { error: "isolated" in plugin ? "server_isolation_unavailable" : Cause.pretty(exit.cause) } as const
     })
 
     const activate = Effect.fn("Plugin.activate")(function* (
@@ -174,15 +203,31 @@ const layer = Layer.effect(
                     ([id, slot]) =>
                       Effect.gen(function* () {
                         active.delete(id)
-                        if (slot.activation && !slot.activation.failure)
-                          yield* Scope.close(slot.activation.scope, Exit.void)
+                        const activation = slot.activation
+                        if (!activation || activation.failure) return
+                        const cleanup = Scope.close(activation.scope, Exit.void)
+                        // Keep the old Scope alive for admitted work without holding the activation lock.
+                        // The withdrawal signal has already fenced new dispatch and started bounded drain.
+                        const retired = activation.isolatedClosed
+                        if (retired && "isolated" in activation.plugin && activation.plugin.isolated.signal.aborted) {
+                          yield* Effect.promise(() => retired).pipe(
+                            Effect.ensuring(cleanup),
+                            Effect.forkIn(scope, { startImmediately: true }),
+                          )
+                          return
+                        }
+                        yield* cleanup
                       }),
                     { discard: true },
                   )
                   for (const definition of definitions.slice(prefix)) {
                     const slot = previous.get(definition.id)
                     // Reordering healthy registrations does not authorize retrying a failed revision.
-                    if (slot?.activation?.failure && slot.plugin.revision === definition.revision) {
+                    if (
+                      slot &&
+                      slot.plugin.revision === definition.revision &&
+                      (slot.activation?.failure || (!slot.activation && "isolated" in slot.plugin))
+                    ) {
                       active.set(definition.id, { ...slot, plugin: definition })
                       continue
                     }
@@ -197,7 +242,7 @@ const layer = Layer.effect(
                     active.set(definition.id, { plugin: definition, error: result.error })
 
                     const fallback = slot?.activation
-                    if (!fallback || fallback.failure) continue
+                    if (!fallback || fallback.failure || !generationCurrent(fallback.plugin)) continue
                     const restored = yield* load(fallback.plugin)
                     if (restored.activation !== undefined) {
                       active.set(definition.id, {
@@ -225,7 +270,7 @@ const layer = Layer.effect(
     yield* Queue.take(pendingFailures).pipe(
       Effect.flatMap((item) =>
         Effect.gen(function* () {
-          yield* Effect.logWarning("disabled plugin after transform failure", {
+          yield* Effect.logWarning("disabled plugin after activation failure", {
             "plugin.id": item.plugin.id,
             state: item.failure.state,
             ref: item.ref,
@@ -316,6 +361,7 @@ type Activation = {
   readonly plugin: Generation
   readonly scope: Scope.Closeable
   readonly generation: string
+  isolatedClosed?: Promise<unknown>
   disposed: boolean
   failure?: { readonly error: string; readonly ref: string }
 }
@@ -327,6 +373,11 @@ type PendingFailure = {
   readonly refresh: Effect.Effect<void>
   readonly ref: string
   readonly release: Effect.Effect<void>
+}
+
+function generationCurrent(plugin: Generation) {
+  if ("isolated" in plugin && plugin.isolated.signal.aborted) return false
+  return plugin.managedPackage ? plugin.managedPackage.current() : true
 }
 
 function slotInfo(slot: Slot): Plugin.Info {
@@ -343,5 +394,5 @@ export const node: LayerNode.Provider<Service, PersistentPty.UnavailableError, t
   Node.makeLocationNode({
     service: Service,
     layer,
-    deps: [PluginHost.requirements],
+    deps: [PluginHost.requirements, Database.node],
   })

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog } from "electron"
-import { Effect } from "effect"
+import { Effect, Struct } from "effect"
 import {
   buildDirectoryArchive,
   fetchGitArchive,
@@ -11,6 +11,7 @@ import { VERSION } from "../constants"
 import { ExtensionError, extensionFailure } from "../extension/error"
 import type { ExtensionHost } from "../extension/host"
 import { Extensions } from "../extension"
+import { BackgroundService } from "../service/background-service"
 import { IpcPortHandoff } from "../ipc-transport"
 import { isRendererUrl } from "../windows/scheme"
 import { sender, type RpcContext } from "./context"
@@ -19,6 +20,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
   Effect.gen(function* () {
     const handoff = yield* IpcPortHandoff
     const extensions = yield* Extensions.Service
+    const background = yield* BackgroundService.Service
 
     // Ipcs scope state and events by the calling app window.
     const caller = (context: RpcContext) => {
@@ -46,22 +48,77 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
     const documents = async (context: RpcContext) => {
       caller(context)
       const { packageDialog } = await import("../extension/package-dialog")
-      return packageDialog(await extensions.host(), () => ({ window: caller(context), port: context.client.id }))
+
+      return packageDialog(
+        await extensions.host(),
+        () => ({ window: caller(context), port: context.client.id }),
+        (...args) => extensions.webPanels.revokePackage(...args),
+      )
     }
-    const sourceFailure = (error: unknown) => {
+
+    const sourceFailure: typeof extensionFailure = (error) => {
       if (error instanceof SourceError)
         return extensionFailure(new ExtensionError(error.code, { message: error.message }))
+
       return extensionFailure(error)
     }
+
     const failed = () => extensionFailure(new ExtensionError("failed"))
+
     return ExtensionRpcs.of({
       ExtensionPackageConnection: (_, context) =>
         Effect.tryPromise({
           try: async () => {
             caller(context)
-            if (process.env.OMNIXA_PACKAGE_PILOT === undefined) return null
+
+            if (process.env.OMNIXA_PACKAGE_PILOT === undefined) {
+              const { ordinaryConnection } = await import("../extension/package-dialog")
+              const result = await ordinaryConnection()
+              caller(context)
+
+              return result
+            }
+
             const { packageChannel } = await import("../service/package-sidecar")
+
             return packageChannel()?.connection() ?? null
+          },
+          catch: failed,
+        }),
+      ExtensionPackageTarget: (input, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            caller(context)
+
+            if (process.env.OMNIXA_PACKAGE_PILOT !== undefined) throw new ExtensionError("unavailable")
+            const { ordinaryTarget } = await import("../extension/package-dialog")
+
+            return ordinaryTarget(
+              input,
+              () => ({ window: caller(context), port: context.client.id }),
+              () => Effect.runPromise(background.reconnect.pipe(Effect.asVoid)),
+              (...args) => extensions.webPanels.revokePackage(...args),
+            )
+          },
+          catch: failed,
+        }),
+      ExtensionPackageStorageList: (input, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (process.env.OMNIXA_PACKAGE_PILOT !== undefined) throw new ExtensionError("unavailable")
+            const manager = await documents(context)
+
+            return manager.storageList(input)
+          },
+          catch: failed,
+        }),
+      ExtensionPackageStorageChange: (input, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (process.env.OMNIXA_PACKAGE_PILOT !== undefined) throw new ExtensionError("unavailable")
+            const manager = await documents(context)
+
+            return manager.changeStorage(input)
           },
           catch: failed,
         }),
@@ -73,9 +130,12 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
                 operation.sourceDirectory.directory,
                 operation.sourceDirectory.sourceDigest,
               )
+
               if (!unchanged) throw new ExtensionError("contentChanged")
             }
+
             const dialogManager = await documents(context)
+
             return dialogManager.run({ ...target, ...operation })
           },
           catch: (error) => (error instanceof ExtensionError ? extensionFailure(error) : failed()),
@@ -84,6 +144,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.tryPromise({
           try: async () => {
             const dialogManager = await documents(context)
+
             return dialogManager.confirmWindow(input)
           },
           catch: (error) => (error instanceof ExtensionError ? extensionFailure(error) : failed()),
@@ -92,6 +153,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.tryPromise({
           try: async () => {
             const dialog = await documents(context)
+
             return dialog.save(input)
           },
           catch: failed,
@@ -115,6 +177,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.tryPromise({
           try: () => {
             caller(context)
+
             return extensions.host().then((host) => host.preview(source))
           },
           catch: extensionFailure,
@@ -124,18 +187,23 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
           try: async (signal) => {
             const winId = caller(context)
             let selected = directory
+
             if (!selected) {
               const win = BrowserWindow.fromId(winId)
+
               if (!win) throw new ExtensionError("unavailable")
               const picked = await dialog.showOpenDialog(win, { properties: ["openDirectory"] })
+
               if (picked.canceled || !picked.filePaths[0]) return null
               selected = picked.filePaths[0]
             }
+
             const built = await buildDirectoryArchive(selected, { signal, hostVersion: VERSION })
             const host = await extensions.host()
             const checked = await host.preview(built.bytes)
+
             return {
-              preview: { ...checked, origin: built.preview.origin, sourceDigest: built.sourceDigest },
+              preview: Struct.assign(checked, { origin: built.preview.origin, sourceDigest: built.sourceDigest }),
               source: new Uint8Array(built.bytes),
             }
           },
@@ -148,8 +216,9 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
             const built = await fetchGitArchive(repository, ref, { signal, hostVersion: VERSION })
             const host = await extensions.host()
             const checked = await host.preview(built.bytes)
+
             return {
-              preview: { ...checked, origin: built.preview.origin, sourceDigest: built.sourceDigest },
+              preview: Struct.assign(checked, { origin: built.preview.origin, sourceDigest: built.sourceDigest }),
               source: new Uint8Array(built.bytes),
             }
           },
@@ -161,11 +230,13 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       ExtensionInstall: ({ source }) => manage((host) => host.install(source)),
       ExtensionRemove: ({ id }) => manage((host) => host.remove(id)),
       ExtensionSource: ({ id }) => manage((host) => host.source(id)),
-      // Isolated Web Panel (omnixa.gui-extension/2) handlers: packaged builds stay fail-closed inside webPanels.
+      // Isolated Web Panel (omnixa.gui-extension/2) handlers: admitted in packaged builds after native confirmation;
+      // legacy `/1` manager and any Electron `main` path remain blocked by their own hosts.
       WebPanelPreview: ({ source }, context) =>
         Effect.tryPromise({
           try: () => {
             caller(context)
+
             return extensions.webPanels.preview(source)
           },
           catch: extensionFailure,
@@ -173,6 +244,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       WebPanelList: (_, context) =>
         Effect.sync(() => {
           caller(context)
+
           return extensions.webPanels.list()
         }),
       WebPanelInstall: ({ directory, source }, context) =>
@@ -194,6 +266,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.tryPromise({
           try: () => {
             caller(context)
+
             return extensions.webPanels.disable(extensionId)
           },
           catch: extensionFailure,
@@ -202,6 +275,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.tryPromise({
           try: () => {
             caller(context)
+
             return extensions.webPanels.revoke(extensionId, contentDigest)
           },
           catch: extensionFailure,
@@ -210,6 +284,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.tryPromise({
           try: () => {
             caller(context)
+
             return extensions.webPanels.remove(extensionId, contentDigest)
           },
           catch: extensionFailure,
@@ -223,6 +298,7 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         Effect.try({
           try: () => {
             caller(context)
+
             return extensions.webPanels.previewPurgeStorage(extensionId, contentDigest)
           },
           catch: extensionFailure,
@@ -235,6 +311,16 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       WebPanelMount: ({ extensionId, target }, context) =>
         Effect.try({
           try: () => extensions.webPanels.mount(caller(context), extensionId, target),
+          catch: extensionFailure,
+        }),
+      WebPanelManagementStatus: ({ extensionId, target }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.managementStatus(caller(context), extensionId, target),
+          catch: extensionFailure,
+        }),
+      WebPanelManagementMount: ({ extensionId, target }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.mountManagement(caller(context), extensionId, target),
           catch: extensionFailure,
         }),
       WebPanelUpdateTarget: ({ mountID, target }, context) =>

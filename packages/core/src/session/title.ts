@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 import { LLMClient, LLMEvent, Message, SystemPart } from "@omnixa/ai"
 import type { Agent } from "@omnixa/schema/agent"
 import { Context, DateTime, Effect, Layer, Stream } from "effect"
+import { PluginHooks } from "../plugin/hooks.js"
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
@@ -93,17 +94,21 @@ export const layer = Layer.effect(
         .beforeAttempt({ sessionID: input.session.id, kind: "auxiliary" })
         .pipe(Effect.orDie)
       let goalUsage: SessionUsage.Recorded | undefined
-      yield* llm.stream(prepared.request, prepared.options).pipe(
-        Stream.runForEach((event) => {
-          if (LLMEvent.is.providerError(event)) failed = true
-          if (LLMEvent.is.textDelta(event)) chunks.push(event.text)
-          if (LLMEvent.is.stepFinish(event)) {
-            const step = SessionUsage.record(event.usage, input.model.cost)
-            usage = usage ? SessionUsage.add(usage, step) : step
-            if (event.usage !== undefined) goalUsage = goalUsage ? SessionUsage.add(goalUsage, step) : step
-          }
-          return Effect.void
-        }),
+      yield* Effect.suspend(() =>
+        llm.stream(prepared.request, prepared.options).pipe(
+          Stream.runForEach((event) => {
+            if (LLMEvent.is.providerError(event)) failed = true
+            if (LLMEvent.is.textDelta(event)) chunks.push(event.text)
+            if (LLMEvent.is.stepFinish(event)) {
+              const step = SessionUsage.record(event.usage, input.model.cost)
+              usage = usage ? SessionUsage.add(usage, step) : step
+              if (event.usage !== undefined) goalUsage = goalUsage ? SessionUsage.add(goalUsage, step) : step
+            }
+            return Effect.void
+          }),
+        ),
+      ).pipe(
+        PluginHooks.withAttempt(prepared.hooks, input.session.id, input.model.ref.providerID, input.model.connection),
         Effect.catchTag("AI.Error", () =>
           Effect.sync(() => {
             failed = true

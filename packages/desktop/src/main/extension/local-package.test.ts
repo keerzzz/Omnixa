@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { DatabaseSync } from "node:sqlite"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createHash, randomUUID } from "node:crypto"
@@ -10,17 +10,25 @@ import { Location } from "@omnixa/schema/location"
 import type { LocalPackage } from "@omnixa/schema/local-package"
 import { inspectArchive } from "@omnixa/plugin/package-archive"
 import { PackageStore } from "@omnixa/plugin/package-store"
+import { PackageDatabase } from "@omnixa/plugin/package-database"
+import type { LifecycleCommand } from "@omnixa/plugin/package-lifecycle"
 import { createPackageManager, PackageRefusal } from "./local-package"
 
 const decode = Schema.decodeUnknownSync(Location.PublicInfo)
+
 const target = decode({
   directory: "/approved/a",
   project: { id: "p", directory: "/approved", canonical: "/approved" },
 })
+
 const other = decode({ ...target, directory: "/approved/b" })
+
 const channel = { instance: randomUUID(), server: "http://127.0.0.1:4111" }
+
 const caller = { window: 1, port: 2 }
+
 const file = "skills/notes/SKILL.md"
+
 async function pack(version: string, body = "Read notes.") {
   const manifest = {
     schema: "omnixa.local-package/1",
@@ -31,16 +39,19 @@ async function pack(version: string, body = "Read notes.") {
     assets: [{ kind: "skill", path: file }],
     capabilities: ["asset.skill"],
   }
+
   const writer = new ZipWriter(new Uint8ArrayWriter())
   await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
   await writer.add(file, new TextReader(`---\nname: notes\n---\n${body}`))
   const source = await writer.close()
+
   return { id: manifest.id, version, digest: createHash("sha256").update(source).digest("hex"), source }
 }
 
 function pair(database: DatabaseSync, approvedDigest?: string) {
   const desktop = new PackageStore(database, "test", approvedDigest)
   const remote = new PackageStore(new DatabaseSync(":memory:"), "test", approvedDigest)
+
   const state = {
     caller,
     channel: { ...channel, approvedDigest },
@@ -53,10 +64,12 @@ function pair(database: DatabaseSync, approvedDigest?: string) {
     active: new Set<string>(),
     duringConfirm: () => {},
   }
+
   const manager = createPackageManager({
     store: desktop,
     async preview(bytes) {
       const archive = await inspectArchive(bytes, "preview")
+
       return { ...archive, files: [] }
     },
     current: () => state.channel,
@@ -66,28 +79,38 @@ function pair(database: DatabaseSync, approvedDigest?: string) {
     },
     confirm: async () => {
       state.duringConfirm()
+
       return state.confirm
     },
     async request(input) {
       const location = input.directory === target.directory ? target : other
+
       if (input.command) {
         state.calls++
+
         if (state.refused) throw new PackageRefusal()
+
         if (state.fail) throw new Error("offline")
         const content = input.source ? Buffer.from(input.source, "base64") : undefined
         const plan = await remote.prepare(location, input.command, content)
         plan.commit()
+
         if (input.command.action !== "install") {
           state.active.clear()
+
           if (plan.after?.enabled) state.active.add(plan.after.selected.digest)
         }
+
         if (state.lost) throw new Error("lost")
       }
+
       return { instance: channel.instance, location, packages: remote.list(location), active: [...state.active] }
     },
   })
+
   const run = (input: LocalPackage.Action, directory = target.directory) =>
     manager.run({ directory, ...channel, ...input })
+
   return { state, desktop, remote, run }
 }
 
@@ -98,13 +121,16 @@ test("documents install disabled, stage, switch, restore, survive cold start and
   const { run, desktop, remote } = pair(db)
   const a = await pack("1")
   const b = await pack("2")
+
   const change = (action: LocalPackage.Verb, item = a) => ({
     action,
     id: item.id,
     version: item.version,
     digest: item.digest,
   })
+
   const install = { action: "install" as const, ...a }
+
   try {
     await run(install)
     await run(install)
@@ -143,13 +169,18 @@ test("documents install disabled, stage, switch, restore, survive cold start and
 
 test("a canceled, stale-window or switched connection confirmation never registers a file", async () => {
   const a = await pack("1")
+
   for (const issue of ["cancel", "port", "window", "server"]) {
     const db = new DatabaseSync(":memory:")
     const { state, run, desktop } = pair(db)
     const request = run({ action: "install", ...a })
+
     if (issue === "cancel") state.confirm = false
+
     if (issue === "port") state.caller = { ...caller, port: 33 }
+
     if (issue === "window") state.caller = { ...caller, window: 22 }
+
     if (issue === "server") state.channel = { ...state.channel, instance: randomUUID() }
     await expect(request).rejects.toThrow()
     expect(desktop.list(target)).toEqual([])
@@ -165,6 +196,7 @@ test("losing the second receipt keeps an explicit pending operation across reope
   state.fail = true
   await expect(run({ ...a, action: "install" })).rejects.toThrow("offline")
   expect(new PackageStore(db, "test").pending(target)).toMatchObject([{ action: "install", digest: a.digest }])
+  expect(desktop.pending(target)[0].confirmed).toBeGreaterThan(0)
   expect(remote.list(target)).toEqual([])
   state.fail = false
   expect((await run({ action: "list" })).pending).toHaveLength(1)
@@ -194,8 +226,10 @@ test("corrupt installed bytes cannot block disable or removal, even after changi
 test("refusal restores the old selection and a lost receipt is reconciled without sending the write twice", async () => {
   const db = new DatabaseSync(":memory:")
   const { run, desktop, remote, state } = pair(db)
+
   const a = await pack("1"),
     b = await pack("2")
+
   await run({ ...a, action: "install" })
   await run({ ...b, action: "install" })
   const select = { ...desktop.list(target)[0].candidate!, action: "switch" as const }
@@ -245,6 +279,7 @@ test("replacing the originating IPC port during the native dialog cancels withou
   state.duringConfirm = () => {
     state.caller = { ...caller, port: 99 }
   }
+
   await expect(run({ ...(await pack("1")), action: "install" })).rejects.toThrow("connectionChanged")
   expect(desktop.list(target)).toEqual([])
   expect(desktop.pending(target)).toEqual([])
@@ -267,6 +302,7 @@ test("concurrent submissions for the same package cannot both write", async () =
 
 async function composer() {
   const agent = "---\nkind: agent\nname: reader\ndescription: Read\n---\nRead the notes."
+
   const profile = `kind: custom-profile
 name: Notes
 description: Read
@@ -280,6 +316,7 @@ agents: []
 bindings: {}
 presentation: native
 requestedCapabilities: []`
+
   const manifest = {
     schema: "omnixa.local-package/1",
     id: "notes.review",
@@ -309,6 +346,7 @@ requestedCapabilities: []`
       ],
     },
   }
+
   const writer = new ZipWriter(new Uint8ArrayWriter())
   const code = 'throw new Error("The desktop manager must not execute this")'
   await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
@@ -317,6 +355,7 @@ requestedCapabilities: []`
   await writer.add(manifest.assets[1].path, new TextReader(profile))
   const source = await writer.close()
   const item = { id: manifest.id, version: manifest.version, digest: createHash("sha256").update(source).digest("hex") }
+
   return { code, source, item }
 }
 
@@ -389,6 +428,7 @@ for (const action of ["enable", "install"] as const) {
       const db = new DatabaseSync(":memory:")
       const { run, state, desktop, remote } = pair(db, item.digest)
       const install = { ...item, source, action: "install" as const }
+
       if (action === "enable") await run(install)
       state[failure] = true
       await expect(run(action === "enable" ? { ...item, action } : install)).rejects.toThrow()
@@ -431,10 +471,12 @@ test("switch and restore on an enabled package keep pending when backend is not 
   let backendActivates = true
   const revoked: Array<{ instance: string; directory: string; packageID?: string }> = []
   const active = new Set<string>()
+
   const manager = createPackageManager({
     store: desktop,
     async preview(bytes) {
       const archive = await inspectArchive(bytes, "preview")
+
       return { ...archive, files: [] }
     },
     current: () => channel,
@@ -448,23 +490,29 @@ test("switch and restore on an enabled package keep pending when backend is not 
         const content = input.source ? Buffer.from(input.source, "base64") : undefined
         const plan = await remote.prepare(target, input.command, content)
         plan.commit()
+
         if (input.command.action !== "install") {
           active.clear()
+
           if (plan.after?.enabled && backendActivates) active.add(plan.after.selected.digest)
         }
       }
+
       return { instance: channel.instance, location: target, packages: remote.list(target), active: [...active] }
     },
   })
+
   const run = (input: LocalPackage.Action) => manager.run({ directory: target.directory, ...channel, ...input })
   const a = await pack("1")
   const b = await pack("2")
+
   const op = (action: LocalPackage.Verb, item: typeof a) => ({
     action,
     id: item.id,
     version: item.version,
     digest: item.digest,
   })
+
   await run({ ...a, action: "install" })
   await run(op("enable", a))
   await run({ ...b, action: "install" })
@@ -496,6 +544,7 @@ test("switch and restore on an enabled package keep pending when backend is not 
 test("two-phase window confirmation keeps pending on receiver failure, survives cold start, rejects late acks, and supports restore/disable", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "omnixa-pkg-2phase-"))
   const dbPath = path.join(root, "desktop.sqlite")
+
   const makeWinPkg = async (version: string) => {
     const manifest = {
       schema: "omnixa.local-package/1",
@@ -510,19 +559,23 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
       server: { id: "demo.srv", entry: "server.js", imports: ["@omnixa/plugin"] },
       management: { page: "demo.page", rpc: "demo.rpc" },
     }
+
     const writer = new ZipWriter(new Uint8ArrayWriter())
     await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
     await writer.add("panel.cjs", new TextReader(`module.exports = { default() {} }`))
     await writer.add("server.js", new TextReader(`export default {}`))
     const source = await writer.close()
+
     return { id: manifest.id, version, digest: createHash("sha256").update(source).digest("hex"), source }
   }
+
   const a = await makeWinPkg("1.0.0")
   const b = await makeWinPkg("2.0.0")
   const c = await makeWinPkg("3.0.0")
   const allowed = [a.digest, b.digest, c.digest]
   const db = new DatabaseSync(dbPath)
   const remoteDb = new DatabaseSync(":memory:")
+
   try {
     let currentAllowed: readonly string[] | undefined = allowed
     let currentCaller = caller
@@ -535,6 +588,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
 
     const createMgr = (storeDb: DatabaseSync) => {
       const store = new PackageStore(storeDb, "test", allowed)
+
       return {
         store,
         mgr: createPackageManager({
@@ -552,10 +606,12 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
           request: async (input) => {
             if (input.command) {
               serverCalls++
+
               if (failServer) throw new Error("server_offline")
               const content = input.source ? Buffer.from(input.source, "base64") : undefined
               const plan = await remote.prepare(target, input.command, content)
               plan.commit()
+
               if (input.command.action !== "install") {
                 serverState = plan.after?.enabled
                   ? [
@@ -570,6 +626,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
                   : []
               }
             }
+
             return {
               instance: channel.instance,
               location: target,
@@ -602,6 +659,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
       attempt: enableA.entry!.attempt!,
       ok: true,
     })
+
     expect(ackA).toEqual({ ok: true, pending: [] })
 
     // Stage B and switch A -> B.
@@ -625,6 +683,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
       ok: false,
       error: "renderer_threw",
     })
+
     expect(failAck.ok).toBe(false)
     expect(failAck.pending).toMatchObject([
       { action: "switch", digest: b.digest, phase: "window", error: "renderer_threw" },
@@ -633,6 +692,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
     // Cold restart (new DB handle + new caller port): pending persists with error.
     db.close()
     const coldDb = new DatabaseSync(dbPath)
+
     try {
       currentCaller = { window: 2, port: 19 }
       const second = createMgr(coldDb)
@@ -650,6 +710,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
         attempt: switchB.entry!.attempt!,
         ok: true,
       })
+
       expect(lateAck.ok).toBe(false)
       expect(lateAck.pending).toHaveLength(1)
 
@@ -718,11 +779,13 @@ async function packDual(version: string, tag: string) {
     server: { id: "demo.server", entry: "server.js", imports: ["@omnixa/plugin"] },
     management: { page: "demo.page", rpc: "demo.rpc" },
   }
+
   const writer = new ZipWriter(new Uint8ArrayWriter())
   await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
   await writer.add("panel.cjs", new TextReader(`module.exports = { default() { return "${tag}" } }`))
   await writer.add("server.js", new TextReader(`export default {}`))
   const source = await writer.close()
+
   return { id: manifest.id, version, digest: createHash("sha256").update(source).digest("hex"), source }
 }
 
@@ -730,6 +793,7 @@ test("P1-A: second window attaches to healthy project without reselecting backen
   const root = await mkdtemp(path.join(tmpdir(), "omnixa-p1a-"))
   const localDb = new DatabaseSync(":memory:")
   const remoteDb = new DatabaseSync(":memory:")
+
   try {
     const pkg = await packDual("1.0.0", "window-pair")
     const local = new PackageStore(localDb, "test", [pkg.digest])
@@ -743,22 +807,27 @@ test("P1-A: second window attaches to healthy project without reselecting backen
     const request = async (input: LocalPackage.Request): Promise<LocalPackage.Inventory> => {
       if (input.command) {
         writeActions.push(input.command.action)
+
         const plan = await remote.prepare(
           target,
           input.command,
           input.source ? Buffer.from(input.source, "base64") : undefined,
         )
+
         plan.commit()
+
         if (input.command.action === "enable") {
           backendActive = true
           activationCount += 1
           generation = `act-${activationCount}`
         }
+
         if (input.command.action === "disable" || input.command.action === "remove") {
           backendActive = false
           generation = undefined
         }
       }
+
       return {
         instance: channel.instance,
         location: target,
@@ -787,7 +856,9 @@ test("P1-A: second window attaches to healthy project without reselecting backen
         confirm: async () => true,
         request,
       })
+
       const run = (action: LocalPackage.Action) => mgr.run({ directory: target.directory, ...channel, ...action })
+
       return { mgr, run }
     }
 
@@ -797,6 +868,7 @@ test("P1-A: second window attaches to healthy project without reselecting backen
     await w1.run({ action: "install", ...pkg })
     const w1Enable = await w1.run({ action: "enable", id: pkg.id, version: pkg.version, digest: pkg.digest })
     expect(w1Enable.entry?.activationGeneration).toBe("act-1")
+
     const w1Ack = await w1.mgr.confirmWindow({
       ...channel,
       directory: target.directory,
@@ -808,6 +880,7 @@ test("P1-A: second window attaches to healthy project without reselecting backen
       attempt: w1Enable.entry!.attempt!,
       ok: true,
     })
+
     expect(w1Ack).toEqual({ ok: true, pending: [] })
     expect(activationCount).toBe(1)
     writeActions.length = 0
@@ -821,6 +894,7 @@ test("P1-A: second window attaches to healthy project without reselecting backen
     expect(activationCount).toBe(1)
     expect(w2Enable.pending).toEqual([])
     expect(w2Enable.entry?.activationGeneration).toBe("act-1")
+
     const w2Ack = await w2.mgr.confirmWindow({
       ...channel,
       directory: target.directory,
@@ -832,6 +906,7 @@ test("P1-A: second window attaches to healthy project without reselecting backen
       attempt: w2Enable.entry!.attempt!,
       ok: true,
     })
+
     expect(w2Ack).toEqual({ ok: true, pending: [] })
     expect(activationCount).toBe(1)
 
@@ -858,6 +933,7 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
   const root = await mkdtemp(path.join(tmpdir(), "omnixa-p1b-"))
   const localDb = new DatabaseSync(":memory:")
   const remoteDb = new DatabaseSync(":memory:")
+
   try {
     const pkg = await packDual("1.0.0", "stale-ack")
     const local = new PackageStore(localDb, "test", [pkg.digest])
@@ -873,9 +949,12 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
           input.command,
           input.source ? Buffer.from(input.source, "base64") : undefined,
         )
+
         plan.commit()
+
         if (input.command.action === "enable") active = true
       }
+
       return {
         instance: channel.instance,
         location: target,
@@ -903,6 +982,7 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
       confirm: async () => true,
       request,
     })
+
     const run = (action: LocalPackage.Action) => mgr.run({ directory: target.directory, ...channel, ...action })
 
     await run({ action: "install", ...pkg })
@@ -924,6 +1004,7 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
       attempt: attempt1.entry!.attempt!,
       ok: true,
     })
+
     expect(staleOk.ok).toBe(false)
     expect(staleOk.pending).toHaveLength(1)
 
@@ -940,11 +1021,13 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
       ok: false,
       error: "old_attempt_error",
     })
+
     expect(staleFail.ok).toBe(false)
     expect(staleFail.pending[0]?.error).toBeUndefined()
 
     // Backend changes generation BEFORE attempt2 confirms -> rejected with activation_changed, pending preserved!
     generation = "act-gen-2"
+
     const changedAck = await mgr.confirmWindow({
       ...channel,
       directory: target.directory,
@@ -956,12 +1039,14 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
       attempt: attempt2.entry!.attempt!,
       ok: true,
     })
+
     expect(changedAck.ok).toBe(false)
     expect(changedAck.pending).toMatchObject([{ phase: "window", error: "activation_changed" }])
 
     // Fresh attempt observes act-gen-2 and completes cleanly!
     const attempt3 = await run({ action: "enable", id: pkg.id, version: pkg.version, digest: pkg.digest })
     expect(attempt3.entry?.activationGeneration).toBe("act-gen-2")
+
     const freshAck = await mgr.confirmWindow({
       ...channel,
       directory: target.directory,
@@ -973,6 +1058,7 @@ test("P1-B: stale attempt ack, stale failure, and backend generation change befo
       attempt: attempt3.entry!.attempt!,
       ok: true,
     })
+
     expect(freshAck).toEqual({ ok: true, pending: [] })
   } finally {
     localDb.close()
@@ -985,6 +1071,7 @@ test("P2-E: window-only command package activates and confirms without waiting f
   const root = await mkdtemp(path.join(tmpdir(), "omnixa-p2e-"))
   const localDb = new DatabaseSync(":memory:")
   const remoteDb = new DatabaseSync(":memory:")
+
   try {
     const manifest = {
       schema: "omnixa.local-package/1",
@@ -997,6 +1084,7 @@ test("P2-E: window-only command package activates and confirms without waiting f
       renderer: "renderer.cjs",
       imports: { renderer: ["@omnixa/gui-extensions/sdk"] },
     }
+
     const writer = new ZipWriter(new Uint8ArrayWriter())
     await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
     await writer.add("renderer.cjs", new TextReader("exports.default = function () {}\n"))
@@ -1013,8 +1101,10 @@ test("P2-E: window-only command package activates and confirms without waiting f
           input.command,
           input.source ? Buffer.from(input.source, "base64") : undefined,
         )
+
         plan.commit()
       }
+
       // Server inventory naturally has active: [] for a window-only package with no assets/server!
       return { instance: channel.instance, location: target, packages: remote.list(target), active: [] }
     }
@@ -1027,12 +1117,14 @@ test("P2-E: window-only command package activates and confirms without waiting f
       confirm: async () => true,
       request,
     })
+
     const run = (action: LocalPackage.Action) => mgr.run({ directory: target.directory, ...channel, ...action })
 
     await run({ action: "install", id: manifest.id, version: manifest.version, digest, source: bytes })
     const enabled = await run({ action: "enable", id: manifest.id, version: manifest.version, digest })
     expect(enabled.entry?.id).toBe(manifest.id)
     expect(enabled.pending).toMatchObject([{ phase: "window", id: manifest.id }])
+
     const ack = await mgr.confirmWindow({
       ...channel,
       directory: target.directory,
@@ -1044,6 +1136,7 @@ test("P2-E: window-only command package activates and confirms without waiting f
       attempt: enabled.entry!.attempt!,
       ok: true,
     })
+
     expect(ack).toEqual({ ok: true, pending: [] })
   } finally {
     localDb.close()
@@ -1056,6 +1149,7 @@ test("shared attempts store preserves window confirmation across separate IPC ma
   const root = await mkdtemp(path.join(tmpdir(), "omnixa-shared-attempts-"))
   const localDb = new DatabaseSync(":memory:")
   const remoteDb = new DatabaseSync(":memory:")
+
   try {
     const pkg = await packDual("1.0.0", "shared-attempts")
     const local = new PackageStore(localDb, "test", [pkg.digest])
@@ -1070,10 +1164,13 @@ test("shared attempts store preserves window confirmation across separate IPC ma
           input.command,
           input.source ? Buffer.from(input.source, "base64") : undefined,
         )
+
         plan.commit()
       }
+
       const list = remote.list(target)
       const isEnabled = list.some((row) => row.selected.digest === pkg.digest && row.enabled)
+
       return {
         instance: channel.instance,
         location: target,
@@ -1106,6 +1203,7 @@ test("shared attempts store preserves window confirmation across separate IPC ma
 
     // IPC call #1: install
     await makeManager().run({ directory: target.directory, ...channel, action: "install", ...pkg })
+
     // IPC call #2: enable (new manager instance sharing attempts map)
     const enabled = await makeManager().run({
       directory: target.directory,
@@ -1115,7 +1213,9 @@ test("shared attempts store preserves window confirmation across separate IPC ma
       version: pkg.version,
       digest: pkg.digest,
     })
+
     expect(enabled.entry?.attempt).toBeTruthy()
+
     // IPC call #3: confirmWindow (another new manager instance sharing attempts map)
     const ack = await makeManager().confirmWindow({
       ...channel,
@@ -1128,10 +1228,513 @@ test("shared attempts store preserves window confirmation across separate IPC ma
       attempt: enabled.entry!.attempt!,
       ok: true,
     })
+
     expect(ack).toEqual({ ok: true, pending: [] })
   } finally {
     localDb.close()
     remoteDb.close()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+async function ordinaryPair(storage?: Parameters<typeof createPackageManager>[0]["storage"]) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "omnixa-ordinary-package-")))
+  const directory = path.join(root, "project")
+  await mkdir(directory)
+  const location = decode({ directory, project: { id: "ordinary", directory, canonical: directory } })
+  const desktop = PackageDatabase.open({ data: path.join(root, "desktop"), channel: "desktop-test", version: "test" })
+  const server = PackageDatabase.open({ data: path.join(root, "server"), channel: "test", version: "test" })
+  const connection = { ...channel, lifecycle: true }
+
+  for (const database of [desktop, server])
+    database.confirmTarget({
+      target: location,
+      identities: database.targetIdentities(location),
+      operation: randomUUID(),
+      confirmed: Date.now(),
+      instance: connection.instance,
+      assertCurrent: () => {},
+    })
+
+  const capabilities: readonly string[] = []
+
+  const state = {
+    authority: {},
+    caller: { ...caller },
+    confirm: true,
+    calls: 0,
+    confirmations: 0,
+    duringConfirm: () => {},
+    capabilities,
+    active: new Array<string>(),
+    refused: false,
+    lost: false,
+  }
+
+  const managerOptions: Parameters<typeof createPackageManager>[0] = {
+    store: desktop.store,
+    database: desktop,
+    authority: () => state.authority,
+    current: () => connection,
+    caller: () => state.caller,
+    preview: async (bytes) => ({ ...(await inspectArchive(bytes, "preview")), files: [] }),
+    confirm: async () => {
+      state.confirmations++
+      state.duringConfirm()
+
+      return state.confirm
+    },
+    async request(input, capabilities) {
+      if (input.command) {
+        state.calls++
+
+        if (state.refused) throw new PackageRefusal()
+        state.capabilities = capabilities ?? []
+
+        const prepareBase = {
+          instance: connection.instance,
+          assertCurrent: () => {},
+          command: input.command,
+        }
+
+        const source = input.source ? Buffer.from(input.source, "base64") : undefined
+
+        const plan =
+          input.command.action === "install"
+            ? await server.prepare(
+                { ...prepareBase, approval: { capabilities: capabilities ?? [], source: "native" } },
+                source,
+              )
+            : await server.prepare(prepareBase, source)
+
+        plan.commit()
+        state.active = plan.after?.enabled ? [plan.after.selected.digest] : []
+
+        if (state.lost) throw new Error("lost")
+      }
+
+      const packages = server.store.list(location)
+
+      return {
+        instance: connection.instance,
+        location,
+        packages,
+        active: state.active,
+        serverPackages: packages
+          .filter((row) => row.enabled)
+          .map((row) => ({
+            id: row.selected.id,
+            serverID: "demo.server",
+            digest: row.selected.digest,
+            status: "active" as const,
+            activationGeneration: "ordinary-generation",
+          })),
+      }
+    },
+  }
+
+  if (storage) managerOptions.storage = storage
+  const manager = createPackageManager(managerOptions)
+
+  return {
+    state,
+    manager,
+    desktop,
+    server,
+    location,
+    run: (input: LocalPackage.Action) => manager.run({ ...connection, directory, ...input }),
+    async close() {
+      desktop.close()
+      server.close()
+      await rm(root, { recursive: true, force: true })
+    },
+  }
+}
+
+// Only the ordinary pair opens private on-disk channel databases on both sides.
+const it = test.skipIf(process.platform === "win32")
+
+it("without native storage controls an ordinary package manager cannot clear data or issue a package write", async () => {
+  const pair = await ordinaryPair()
+
+  try {
+    const input = { ...channel, directory: pair.location.directory }
+    const subject = { kind: "purge" as const, id: "retained", digest: "a".repeat(64) }
+    await expect(pair.manager.storageList(input)).rejects.toThrow("unavailable")
+    await expect(pair.manager.changeStorage({ ...input, subject })).rejects.toThrow("unavailable")
+    expect(pair.state.confirmations).toBe(0)
+    expect(pair.state.calls).toBe(0)
+  } finally {
+    await pair.close()
+  }
+})
+
+it("only a live confirming window can commit its private preview of retained storage", async () => {
+  const subject = { kind: "purge" as const, id: "retained", digest: "a".repeat(64) }
+  const ticket = randomUUID()
+  const calls: LifecycleCommand[] = []
+  const state = { accept: false, during: () => {}, prompts: 0 }
+
+  const pair = await ordinaryPair({
+    async control(command) {
+      calls.push(command)
+
+      if (command.action === "storagePreview")
+        return {
+          action: command.action,
+          ticket,
+          preview: {
+            id: command.subject.id,
+            digest: command.subject.digest,
+            target: command.target,
+            version: "1",
+            serverID: "retained.server",
+            keyCount: 2,
+            totalBytes: 30,
+            snapshotDigest: "c".repeat(64),
+          },
+        }
+
+      if (command.action === "storageCommit")
+        return { action: command.action, operation: command.operation, outcome: "committed" }
+      throw new Error("unexpected action")
+    },
+    async confirm(preview) {
+      expect(preview).toMatchObject({ id: subject.id, digest: subject.digest, keyCount: 2, totalBytes: 30 })
+      state.prompts++
+      state.during()
+
+      return state.accept
+    },
+  })
+
+  const input = { ...channel, directory: pair.location.directory, subject }
+
+  try {
+    expect(await pair.manager.changeStorage(input)).toBe("canceled")
+    state.accept = true
+    state.during = () => {
+      pair.state.caller = { ...pair.state.caller, port: pair.state.caller.port + 1 }
+    }
+
+    await expect(pair.manager.changeStorage(input)).rejects.toThrow("connectionChanged")
+    state.during = () => {
+      pair.state.authority = {}
+    }
+
+    await expect(pair.manager.changeStorage(input)).rejects.toThrow("connectionChanged")
+    expect(calls.map((row) => row.action)).toEqual(["storagePreview", "storagePreview", "storagePreview"])
+    state.during = () => {}
+
+    expect(await pair.manager.changeStorage(input)).toBe("committed")
+    expect(state.prompts).toBe(4)
+    expect(calls.at(-1)).toMatchObject({ action: "storageCommit", ticket, ...pair.state.caller })
+    expect(pair.state.calls).toBe(0)
+  } finally {
+    await pair.close()
+  }
+})
+
+it("ordinary first install approves the native capability snapshot without admitting executable activation or a legacy renderer", async () => {
+  const pair = await ordinaryPair()
+
+  try {
+    const pkg = await packDual("1", "ordinary")
+    const installed = await pair.run({ ...pkg, action: "install" })
+    const release = installed.desktop[0].selected
+    expect(installed.entry).toBeUndefined()
+    expect(installed.desktop).toEqual(installed.packages)
+    expect(installed.desktop[0].enabled).toBe(false)
+    expect(pair.desktop.policy.approved(pair.location, release)).toBe(true)
+    expect(pair.server.policy.approved(pair.location, release)).toBe(true)
+    expect(pair.state.capabilities).toEqual(release.capabilities)
+    const calls = pair.state.calls
+    await expect(pair.run({ ...release, action: "enable" })).rejects.toThrow("notAuthorized")
+    expect(pair.desktop.store.list(pair.location)[0].enabled).toBe(false)
+    expect(pair.server.store.list(pair.location)[0].enabled).toBe(false)
+    expect(pair.desktop.store.pending(pair.location)).toEqual([])
+    expect(pair.state.calls).toBe(calls)
+    await expect(
+      pair.manager.confirmWindow({
+        ...channel,
+        directory: pair.location.directory,
+        location: pair.location,
+        ...release,
+        operation: "forged",
+        ok: true,
+      }),
+    ).rejects.toThrow("notAuthorized")
+  } finally {
+    await pair.close()
+  }
+})
+
+it("ordinary document activation remains available without admitting executable packages", async () => {
+  const pair = await ordinaryPair()
+
+  try {
+    const pkg = await pack("1")
+    await pair.run({ ...pkg, action: "install" })
+    const enabled = await pair.run({ id: pkg.id, digest: pkg.digest, version: pkg.version, action: "enable" })
+    expect(enabled.entry).toBeUndefined()
+    expect(enabled.pending).toEqual([])
+    expect(enabled.desktop).toEqual(enabled.packages)
+    expect(enabled.desktop[0].enabled).toBe(true)
+    expect(enabled.active).toEqual([pkg.digest])
+  } finally {
+    await pair.close()
+  }
+})
+
+it("ordinary executable switch and restore are rejected before native confirmation or either selection changes", async () => {
+  const pair = await ordinaryPair()
+
+  try {
+    const a = await packDual("1", "A")
+    const b = await packDual("2", "B")
+    await pair.run({ ...a, action: "install" })
+    await pair.run({ ...b, action: "install" })
+
+    // The fixture host admits existing activation; ordinary Desktop still has no execution admission.
+    for (const step of [
+      { action: "enable" as const, release: a },
+      { action: "switch" as const, release: b },
+    ]) {
+      for (const database of [pair.desktop, pair.server]) {
+        const plan = await database.prepare({
+          instance: channel.instance,
+          assertCurrent: () => {},
+          command: {
+            action: step.action,
+            id: step.release.id,
+            version: step.release.version,
+            digest: step.release.digest,
+            location: pair.location,
+            before: database.store.list(pair.location)[0],
+            operation: randomUUID(),
+            confirmed: Date.now(),
+            ...caller,
+          },
+        })
+
+        plan.commit()
+      }
+
+      pair.state.active = [step.release.digest]
+      const release = step.action === "enable" ? b : a
+      const before = pair.desktop.store.list(pair.location)
+      const calls = pair.state.calls
+      const confirmations = pair.state.confirmations
+      await expect(
+        pair.run({
+          id: release.id,
+          version: release.version,
+          digest: release.digest,
+          action: step.action === "enable" ? "switch" : "restore",
+        }),
+      ).rejects.toThrow("notAuthorized")
+      expect(pair.desktop.store.list(pair.location)).toEqual(before)
+      expect(pair.server.store.list(pair.location)).toEqual(before)
+      expect(pair.desktop.store.pending(pair.location)).toEqual([])
+      expect(pair.state.calls).toBe(calls)
+      expect(pair.state.confirmations).toBe(confirmations)
+    }
+  } finally {
+    await pair.close()
+  }
+})
+
+it("ordinary cancellation or a replaced private lease during confirmation grants no approval and writes neither selection", async () => {
+  const pkg = await packDual("1", "canceled")
+
+  for (const scenario of ["cancel", "lease"] as const) {
+    const pair = await ordinaryPair()
+
+    try {
+      pair.state.confirm = scenario !== "cancel"
+
+      if (scenario === "lease")
+        pair.state.duringConfirm = () => {
+          pair.state.authority = {}
+        }
+
+      await expect(pair.run({ ...pkg, action: "install" })).rejects.toThrow(
+        scenario === "cancel" ? "canceled" : "connectionChanged",
+      )
+      const subject = { ...pkg, capabilities: ["window.settings", "server.rpc"] }
+      expect(pair.desktop.policy.approved(pair.location, subject)).toBe(false)
+      expect(pair.server.policy.approved(pair.location, subject)).toBe(false)
+      expect(pair.desktop.store.list(pair.location)).toEqual([])
+      expect(pair.server.store.list(pair.location)).toEqual([])
+      expect(pair.desktop.store.pending(pair.location)).toEqual([])
+      expect(pair.state.calls).toBe(0)
+    } finally {
+      await pair.close()
+    }
+  }
+})
+
+it("ordinary refusal retains explicit local approval and pending state; a lost successful install is never replayed", async () => {
+  const pkg = await packDual("1", "pending")
+
+  for (const failure of ["refused", "lost"] as const) {
+    const pair = await ordinaryPair()
+
+    try {
+      pair.state[failure] = true
+      await expect(pair.run({ ...pkg, action: "install" })).rejects.toThrow(failure === "refused" ? "refused" : "lost")
+      const local = pair.desktop.store.list(pair.location)
+      expect(local).toHaveLength(1)
+      expect(local[0].enabled).toBe(false)
+      expect(pair.desktop.policy.approved(pair.location, local[0].selected)).toBe(true)
+      expect(pair.desktop.store.pending(pair.location)).toMatchObject(
+        failure === "refused"
+          ? [{ action: "install", digest: pkg.digest, error: "server_refused" }]
+          : [{ action: "install", digest: pkg.digest }],
+      )
+      const calls = pair.state.calls
+      await pair.run({ action: "list" })
+      expect(pair.state.calls).toBe(calls)
+
+      if (failure === "refused") {
+        expect(pair.server.store.list(pair.location)).toEqual([])
+        continue
+      }
+
+      pair.state.lost = false
+      const reconciled = await pair.run({ id: pkg.id, version: pkg.version, digest: pkg.digest, action: "install" })
+      expect(reconciled.desktop).toEqual(reconciled.packages)
+      expect(reconciled.pending).toEqual([])
+      expect(pair.state.calls).toBe(calls)
+    } finally {
+      await pair.close()
+    }
+  }
+})
+
+it("ordinary install recovery binds the originally confirmed directory or Git source", async () => {
+  const pkg = await packDual("1", "resumable")
+
+  const sources: LocalPackage.Origin[] = [
+    { kind: "directory", builtFromSource: true },
+    { kind: "git", repository: "file:///fixtures/pkg", ref: "main", commit: "a".repeat(40), builtFromSource: false },
+  ]
+
+  for (const origin of sources) {
+    const pair = await ordinaryPair()
+
+    try {
+      pair.state.refused = true
+      await expect(pair.run({ ...pkg, action: "install", origin })).rejects.toThrow("refused")
+      pair.state.refused = false
+      const retry = { action: "install" as const, id: pkg.id, version: pkg.version, digest: pkg.digest }
+      await expect(pair.run({ ...retry, origin: { kind: "archive" } })).rejects.toThrow("unfinished")
+      expect(pair.state.calls).toBe(1)
+      const result = await pair.run(retry)
+      expect(result.pending).toEqual([])
+      expect(result.desktop).toEqual(result.packages)
+      expect(result.packages[0]?.selected.origin).toEqual(origin)
+      expect(pair.state.calls).toBe(2)
+    } finally {
+      await pair.close()
+    }
+  }
+})
+
+it("fresh native withdrawal atomically cancels an ordinary refused install or enable without repeating the remote write", async () => {
+  for (const action of ["install", "enable"] as const) {
+    const pair = await ordinaryPair()
+
+    try {
+      const pkg = action === "install" ? await packDual("1", "withdraw") : await pack("1")
+
+      if (action === "enable") await pair.run({ ...pkg, action: "install" })
+      pair.state.refused = true
+      await expect(
+        pair.run(
+          action === "install" ? { ...pkg, action } : { id: pkg.id, version: pkg.version, digest: pkg.digest, action },
+        ),
+      ).rejects.toThrow("refused")
+      const calls = pair.state.calls
+      pair.state.refused = false
+
+      const canceled = await pair.run({
+        id: pkg.id,
+        version: pkg.version,
+        digest: pkg.digest,
+        action: action === "install" ? "remove" : "disable",
+      })
+
+      expect(canceled.pending).toEqual([])
+      expect(canceled.desktop).toEqual(canceled.packages)
+      expect(pair.state.calls).toBe(calls)
+
+      if (action === "install") {
+        expect(canceled.desktop).toEqual([])
+        expect(
+          pair.desktop.policy.approved(pair.location, { ...pkg, capabilities: ["window.settings", "server.rpc"] }),
+        ).toBe(false)
+      }
+
+      if (action === "enable") expect(canceled.desktop[0].enabled).toBe(false)
+    } finally {
+      await pair.close()
+    }
+  }
+})
+
+it("ordinary disable and remove retain the local pending fence after a lost remote receipt and reconcile without another write", async () => {
+  for (const action of ["disable", "remove"] as const) {
+    const pair = await ordinaryPair()
+
+    try {
+      const pkg = await pack("1")
+      const selection = { id: pkg.id, digest: pkg.digest, version: pkg.version }
+      await pair.run({ ...pkg, action: "install" })
+      await pair.run({ ...selection, action: "enable" })
+      pair.state.lost = true
+      await expect(pair.run({ ...selection, action })).rejects.toThrow("lost")
+      expect(pair.desktop.store.pending(pair.location)).toMatchObject([{ action, digest: pkg.digest }])
+      const calls = pair.state.calls
+      pair.state.lost = false
+      await pair.run({ action: "list" })
+      expect(pair.state.calls).toBe(calls)
+      const reconciled = await pair.run({ ...selection, action })
+      expect(reconciled.pending).toEqual([])
+      expect(reconciled.desktop).toEqual(reconciled.packages)
+      expect(pair.state.calls).toBe(calls)
+    } finally {
+      await pair.close()
+    }
+  }
+})
+
+it("ordinary fresh disable or restore replaces a refused document switch without an intermediate rollback", async () => {
+  for (const action of ["disable", "restore"] as const) {
+    const pair = await ordinaryPair()
+
+    try {
+      const a = await pack("1", "A")
+      const b = await pack("2", "B")
+      await pair.run({ ...a, action: "install" })
+      await pair.run({ id: a.id, version: a.version, digest: a.digest, action: "enable" })
+      await pair.run({ ...b, action: "install" })
+      pair.state.refused = true
+      await expect(pair.run({ id: b.id, version: b.version, digest: b.digest, action: "switch" })).rejects.toThrow(
+        "refused",
+      )
+      expect(pair.desktop.store.pending(pair.location)).toMatchObject([{ action: "switch", digest: b.digest }])
+      const calls = pair.state.calls
+      pair.state.refused = false
+      const selected = action === "restore" ? a : b
+      const result = await pair.run({ id: selected.id, version: selected.version, digest: selected.digest, action })
+      expect(result.pending).toEqual([])
+      expect(result.desktop).toEqual(result.packages)
+      expect(result.desktop[0].selected.digest).toBe(a.digest)
+      expect(result.desktop[0].enabled).toBe(action === "restore")
+      expect(pair.state.calls).toBe(calls + (action === "disable" ? 1 : 0))
+    } finally {
+      await pair.close()
+    }
   }
 })

@@ -31,7 +31,7 @@ const fallbackRuntime: WebPanelRuntime = {
   refresh: async () => undefined,
 }
 
-const WebPanelRuntimeContext = createContext<WebPanelRuntime>(fallbackRuntime)
+const WebPanelRuntimeContext = createContext(fallbackRuntime)
 
 export function useWebPanelRuntime() {
   return useContext(WebPanelRuntimeContext)
@@ -44,7 +44,7 @@ export function useWebPanelRuntime() {
 export function createWebPanelRuntime(input: {
   readonly bridge: WebPanelBridgeClient | undefined
   readonly themeMode: Accessor<string>
-  readonly applyPrefill?: (event: WebPanelPrefillEvent) => void | Promise<unknown>
+  readonly applyPrefill?: (event: WebPanelPrefillEvent) => void | Promise<boolean>
 }): WebPanelRuntime {
   const bridge = input.bridge
   const [state, setState] = createSignal<WebPanelListResult>()
@@ -53,15 +53,18 @@ export function createWebPanelRuntime(input: {
   const refresh = async () => {
     if (!bridge) return
     const next = await bridge.list().catch(() => undefined)
+
     if (!disposed && next) setState(next)
   }
 
   if (bridge) {
     void refresh()
     const stopChanged = bridge.onChanged(() => void refresh())
+
     const stopPrefill = bridge.onApplyPrefill((event) => {
       void Promise.resolve(input.applyPrefill?.(event)).catch(() => undefined)
     })
+
     onCleanup(() => {
       disposed = true
       stopChanged()
@@ -76,7 +79,9 @@ export function createWebPanelRuntime(input: {
 
   const activeSidePanels = createMemo(() => {
     const current = state()
-    if (!current || current.packaged) return []
+
+    if (!current) return []
+
     return current.panels.filter(
       (panel) => panel.enabled && !!panel.activeDigest && !panel.blockedReason && panel.slot === "side_panel",
     )
@@ -88,11 +93,12 @@ export function createWebPanelRuntime(input: {
 /** Provides `WebPanelRuntime` across the Solid application tree using platform bridge and theme state. */
 export function WebPanelRuntimeProvider(
   props: ParentProps<{
-    readonly applyPrefill?: (event: WebPanelPrefillEvent) => void | Promise<unknown>
+    readonly applyPrefill?: (event: WebPanelPrefillEvent) => void | Promise<boolean>
   }>,
 ) {
   const bridge = usePlatform().extensions?.webPanels
   const theme = useTheme()
+
   const runtime = createWebPanelRuntime({
     bridge,
     themeMode: () => theme.mode(),

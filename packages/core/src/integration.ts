@@ -151,7 +151,18 @@ export { Event } from "@omnixa/schema/integration"
 export const Ref = Integration.Ref
 export type Ref = Integration.Ref
 
+/** Location-only connection metadata. Host policy owns the opaque identity and final HTTP exchange. */
+export interface ManagedConnection {
+  readonly info: IntegrationConnection.CredentialInfo
+  readonly providerID: string
+  readonly methodID: MethodID
+  readonly baseURL: string
+  readonly activationGeneration: string
+  readonly current: () => boolean
+}
+
 type Entry = {
+  runtime?: readonly ManagedConnection[]
   ref: Types.DeepMutable<Ref>
   methods: Types.DeepMutable<Method>[]
   implementations: Map<MethodID, Types.DeepMutable<OAuthImplementation>>
@@ -166,6 +177,8 @@ export type Editor = {
   get: (id: ID) => Ref | undefined
   update: (id: ID, update: (integration: Types.DeepMutable<Ref>) => void) => void
   remove: (id: ID) => void
+  /** Never exposed by the plugin SDK. A projection excludes global credentials even when empty. */
+  runtime: (id: ID, connections: readonly ManagedConnection[]) => void
   method: {
     list: (integrationID: ID) => readonly Method[]
     update: (implementation: Implementation) => void
@@ -188,6 +201,7 @@ export interface Interface extends State.Transformable<Editor> {
       id: ID,
       connection: ModelSource.ConnectionRef,
     ) => Effect.Effect<IntegrationConnection.Info | undefined>
+    readonly managed?: (id: ID, connectionID: Credential.ID) => ManagedConnection | undefined
     /** Resolves a connection into credential material or an external credential-source reference. */
     readonly resolve: (
       connection: IntegrationConnection.Info | ModelSource.ConnectionRef,
@@ -354,6 +368,8 @@ const layer = Layer.effect(
     const commandAttempts = SynchronizedRef.makeUnsafe(new Map<AttemptID, CommandAttemptEntry>())
     // Runtime-only: statuses describe the current process's view of a connection and are not persisted.
     const statuses = new Map<string, IntegrationConnection.Status>()
+    // A stable account ID may be enrolled again. A previous activation's transient status is not its new status.
+    const runtimeStatuses = new WeakMap<ManagedConnection, IntegrationConnection.Status>()
     const statusKey = (integrationID: ID, connection: IntegrationConnection.Info) =>
       `${integrationID}:${IntegrationConnection.key(connection)}`
     const state = State.create<Data, Editor>({
@@ -373,6 +389,10 @@ const layer = Layer.effect(
           current.ref.id = id
         },
         remove: (id) => editor.integrations.delete(id),
+        runtime: (id, connections) => {
+          const entry = editor.integrations.get(id)
+          if (entry) entry.runtime = connections
+        },
         method: {
           list: (integrationID) => (editor.integrations.get(integrationID)?.methods as Method[] | undefined) ?? [],
           update: (implementation) => {
@@ -435,7 +455,20 @@ const layer = Layer.effect(
       return yield* credentials.create({ ...input, label })
     })
 
-    const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {
+    const resolveConnections = (
+      entry: Entry | undefined,
+      saved: readonly Credential.Info[],
+    ): IntegrationConnection.Info[] => {
+      if (entry?.runtime)
+        return entry.runtime
+          .filter((item) => item.current())
+          .map((item) => {
+            const status = runtimeStatuses.get(item)
+            return status
+              ? { type: item.info.type, id: item.info.id, label: item.info.label, method: item.info.method, status }
+              : item.info
+          })
+          .toSorted((a, b) => Number(Boolean(a.status)) - Number(Boolean(b.status)))
       const credentials = IntegrationConnection.stored(saved)
       const env = (entry?.methods ?? [])
         .filter((method) => method.type === "env")
@@ -458,6 +491,7 @@ const layer = Layer.effect(
         ...(entry.ref.metadata === undefined ? {} : { metadata: entry.ref.metadata }),
         methods: entry.methods,
         connections: connections.map((connection) => {
+          if (entry.runtime) return connection
           const status = statuses.get(statusKey(entry.ref.id, connection))
           return status ? { ...connection, status } : connection
         }),
@@ -752,7 +786,7 @@ const layer = Layer.effect(
       get: Effect.fn("Integration.get")(function* (id) {
         const entry = state.get().integrations.get(id)
         if (!entry) return undefined
-        return project(entry, resolveConnections(entry, yield* credentials.list(id)))
+        return project(entry, resolveConnections(entry, entry.runtime ? [] : yield* credentials.list(id)))
       }),
       list: Effect.fn("Integration.list")(function* () {
         const saved = Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
@@ -763,19 +797,36 @@ const layer = Layer.effect(
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
           const entry = state.get().integrations.get(id)
+          if (entry?.runtime) return resolveConnections(entry, []).find((item) => !item.status)
           return IntegrationConnection.active(resolveConnections(entry, yield* credentials.list(id)))
         }),
         get: Effect.fn("Integration.connection.get")(function* (id, connection) {
           const entry = state.get().integrations.get(id)
           if (!entry) return undefined
-          return project(entry, resolveConnections(entry, yield* credentials.list(id))).connections.find(
+          return project(
+            entry,
+            resolveConnections(entry, entry.runtime ? [] : yield* credentials.list(id)),
+          ).connections.find(
             (candidate) => IntegrationConnection.key(candidate) === IntegrationConnection.key(connection),
           )
         }),
+        managed: (id, connectionID) =>
+          state
+            .get()
+            .integrations.get(id)
+            ?.runtime?.find((item) => item.info.id === connectionID && !runtimeStatuses.has(item) && item.current()),
         resolve: Effect.fn("Integration.connection.resolve")(function* (connection) {
           if (connection.type === "env") {
             const key = process.env[connection.name]
             return key ? Credential.Key.make({ type: "key", key }) : undefined
+          }
+          if (connection.id.startsWith("isolated_")) {
+            for (const entry of state.get().integrations.values()) {
+              const runtime = entry.runtime?.find((item) => item.info.id === connection.id && item.current())
+              if (runtime && !runtimeStatuses.has(runtime))
+                return Credential.External.make({ type: "external", methodID: runtime.methodID })
+            }
+            return undefined
           }
           const credential = yield* credentials.get(connection.id)
           if (!credential) return undefined
@@ -792,6 +843,8 @@ const layer = Layer.effect(
           return value
         }),
         key: Effect.fn("Integration.connection.key")(function* (input) {
+          if (state.get().integrations.get(input.integrationID)?.runtime)
+            return yield* new AuthorizationError({ cause: new Error("Use the managed account control") })
           const submissionID = input.submissionID ?? crypto.randomUUID()
           if (!submissionID.trim() || !input.key.trim())
             return yield* new AuthorizationError({ cause: new Error("Submission ID and key must be nonempty") })
@@ -882,6 +935,8 @@ const layer = Layer.effect(
           )
         }),
         external: Effect.fn("Integration.connection.external")(function* (input) {
+          if (state.get().integrations.get(input.integrationID)?.runtime)
+            return yield* new AuthorizationError({ cause: new Error("Use the managed account control") })
           const method = state
             .get()
             .integrations.get(input.integrationID)
@@ -912,6 +967,17 @@ const layer = Layer.effect(
         ),
         remove: Effect.fn("Integration.connection.remove")((credentialID) => credentials.remove(credentialID)),
         status: Effect.fn("Integration.connection.status")(function* (input) {
+          const managed = state.get().integrations.get(input.integrationID)?.runtime
+          if (managed) {
+            const item = managed.find(
+              (entry) => IntegrationConnection.key(entry.info) === IntegrationConnection.key(input.connection),
+            )
+            if (!item || !item.current() || Equal.equals(runtimeStatuses.get(item), input.status)) return
+            if (input.status) runtimeStatuses.set(item, input.status)
+            if (!input.status) runtimeStatuses.delete(item)
+            yield* bus.publish(Integration.Event.Updated, {})
+            return
+          }
           const key = statusKey(input.integrationID, input.connection)
           if (Equal.equals(statuses.get(key), input.status)) return
           if (input.status) statuses.set(key, input.status)

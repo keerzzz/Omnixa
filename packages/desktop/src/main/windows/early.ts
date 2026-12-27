@@ -1,3 +1,4 @@
+import { isString } from "effect/Predicate"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -8,7 +9,7 @@ import { WINDOW_IDS_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
 import { storedBackgroundColor, titlebarOverlay } from "./defaults"
 import { registerRendererProtocol } from "./protocol"
-import { loadWindow } from "./scheme"
+import { loadWindow, rendererDevUrl } from "./scheme"
 import { allowRendererPermissions, wireNavigationPolicy, wireRendererHeaders } from "./security"
 import {
   manageWindowState,
@@ -41,13 +42,13 @@ const displays = {
 // bundle, the layers and the renderer boot. restoreWindows() adopts it through takeEarlyWindow().
 export function createEarlyWindow() {
   const ids = getStore().get(WINDOW_IDS_KEY)
-  const id = Array.isArray(ids) && typeof ids[0] === "string" ? ids[0] : randomUUID()
+  const id = Array.isArray(ids) && isString(ids[0]) ? ids[0] : randomUUID()
   const root = path.dirname(fileURLToPath(import.meta.url))
   const file = path.join(app.getPath("userData"), windowStateFile(id))
   const state = resolveWindowState(readWindowState(file), { width: 1280, height: 800 }, displays)
   const icons = app.isPackaged ? path.join(process.resourcesPath, "icons") : path.join(root, "../../resources/icons")
 
-  const win = new BrowserWindow({
+  const options: Electron.BrowserWindowConstructorOptions = {
     x: state.x,
     y: state.y,
     width: state.width,
@@ -57,12 +58,6 @@ export function createEarlyWindow() {
     title: "Omnixa",
     icon: path.join(icons, `icon.${process.platform === "win32" ? "ico" : "png"}`),
     backgroundColor: storedBackgroundColor(),
-    ...(process.platform === "darwin"
-      ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 14, y: 14 } }
-      : {}),
-    ...(process.platform === "win32"
-      ? { frame: false, titleBarStyle: "hidden" as const, titleBarOverlay: titlebarOverlay() }
-      : {}),
     webPreferences: {
       preload: path.join(root, "../preload/index.cjs"),
       contextIsolation: true,
@@ -70,8 +65,20 @@ export function createEarlyWindow() {
       sandbox: true,
       additionalArguments: windowArguments(id),
     },
-  })
+  }
 
+  if (process.platform === "darwin") {
+    options.titleBarStyle = "hidden"
+    options.trafficLightPosition = { x: 14, y: 14 }
+  }
+
+  if (process.platform === "win32") {
+    options.frame = false
+    options.titleBarStyle = "hidden"
+    options.titleBarOverlay = titlebarOverlay()
+  }
+
+  const win = new BrowserWindow(options)
   manageWindowState(win, file, state, displays)
   // Closing the only window before the rest of the app has adopted it is a quit.
   win.once("closed", () => {
@@ -96,9 +103,9 @@ export function createEarlyWindow() {
   // The renderer boots while the main bundle and layers load, instead of after them. Everything the
   // page needs before its first request is wired here; the IPC port arrives once the layers are up.
   registerRendererProtocol(path.join(root, "../renderer"))
-  allowRendererPermissions(win)
-  wireNavigationPolicy(win, (url) => record.openExternal(url))
-  wireRendererHeaders(win)
+  allowRendererPermissions(win, rendererDevUrl)
+  wireNavigationPolicy(win, (url) => record.openExternal(url), rendererDevUrl)
+  wireRendererHeaders(win, rendererDevUrl)
   loadWindow(win, "index.html")
 }
 

@@ -443,3 +443,12 @@ AC09 的默认 Build 替代和 AC10 的协调者替代属于已有独立目标�
 1. **生产合并试点门禁收口**：第八批隔离验收临时登记的 8 项 `0.0.30` 试点摘要已在合并前从 `packages/plugin/src/package-pilot.ts` 撤回，仅保留基线 `reviewedComposer`，不向主线合入账号池白名单。
 2. **一般来源第三方可执行代码运行隔离**：维持现有拒绝门禁，待独立可验证的运行环境隔离方案获批并实测后再开放。
 3. **跨平台复验与发布决定**：当前打包态实测覆盖 Linux x64；macOS / Windows 打包复验及正式发布范围待单独确认。
+
+### 2026-12-25 s43 批次状态补充
+
+`extension-isolation-closure` 分支（HEAD `ff6ddf694cc5b09b2500943bc99fdd9b356c588f`）的 s43 批次已归档 `docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/`。该批证据只覆盖以下局部范围，**不改变本表上方的 0.0.30 历史结论范围，也不构成完整模型池验收**：
+
+- 隔离 dev 构建 candidate2（buildID `32aa3ce4…`、manifest `c8f914cb…`）在普通 `serve --service` 上用第一方 `closure.ronly` 夹具完成 17 个 UI 阶段（1952 条断言）与 deb/rpm/AppImage AppRun/AppImage FUSE 四个格式旅程；内嵌策略只含 `closure.ronly` 的 `read`。
+- 模型池 `model-pool-out-7` 仅完成公开 SDK 0.0.31 搬迁、管理 DTO、R5 服务层离线 keeper、原生路由 keeper、合成浏览器宿主与 A/B/故障包生成；M1–M6、R1–R6、AC06/AC07 的正式产品验收与真实打包 Desktop 模型池旅程未完成。
+- S01 `s01-run-5` 只提供 S01-a Linux x64 校准载体证据；S01-b/S01-c 与第三方正式准入未完成。
+- 最终工作树全仓 typecheck 通过，但全量 lint/format 未干净通过；`lint-and-format-fixes.patch` 未应用。逐项缺口与证据路径见归档的 `coverage-matrix.md`。

@@ -32,10 +32,16 @@ export const PairingSession = Schema.Struct({
 export type PairingSession = typeof PairingSession.Type
 
 const PAIRING_CONNECT_PATH = /^\/auth\/connect\/[^/]+$/
+const LOCAL_PACKAGE_BINDING_PATH = "/api/local-package-binding"
 
 // Authorization middleware skips credential checks for pairing links; the connect handler consumes the code instead.
 export function isPairingConnectURL(url: URL) {
   return PAIRING_CONNECT_PATH.test(url.pathname)
+}
+
+// The read-only binding query uses its own management read proof, independent of ordinary login.
+export function isLocalPackageBindingURL(url: URL) {
+  return url.pathname === LOCAL_PACKAGE_BINDING_PATH
 }
 
 export const ServerGroup = HttpApiGroup.make("server.server")
@@ -61,6 +67,20 @@ export const ServerGroup = HttpApiGroup.make("server.server")
         summary: "Inspect or manage a selected local document package",
         description:
           "Requires an independent, current desktop management grant and an explicit local directory. Ordinary server authentication does not issue a grant.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("server.localPackageBinding", "/api/local-package-binding", {
+      payload: LocalPackage.BindingRequest,
+      success: LocalPackage.Inventory,
+      error: [InvalidRequestError, UnauthorizedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "server.localPackageBinding",
+        summary: "Read the active local package backend binding",
+        description:
+          "Requires an independent management read proof and an explicit local directory. Returns the selected packages and active server package activation snapshots without ordinary login.",
       }),
     ),
   )

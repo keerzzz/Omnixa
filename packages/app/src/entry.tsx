@@ -10,7 +10,6 @@ import { createWebPlatform } from "@/runtime/platform/web"
 import { isStandalone, PwaRoutePersistence, restorePwaRoute } from "@/runtime/platform/pwa"
 import { KeyboardInsets } from "@/runtime/platform/keyboard"
 import en from "@/runtime/i18n/en"
-import zh from "@/runtime/i18n/zh"
 import { authFromToken } from "@/runtime/server/api"
 import pkg from "../package.json"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -28,17 +27,19 @@ const getLocale = () => {
   return "en" as const
 }
 
-const getRootNotFoundError = () => {
+const getRootNotFoundError = async () => {
   const key = "error.dev.rootNotFound" as const
-  const locale = getLocale()
 
-  return locale === "zh" ? (zh[key] ?? en[key]) : en[key]
+  if (getLocale() !== "zh") return en[key]
+  const { default: zh } = await import("@/runtime/i18n/zh")
+
+  return zh[key] ?? en[key]
 }
 
 const root = document.getElementById("root")
 
 if (!(root instanceof HTMLElement) && import.meta.env.DEV) {
-  throw new Error(getRootNotFoundError())
+  throw new Error(await getRootNotFoundError())
 }
 
 const clearAuthToken = () => {

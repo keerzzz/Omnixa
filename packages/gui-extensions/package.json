@@ -11,6 +11,7 @@
     "./sdk": "./src/sdk/index.ts",
     "./sdk/main": "./src/sdk/main.ts",
     "./sdk/bridge": "./src/sdk/bridge.ts",
+    "./sdk/web-panel": "./src/sdk/web-panel.ts",
     "./p2a-code-reviewer": "./src/p2a-code-reviewer/index.ts",
     "./p2a-code-reviewer/renderer": "./src/p2a-code-reviewer/renderer.tsx",
     "./tool-results": "./src/tool-results/index.ts",

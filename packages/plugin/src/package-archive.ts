@@ -6,6 +6,7 @@ import { SkillAsset } from "@omnixa/schema/skill-asset"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { parseDocument } from "yaml"
 import { createHash } from "node:crypto"
+import { compileFunction } from "node:vm"
 
 const archiveLimit = GuiExtension.archiveLimit
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(GuiExtension.Manifest))
@@ -111,7 +112,7 @@ async function read(
       entrypoints.includes("manifest.json") ||
       !!local.renderer !== !!local.imports ||
       (local.style && !local.renderer) ||
-      (local.management && (!local.renderer || !local.server)))
+      (local.management && (!local.server || (local.management.page !== undefined && !local.renderer))))
   )
     throw new ArchiveError("invalidManifest")
   if (
@@ -179,7 +180,7 @@ async function read(
 }
 
 // Only data is read here. The asset owner still resolves references and policy at the selected Location.
-function validAsset(asset: GuiExtension.LocalPackage["assets"][number], data: Buffer | undefined) {
+function validAsset(asset: GuiExtension.LocalPackage["assets"][number], data: Uint8Array | undefined) {
   if (!data) return false
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(data)
@@ -241,7 +242,7 @@ async function readBoundedBytes(
 function compiles(source: string) {
   // Compiling is the only syntax check the runtime offers, and it reports failure by throwing.
   try {
-    new Function("require", "module", "exports", source)
+    compileFunction(source, ["require", "module", "exports"])
 
     return true
   } catch {

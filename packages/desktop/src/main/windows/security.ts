@@ -2,7 +2,7 @@ import type { BrowserWindow, HandlerDetails } from "electron"
 import { isWebPanelUrl } from "../extension/web-panel-protocol"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { addRendererHeaders, hasHeader, upsertHeader } from "./headers"
-import { isRendererUrl } from "./scheme-url"
+import { matchesRendererUrl } from "./scheme-url"
 
 export interface PermissionWebContents {
   readonly id: number
@@ -33,13 +33,17 @@ export interface PermissionSession {
 
 export interface PermissionWindow {
   readonly webContents: PermissionWebContents & { readonly session: PermissionSession }
-  once(event: "closed", listener: () => void): unknown
+  once(event: "closed", listener: () => void): void
 }
 
 const rendererPermissions = new Set(["clipboard-sanitized-write", "notifications"])
+
 const allowedWebContents = new WeakMap<PermissionSession, Set<number>>()
 
-export function allowRendererPermissions(win: PermissionWindow) {
+export function allowRendererPermissions(
+  win: PermissionWindow,
+  developmentUrl: () => string | undefined = () => undefined,
+) {
   const session = win.webContents.session
   const webContentsId = win.webContents.id
   const existing = allowedWebContents.get(session)
@@ -49,7 +53,9 @@ export function allowRendererPermissions(win: PermissionWindow) {
     allowedWebContents.set(session, allowed)
     session.setPermissionRequestHandler((webContents, permission, callback, details) => {
       callback(
-        rendererPermissions.has(permission) && isRendererUrl(details.requestingUrl) && allowed.has(webContents.id),
+        rendererPermissions.has(permission) &&
+          matchesRendererUrl(details.requestingUrl, false, developmentUrl()) &&
+          allowed.has(webContents.id),
       )
     })
     session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
@@ -57,7 +63,10 @@ export function allowRendererPermissions(win: PermissionWindow) {
 
       if (webContents && !allowed.has(webContents.id)) return false
 
-      return isRendererUrl(details.requestingUrl) || isRendererUrl(requestingOrigin)
+      return (
+        matchesRendererUrl(details.requestingUrl, false, developmentUrl()) ||
+        matchesRendererUrl(requestingOrigin, false, developmentUrl())
+      )
     })
   }
 
@@ -69,17 +78,18 @@ export function allowRendererPermissions(win: PermissionWindow) {
 
 export interface NavigationWebContents {
   setWindowOpenHandler(handler: (details: HandlerDetails) => { action: "deny" }): void
-  on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): unknown
+  on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): void
 }
 
 export interface NavigationWindow {
   readonly webContents: NavigationWebContents
   isDestroyed(): boolean
-  once(event: "closed", listener: () => void): unknown
-  off(event: "closed", listener: () => void): unknown
+  once(event: "closed", listener: () => void): void
+  off(event: "closed", listener: () => void): void
 }
 
 const navigationPolicyWired = new WeakSet<NavigationWindow>()
+
 const windowOpenGuards = new WeakMap<NavigationWindow, Set<(details: HandlerDetails) => boolean>>()
 
 export function hasNavigationPolicy(win: NavigationWindow) {
@@ -89,44 +99,58 @@ export function hasNavigationPolicy(win: NavigationWindow) {
 /** Registers a pre-external-open guard on a window whose navigation policy is already wired. */
 export function registerWindowOpenGuard(win: NavigationWindow, guard: (details: HandlerDetails) => boolean) {
   let guards = windowOpenGuards.get(win)
+
   if (!guards) {
     guards = new Set()
     windowOpenGuards.set(win, guards)
   }
+
   guards.add(guard)
+
   const remove = () => {
     guards.delete(guard)
+
     if (guards.size === 0) windowOpenGuards.delete(win)
   }
+
   win.once("closed", remove)
+
   return () => {
     if (!win.isDestroyed()) win.off("closed", remove)
     remove()
   }
 }
 
-export function wireNavigationPolicy(win: NavigationWindow, openExternalURL: (url: string) => unknown) {
+export function wireNavigationPolicy(
+  win: NavigationWindow,
+  openExternalURL: (url: string) => void,
+  developmentUrl: () => string | undefined = () => undefined,
+) {
   navigationPolicyWired.add(win)
   win.webContents.setWindowOpenHandler((details) => {
     const guards = windowOpenGuards.get(win)
+
     if (guards) {
       for (const guard of guards) {
         if (guard(details)) return { action: "deny" }
       }
     }
+
     if (isWebPanelUrl(details.referrer.url)) return { action: "deny" }
-    if (!isRendererUrl(details.url)) openExternalURL(details.url)
+
+    if (!matchesRendererUrl(details.url, false, developmentUrl())) openExternalURL(details.url)
 
     return { action: "deny" }
   })
   win.webContents.on("will-navigate", (event, url) => {
-    if (isRendererUrl(url)) return
+    if (matchesRendererUrl(url, false, developmentUrl())) return
     event.preventDefault()
+
     if (!isWebPanelUrl(url)) openExternalURL(url)
   })
 }
 
-export function wireRendererHeaders(win: BrowserWindow) {
+export function wireRendererHeaders(win: BrowserWindow, developmentUrl: () => string | undefined = () => undefined) {
   // The renderer sends sidecar requests without credentials, so its GETs are CORS-simple and need no
   // preflight. Electron applies these listeners in Chromium's extraHeaders mode, after the CORS
   // decision, so adding Authorization here does not reintroduce one.
@@ -138,7 +162,7 @@ export function wireRendererHeaders(win: BrowserWindow) {
     { urls: ["http://127.0.0.1/*", "http://localhost/*"] },
     (details, callback) => {
       const frame = details.frame
-      const renderer = !!frame && frame.parent === null && isRendererUrl(frame.url)
+      const renderer = !!frame && frame.parent === null && matchesRendererUrl(frame.url, false, developmentUrl())
       const authorization = renderer && SidecarCredentials.authorization(SidecarCredentials.get(), details.url)
 
       if (authorization && !hasHeader(details.requestHeaders, "Authorization")) {
@@ -150,11 +174,14 @@ export function wireRendererHeaders(win: BrowserWindow) {
   )
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const responseHeaders = details.responseHeaders ?? {}
+
     if (isWebPanelUrl(details.url)) {
       callback({ responseHeaders })
+
       return
     }
-    addRendererHeaders(responseHeaders, { document: isRendererUrl(details.url, true) })
+
+    addRendererHeaders(responseHeaders, { document: matchesRendererUrl(details.url, true, developmentUrl()) })
     callback({ responseHeaders })
   })
 }

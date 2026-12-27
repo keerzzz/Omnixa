@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { EventEmitter } from "node:events"
 import { MessageChannel } from "node:worker_threads"
 import type { MessagePortMain, WebContents } from "electron"
+import type { LocalPackage } from "@omnixa/schema/local-package"
 import { Effect, Layer, ManagedRuntime, Predicate, Schema, Stream } from "effect"
 import { Rpc, RpcGroup, RpcMessage, RpcServer } from "effect/rpc"
 import { Transferable } from "effect/workers"
@@ -11,9 +12,73 @@ import { FilesOpenFilePicker } from "../shared/ipc-rpc/files"
 import { IpcPortHandoff, IpcServerProtocolLive } from "./ipc-transport"
 
 describe("desktop RPC transport", () => {
+  test("native target RPC dispatches only its decoded fields and rejects malformed requests", async () => {
+    const rpc = ExtensionRpcs.requests.get("ExtensionPackageTarget")
+
+    if (!Predicate.isTagged(rpc, "ExtensionPackageTarget")) throw new Error("Missing target RPC")
+    const requests = RpcGroup.make(rpc)
+    const received: LocalPackage.TargetAction[] = []
+
+    const handlers = requests.toLayer({
+      ExtensionPackageTarget: (input) =>
+        Effect.sync(() => {
+          received.push(input)
+        }),
+    })
+
+    const live = RpcServer.layer(requests).pipe(Layer.provide(handlers), Layer.provideMerge(IpcServerProtocolLive))
+    const runtime = ManagedRuntime.make(live)
+    const handoff = await runtime.runPromise(IpcPortHandoff)
+    const channel = new MessageChannel()
+    handoff.bind(sender(1), serverPort(channel.port1))
+
+    try {
+      const valid: LocalPackage.TargetAction[] = [
+        { action: "register" },
+        { action: "withdraw", directory: "/missing/project" },
+        { action: "revoke", directory: "/project", id: "acme.pool", digest: "a".repeat(64) },
+      ]
+
+      for (const [id, input] of valid.entries()) {
+        const response = await call(channel.port2, id, "ExtensionPackageTarget", input)
+        expect(response.exit._tag).toBe("Success")
+      }
+
+      // Main receives no renderer-supplied confirmation or registration directory.
+      await call(channel.port2, 3, "ExtensionPackageTarget", {
+        action: "register",
+        directory: "/renderer/chosen",
+        confirmed: 1,
+      })
+      await call(channel.port2, 4, "ExtensionPackageTarget", {
+        action: "revoke",
+        directory: "/project",
+        id: "acme.pool",
+        digest: "a".repeat(64),
+        confirmed: 1,
+      })
+      expect(received).toEqual([...valid, valid[0], valid[2]])
+
+      for (const [offset, input] of [
+        { action: "withdraw", directory: "" },
+        { action: "withdraw" },
+        { action: "revoke", directory: "/project", id: "acme.pool", digest: "invalid" },
+      ].entries()) {
+        const response = await call(channel.port2, 5 + offset, "ExtensionPackageTarget", input)
+        expect(response.exit._tag).toBe("Failure")
+      }
+
+      expect(received).toHaveLength(5)
+    } finally {
+      channel.port2.close()
+      await runtime.dispose()
+    }
+  })
+
   test("accepts the structured-cloned archive bytes used by the packaged installation request", () => {
     const rpc = ExtensionRpcs.requests.get("ExtensionPackageManage")
-    if (!rpc || rpc._tag !== "ExtensionPackageManage") throw new Error("Missing package RPC")
+
+    if (!Predicate.isTagged(rpc, "ExtensionPackageManage")) throw new Error("Missing package RPC")
     const decode = Schema.decodeUnknownSync(Schema.toCodecJson(rpc.payloadSchema))
     const target = { directory: "/project", server: "http://127.0.0.1:4111", instance: "pilot" }
     const operation = { action: "install" as const, id: "notes", version: "1", digest: "a".repeat(64) }
@@ -22,6 +87,38 @@ describe("desktop RPC transport", () => {
     expect(decode(structuredClone(omitUndefined(payload))).operation).toEqual(payload.operation)
     expect(decode({ ...target, operation }).operation).toEqual(operation)
     expect(() => decode({ ...target, operation: { ...operation, source: "UEsA/w==" } })).toThrow()
+  })
+
+  test("a storage request selects versions only and cannot provide a confirmation, keys or a second location", () => {
+    const rpc = ExtensionRpcs.requests.get("ExtensionPackageStorageChange")
+
+    if (!Predicate.isTagged(rpc, "ExtensionPackageStorageChange")) throw new Error("Missing storage RPC")
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(rpc.payloadSchema))
+    const target = { directory: "/project", server: "http://127.0.0.1:4111", instance: "ordinary" }
+    const source = { id: "acme.package", digest: "a".repeat(64) }
+
+    for (const subject of [
+      { kind: "purge", ...source },
+      { kind: "migrate", ...source, toDigest: "b".repeat(64) },
+    ] as const) {
+      expect(
+        decode({
+          ...target,
+          ticket: "renderer",
+          confirmed: 1,
+          window: 42,
+          port: 1,
+          subject: { ...subject, serverID: "other", keys: ["account"], toDirectory: "/other" },
+        }),
+      ).toStrictEqual({ ...target, subject })
+    }
+
+    for (const subject of [
+      { kind: "export", ...source },
+      { kind: "migrate", ...source },
+      { kind: "purge", id: "x" },
+    ])
+      expect(() => decode({ ...target, subject })).toThrow()
   })
 
   test("decodes renderer payloads whose optional fields are undefined", async () => {

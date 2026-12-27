@@ -4,7 +4,7 @@ export type { Context, Metadata, Namespace, Options, Result } from "@omnixa/sche
 
 import { ToolDefinition, type ToolCall } from "@omnixa/ai"
 import { Tool } from "@omnixa/schema/tool"
-import { Cause, Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Types } from "effect"
+import { Cause, Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Struct, Types } from "effect"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import type { Agent } from "./agent.js"
 import { App } from "./app.js"
@@ -366,12 +366,11 @@ const layer = Layer.effect(
                         })
                       : undefined),
                 )
-                return {
-                  ...tool,
+                return Struct.assign(tool, {
                   placement: "direct" as const,
                   ...(options === undefined ? {} : { options }),
                   ...(producer === undefined ? {} : { producer }),
-                }
+                })
               }),
               ...(codeModeEnabled
                 ? Array.from(codeModeTools.values()).map((tool) => {
@@ -389,8 +388,7 @@ const layer = Layer.effect(
                           ? []
                           : [{ name: namespace.name, description: namespace.description }]
                       })
-                    return {
-                      ...definition(tool),
+                    return Struct.assign(definition(tool), {
                       placement: "codemode" as const,
                       ...(options === undefined ? {} : { options }),
                       ...(producer === undefined ? {} : { producer }),
@@ -399,7 +397,7 @@ const layer = Layer.effect(
                       ...(namespaceMetadata.length === 0 && tool.options?.namespace === undefined
                         ? {}
                         : { namespaceMetadata }),
-                    }
+                    })
                   })
                 : []),
             ]).toSorted((left, right) => {
@@ -470,7 +468,7 @@ function schemaMakeError(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-function registrationError(tool: Tool.Info) {
+export function registrationError(tool: Tool.Info) {
   const namespace = tool.options?.namespace
   if (namespace !== undefined) {
     const error = namespaceError(namespace)
@@ -488,10 +486,9 @@ function registrationError(tool: Tool.Info) {
       const options = captureOptions(tool.options)
       // Raw JSON Schema extensions must remain JSON values, so an invalid tool
       // cannot make the whole request snapshot fail during capture.
-      return Schema.decodeUnknownSync(Schema.Json)({
-        ...captured,
-        ...(options === undefined ? {} : { options }),
-      })
+      return Schema.decodeUnknownSync(Schema.Json)(
+        options === undefined ? captured : Struct.assign(captured, { options }),
+      )
     },
     catch: (error) =>
       new RegistrationError({ name: id, message: `Invalid tool definition ${id}: ${schemaMakeError(error)}` }),

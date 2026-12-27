@@ -4,6 +4,7 @@ import type { Accessor } from "solid-js"
 import type { DesktopMenuAction } from "@/shell/commands/desktop-menu"
 import type { DraftStore } from "@/runtime/persistence/drafts"
 import type { Bridge } from "@omnixa/gui-extensions/sdk/bridge"
+import type { LocalPackage } from "@omnixa/schema/local-package"
 
 type PickerPaths = string | string[] | null
 
@@ -22,6 +23,23 @@ type SaveFilePickerOptions = { title?: string; defaultPath?: string }
 type PlatformName = "web" | "desktop"
 
 type DesktopOS = "macos" | "windows" | "linux"
+
+type StorageVersion = Pick<LocalPackage.Release, "version" | "digest">
+
+type StorageSource = Pick<LocalPackage.Release, "id" | "digest">
+
+export type PackageStorageItem = StorageSource & StorageVersion & { readonly destinations: readonly StorageVersion[] }
+
+export type PackageStorageAction = StorageSource &
+  ({ kind: "purge" } | { kind: "import" } | { kind: "migrate"; toDigest: string })
+
+/** Only the application host can request a native review of saved package data. */
+type PackageStorage = {
+  readonly storageList?: (target: LocalPackage.Target) => Promise<readonly PackageStorageItem[]>
+  readonly changeStorage?: (
+    input: LocalPackage.Target & { subject: PackageStorageAction },
+  ) => Promise<"committed" | "content_changed" | "quota_exceeded" | "canceled" | "failed">
+}
 
 export type FatalRendererErrorLog = {
   error: string
@@ -114,7 +132,7 @@ type PlatformBase = {
   recordFatalRendererError?(error: FatalRendererErrorLog): Promise<void>
 
   /** GUI extension bridge to the main-process extension host (desktop only). */
-  extensions?: Bridge
+  extensions?: Bridge & { readonly manager?: Bridge["manager"] & PackageStorage }
 }
 
 export type Platform = PlatformBase &

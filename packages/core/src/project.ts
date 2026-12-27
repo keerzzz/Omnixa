@@ -12,6 +12,7 @@ import { FSUtil } from "@omnixa/util/fs-util"
 import { Git } from "./git.js"
 import { AppProcess } from "@omnixa/util/process"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Hash } from "@omnixa/util/hash"
 import { ProjectSchema } from "./project/schema.js"
 import { ProjectTable, upsertProject } from "./project/sql.js"
@@ -44,6 +45,98 @@ interface Resolved {
   readonly canonical: AbsolutePath
   readonly vcs?: Vcs
 }
+
+export class DiscoveryError extends Schema.TaggedError<DiscoveryError>()("Project.DiscoveryError", {
+  directory: AbsolutePath,
+  reason: Schema.Literals(["git_command_failed", "git_history_unavailable", "hg_history_unavailable"]),
+}) {}
+
+/** Discovers a target without acquiring Project, Database, or a Location runtime. */
+export const discover = Effect.fn("Project.discover")(function* (input: AbsolutePath) {
+  const fs = yield* FSUtil.Service
+  const proc = yield* AppProcess.Service
+  const failures: DiscoveryError[] = []
+  const git = LayerNode.compile(Git.node, {
+    replacements: [
+      FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
+      AppProcess.node.replace(
+        Layer.succeed(
+          AppProcess.Service,
+          AppProcess.Service.of({
+            ...proc,
+            run: (command, options) => {
+              const allowed = [
+                ["rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"],
+                ["remote", "get-url", "origin"],
+                ["rev-list", "--max-parents=0", "HEAD"],
+                ["worktree", "list", "--porcelain"],
+              ]
+              if (
+                command._tag !== "StandardCommand" ||
+                !allowed.some(
+                  (args) => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]),
+                )
+              ) {
+                failures.push(new DiscoveryError({ directory: input, reason: "git_command_failed" }))
+                return Effect.fail(new AppProcess.AppProcessError({ command: "Project.discover" }))
+              }
+              const history = command.args[0] === "rev-list"
+              return proc
+                .run(
+                  ChildProcess.make(
+                    command.command,
+                    ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", ...command.args],
+                    {
+                      ...command.options,
+                      // Do not inherit Git trace destinations, repository overrides, or fetch credentials.
+                      env: {
+                        ...Object.fromEntries(
+                          ["PATH", "HOME", "XDG_CONFIG_HOME", "SYSTEMROOT", "USERPROFILE", "PROGRAMDATA"].flatMap(
+                            (name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]),
+                          ),
+                        ),
+                        GIT_ALLOW_PROTOCOL: "",
+                        GIT_TERMINAL_PROMPT: "0",
+                        // Older Git does not accept --no-lazy-fetch; the variable is understood by every version.
+                        GIT_NO_LAZY_FETCH: "1",
+                        LC_ALL: "C",
+                      },
+                      extendEnv: false,
+                    },
+                  ),
+                  options,
+                )
+                .pipe(
+                  Effect.tap((result) =>
+                    Effect.sync(() => {
+                      if (result.exitCode !== 0 && command.args[0] !== "remote")
+                        failures.push(
+                          new DiscoveryError({
+                            directory: input,
+                            reason: history ? "git_history_unavailable" : "git_command_failed",
+                          }),
+                        )
+                    }),
+                  ),
+                  Effect.tapError(() =>
+                    Effect.sync(() => {
+                      failures.push(new DiscoveryError({ directory: input, reason: "git_command_failed" }))
+                    }),
+                  ),
+                )
+            },
+          }),
+        ),
+      ),
+    ],
+  })
+  const result: Resolved = yield* Effect.gen(function* () {
+    const service = yield* Git.Service
+    return yield* identify(input, fs, service, proc, true)
+  }).pipe(Effect.provide(git))
+  if (failures[0]) return yield* failures[0]
+  return result
+})
 
 // Keep this filesystem-only; permission checks use it and should not execute VCS commands.
 export const root = Effect.fn("Project.root")(function* (
@@ -254,129 +347,8 @@ const layer = Layer.effect(
       if (row) yield* bus.publish(ProjectSchema.Event.Updated, fromRow(row))
     })
 
-    const cached = Effect.fnUntraced(function* (dir: string) {
-      return yield* fs.readFileString(path.join(dir, "omnixa")).pipe(
-        Effect.map((value) => value.trim()),
-        Effect.map((value) => (value ? ID.make(value) : undefined)),
-        Effect.orElseSucceed(() => undefined),
-      )
-    })
-
-    const remote = Effect.fnUntraced(function* (repo: Git.Repository) {
-      const origin = yield* git.remote.get(repo)
-      if (!origin) return undefined
-      const normalized = url(origin)
-      if (!normalized) return undefined
-      return ID.make(Hash.fast(`git-remote:${normalized}`))
-    })
-
-    function url(input: string) {
-      const value = input.trim()
-      if (!value) return undefined
-
-      const parsed = URL.parse(value)
-      if (parsed) {
-        if (parsed.protocol === "file:") return undefined
-        return parts(parsed.hostname, parsed.pathname)
-      }
-      const scp = value.match(/^([^@/:]+@)?([^/:]+):(.+)$/)
-      if (scp) return parts(scp[2], scp[3])
-      return undefined
-    }
-
-    function parts(host: string, name: string) {
-      const pathname = name
-        .replace(/^\/+/, "")
-        .replace(/\.git\/?$/, "")
-        .replace(/\/+$/, "")
-      if (!host || !pathname) return undefined
-      return `${host.toLowerCase()}/${pathname}`
-    }
-
-    const rootCommit = Effect.fnUntraced(function* (repo: Git.Repository) {
-      const root = (yield* git.history.rootCommits(repo))[0]
-      return root ? ID.make(root) : undefined
-    })
-
-    // Mercurial identity uses the cached ID or the first root changeset; remote-derived
-    // identity (the git `remote()` path) is a follow-up.
-    const hgRoot = Effect.fnUntraced(function* (worktree: AbsolutePath) {
-      const result = yield* proc
-        .run(
-          ChildProcess.make("hg", ["log", "-r", "roots(all())", "-T", "{node}\n"], {
-            cwd: worktree,
-            env: { HGPLAIN: "1" },
-            extendEnv: true,
-            stdin: "ignore",
-          }),
-        )
-        .pipe(Effect.orElseSucceed(() => undefined))
-      if (!result || result.exitCode !== 0) return undefined
-      const node = result.stdout
-        .toString("utf8")
-        .split("\n")
-        .map((item) => item.trim())
-        .filter(Boolean)
-        .toSorted()[0]
-      return node ? ID.make(node) : undefined
-    })
-
-    const hgDiscover = Effect.fnUntraced(function* (dotHg: AbsolutePath) {
-      const worktree = AbsolutePath.make(path.dirname(dotHg))
-      const store = AbsolutePath.make(dotHg)
-      const previous = yield* cached(store)
-      const id = previous ?? (yield* hgRoot(worktree))
-      return {
-        previous,
-        id: id ?? ID.global,
-        directory: worktree,
-        vcs: { type: "hg" as const, store },
-      }
-    })
-
     const resolve = Effect.fn("Project.resolve")(function* (input: AbsolutePath) {
-      const directory = AbsolutePath.make(yield* fs.resolve(input))
-      const native = yield* fs.up({ targets: [".git", ".hg"], start: directory, mode: "first" }).pipe(
-        Effect.map((matches) => matches[0]),
-        Effect.orElseSucceed(() => undefined),
-      )
-      const repo =
-        native && path.basename(native) === ".git"
-          ? yield* git.repo.discover(AbsolutePath.make(path.dirname(native)))
-          : undefined
-      if (repo) {
-        const previous = yield* cached(repo.commonDirectory)
-        const id = (yield* remote(repo)) ?? previous ?? (yield* rootCommit(repo))
-        const canonical =
-          repo.gitDirectory === repo.commonDirectory
-            ? repo.worktree
-            : yield* git.worktree.list(repo).pipe(
-                Effect.map((items) => items.find((item) => item.kind === "main")?.directory ?? repo.worktree),
-                Effect.orElseSucceed(() => repo.worktree),
-              )
-        return yield* persist({
-          previous,
-          id: id ?? ID.global,
-          directory: repo.worktree,
-          canonical,
-          vcs: { type: "git" as const, store: repo.commonDirectory },
-        })
-      }
-
-      const hg = native && path.basename(native) === ".hg" ? yield* hgDiscover(AbsolutePath.make(native)) : undefined
-      if (hg) {
-        return yield* persist({
-          ...hg,
-          canonical: hg.directory,
-        })
-      }
-
-      return yield* persist({
-        id: ID.make(Hash.fast(`directory:${directory}`)),
-        directory,
-        canonical: directory,
-        vcs: undefined,
-      })
+      return yield* persist(yield* identify(input, fs, git, proc, false).pipe(Effect.orDie))
     })
 
     return Service.of({ list, update, activate, resolve })
@@ -387,4 +359,137 @@ export const node = makeGlobalNode({
   service: Service,
   layer: layer,
   deps: [Bus.node, Database.node, FSUtil.node, Git.node, AppProcess.node],
+})
+
+// Both durable resolution and untrusted target preview use this identity algorithm.
+const identify = Effect.fnUntraced(function* (
+  input: AbsolutePath,
+  fs: FSUtil.Interface,
+  git: Git.Interface,
+  proc: AppProcess.Interface,
+  readOnly: boolean,
+) {
+  const cached = Effect.fnUntraced(function* (dir: string) {
+    return yield* fs.readFileString(path.join(dir, "omnixa")).pipe(
+      Effect.map((value) => value.trim()),
+      Effect.map((value) => (value ? ID.make(value) : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    )
+  })
+
+  const remote = Effect.fnUntraced(function* (repo: Git.Repository) {
+    const origin = yield* git.remote.get(repo)
+    if (!origin) return undefined
+    const normalized = url(origin)
+    if (!normalized) return undefined
+    return ID.make(Hash.fast(`git-remote:${normalized}`))
+  })
+
+  function url(input: string) {
+    const value = input.trim()
+    if (!value) return undefined
+
+    const parsed = URL.parse(value)
+    if (parsed) {
+      if (parsed.protocol === "file:") return undefined
+      return parts(parsed.hostname, parsed.pathname)
+    }
+    const scp = value.match(/^([^@/:]+@)?([^/:]+):(.+)$/)
+    if (scp) return parts(scp[2], scp[3])
+    return undefined
+  }
+
+  function parts(host: string, name: string) {
+    const pathname = name
+      .replace(/^\/+/, "")
+      .replace(/\.git\/?$/, "")
+      .replace(/\/+$/, "")
+    if (!host || !pathname) return undefined
+    return `${host.toLowerCase()}/${pathname}`
+  }
+
+  const rootCommit = Effect.fnUntraced(function* (repo: Git.Repository) {
+    const root = (yield* git.history.rootCommits(repo))[0]
+    return root ? ID.make(root) : undefined
+  })
+
+  // Mercurial identity uses the cached ID or the first root changeset; remote-derived
+  // identity (the git `remote()` path) is a follow-up.
+  const hgRoot = Effect.fnUntraced(function* (worktree: AbsolutePath) {
+    const result = yield* proc
+      .run(
+        ChildProcess.make("hg", ["log", "-r", "roots(all())", "-T", "{node}\n"], {
+          cwd: worktree,
+          env: { HGPLAIN: "1" },
+          extendEnv: true,
+          stdin: "ignore",
+        }),
+      )
+      .pipe(Effect.orElseSucceed(() => undefined))
+    if (!result || result.exitCode !== 0) return undefined
+    const node = result.stdout
+      .toString("utf8")
+      .split("\n")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .toSorted()[0]
+    return node ? ID.make(node) : undefined
+  })
+
+  const hgDiscover = Effect.fnUntraced(function* (dotHg: AbsolutePath) {
+    const worktree = AbsolutePath.make(path.dirname(dotHg))
+    const store = AbsolutePath.make(dotHg)
+    const previous = yield* cached(store)
+    if (!previous && readOnly)
+      return yield* new DiscoveryError({ directory: worktree, reason: "hg_history_unavailable" })
+    const id = previous ?? (yield* hgRoot(worktree))
+    return {
+      previous,
+      id: id ?? ID.global,
+      directory: worktree,
+      vcs: { type: "hg" as const, store },
+    }
+  })
+  const directory = AbsolutePath.make(yield* fs.resolve(input))
+  const native = yield* fs.up({ targets: [".git", ".hg"], start: directory, mode: "first" }).pipe(
+    Effect.map((matches) => matches[0]),
+    Effect.orElseSucceed(() => undefined),
+  )
+  const repo =
+    native && path.basename(native) === ".git"
+      ? yield* git.repo.discover(AbsolutePath.make(path.dirname(native)))
+      : undefined
+  if (repo) {
+    const previous = yield* cached(repo.commonDirectory)
+    const id = (yield* remote(repo)) ?? previous ?? (yield* rootCommit(repo))
+    const canonical =
+      repo.gitDirectory === repo.commonDirectory
+        ? repo.worktree
+        : yield* git.worktree.list(repo).pipe(
+            Effect.map((items) => items.find((item) => item.kind === "main")?.directory ?? repo.worktree),
+            Effect.orElseSucceed(() => repo.worktree),
+          )
+    return {
+      previous,
+      id: id ?? ID.global,
+      directory: repo.worktree,
+      canonical,
+      vcs: { type: "git" as const, store: repo.commonDirectory },
+    }
+  }
+
+  const hg = native && path.basename(native) === ".hg" ? yield* hgDiscover(AbsolutePath.make(native)) : undefined
+  if (hg) {
+    return {
+      ...hg,
+      canonical: hg.directory,
+    }
+  }
+
+  return {
+    id: ID.make(Hash.fast(`directory:${directory}`)),
+    directory,
+    canonical: directory,
+    vcs: undefined,
+  }
 })

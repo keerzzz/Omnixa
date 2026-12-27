@@ -17,6 +17,29 @@ export type WebPanelConfirmRequest =
       readonly target: WebPanelConfirmTarget
     }
   | {
+      readonly action: "management_switch"
+      readonly extensionId: string
+      readonly packageID: string
+      readonly fromVersion: string
+      readonly fromDigest: string
+      readonly toVersion: string
+      readonly toDigest: string
+      readonly target: WebPanelConfirmTarget
+    }
+  | {
+      readonly action: "management_write"
+      readonly extensionId: string
+      readonly contentDigest: string
+      readonly instance: string
+      readonly project: string
+      readonly packageID: string
+      readonly packageDigest: string
+      readonly rpcID: string
+      readonly method: string
+      readonly argumentsJSON?: string
+      readonly target: WebPanelConfirmTarget
+    }
+  | {
       readonly action: "migrate_storage"
       readonly extensionId: string
       readonly fromDigest: string
@@ -66,6 +89,8 @@ const ACTION_KEYS: Record<WebPanelConfirmRequest["action"], TrustedNativeKey> = 
   authorize_and_enable: "desktop.webPanel.confirm.authorize_and_enable",
   migrate_storage: "desktop.webPanel.confirm.migrate_storage",
   purge_storage: "desktop.webPanel.confirm.purge_storage",
+  management_write: "desktop.webPanel.confirm.management_write",
+  management_switch: "desktop.webPanel.confirm.management_switch",
 }
 
 const SCOPE_KEYS: Record<WebPanelConfirmRequest["action"], TrustedNativeKey> = {
@@ -75,10 +100,12 @@ const SCOPE_KEYS: Record<WebPanelConfirmRequest["action"], TrustedNativeKey> = {
   authorize_and_enable: "desktop.webPanel.confirm.scope.authorize_and_enable",
   migrate_storage: "desktop.webPanel.confirm.scope.migrate_storage",
   purge_storage: "desktop.webPanel.confirm.scope.purge_storage",
+  management_write: "desktop.webPanel.confirm.scope.management_write",
+  management_switch: "desktop.webPanel.confirm.scope.management_switch",
 }
 
-function safeValue(value: string | number) {
-  return JSON.stringify(String(value)).replace(
+function escapeDirectionalControls(value: string) {
+  return value.replace(
     /[\u0085\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
     (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
   )
@@ -86,13 +113,31 @@ function safeValue(value: string | number) {
 
 export function buildWebPanelConfirmDialog(request: WebPanelConfirmRequest): WebPanelConfirmDialog {
   const label = trustedNativeT(ACTION_KEYS[request.action])
+
   const rows: [string, string | number][] = [
     [trustedNativeT("desktop.webPanel.confirm.field.extension"), request.extensionId],
     [trustedNativeT("desktop.webPanel.confirm.field.directory"), request.target.directory],
     [trustedNativeT("desktop.webPanel.confirm.field.window"), request.target.windowId],
   ]
 
-  if (request.action === "migrate_storage") {
+  if (request.action === "management_switch") {
+    rows.push(
+      [trustedNativeT("desktop.webPanel.confirm.field.backend"), request.packageID],
+      [trustedNativeT("desktop.webPanel.confirm.field.currentVersion"), request.fromVersion],
+      [trustedNativeT("desktop.webPanel.confirm.field.fromDigest"), request.fromDigest],
+      [trustedNativeT("desktop.webPanel.confirm.field.targetVersion"), request.toVersion],
+      [trustedNativeT("desktop.webPanel.confirm.field.toDigest"), request.toDigest],
+    )
+  } else if (request.action === "management_write") {
+    rows.push(
+      [trustedNativeT("desktop.webPanel.confirm.field.digest"), request.contentDigest],
+      [trustedNativeT("desktop.webPanel.confirm.field.instance"), request.instance],
+      [trustedNativeT("desktop.webPanel.confirm.field.project"), request.project],
+      [trustedNativeT("desktop.webPanel.confirm.field.backend"), request.packageID],
+      [trustedNativeT("desktop.webPanel.confirm.field.backendDigest"), request.packageDigest],
+      [trustedNativeT("desktop.webPanel.confirm.field.method"), request.rpcID + " / " + request.method],
+    )
+  } else if (request.action === "migrate_storage") {
     rows.push(
       [trustedNativeT("desktop.webPanel.confirm.field.fromDigest"), request.fromDigest],
       [trustedNativeT("desktop.webPanel.confirm.field.toDigest"), request.toDigest],
@@ -119,7 +164,14 @@ export function buildWebPanelConfirmDialog(request: WebPanelConfirmRequest): Web
   }
 
   const detail = [
-    ...rows.map(([key, value]) => `${key}  ${safeValue(value)}`),
+    ...rows.map(([key, value]) => `${key}  ${escapeDirectionalControls(JSON.stringify(String(value)))}`),
+    ...(request.action === "management_write"
+      ? [
+          trustedNativeT("desktop.webPanel.confirm.field.arguments") +
+            "  " +
+            escapeDirectionalControls(request.argumentsJSON ?? trustedNativeT("desktop.webPanel.confirm.field.none")),
+        ]
+      : []),
     trustedNativeT(SCOPE_KEYS[request.action]),
   ].join("\n")
 
@@ -145,9 +197,12 @@ export function createNativeWebPanelConfirm<W extends NativeDialogWindow>(
   return async (request, dialogOptions) => {
     if (!request.target.isValid()) return false
     const parent = adapter.resolveWindow(request.target.windowId)
+
     if (!parent || parent.isDestroyed()) return false
     const result = await adapter.showMessageBox(parent, dialogOptions)
+
     if (parent.isDestroyed() || !request.target.isValid()) return false
+
     return result.response === 1
   }
 }
@@ -156,10 +211,12 @@ export function createNativeWebPanelConfirm<W extends NativeDialogWindow>(
 export function createElectronWebPanelConfirm(): WebPanelConfirmFn {
   return async (request, dialogOptions) => {
     const { BrowserWindow, dialog } = await import("electron")
+
     const confirm = createNativeWebPanelConfirm({
       resolveWindow: (windowId) => BrowserWindow.fromId(windowId),
       showMessageBox: (parent, options) => dialog.showMessageBox(parent, { ...options, buttons: [...options.buttons] }),
     })
+
     return confirm(request, dialogOptions)
   }
 }

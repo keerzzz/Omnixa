@@ -1,5 +1,6 @@
 {
   "name": "@omnixa/desktop",
+  "description": "Omnixa is an open source agent workbench that helps you build and orchestrate with any AI model.",
   "private": true,
   "version": "0.0.31",
   "type": "module",

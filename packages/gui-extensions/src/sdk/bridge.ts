@@ -192,8 +192,8 @@ export interface WebPanelInstalledSummary {
   readonly name: string
   /** Version string of the active version, or the most recently installed version when inactive. */
   readonly version: string
-  /** Host UI slot supported by the panel; currently fixed to `"side_panel"`. */
-  readonly slot: "side_panel"
+  /** Host UI slot supported by the panel: a session side panel or an isolated management page. */
+  readonly slot: "side_panel" | "management_page"
   /** Panel tab title from the representative version's `webPanel.title`. */
   readonly title: string
   /** SHA-256 content digest currently active for this extension; omitted when none is active. */
@@ -212,7 +212,7 @@ export interface WebPanelInstalledSummary {
 
 /** Snapshot returned by `WebPanelBridgeClient.list()`. */
 export interface WebPanelListResult {
-  /** True when running in a packaged desktop build where third-party Web Panel activation stays fail-closed. */
+  /** True when the desktop app runs packaged (`app.isPackaged`); `/2` Web Panel management and mounting apply equally in development and packaged builds. */
   readonly packaged: boolean
   /** Installed Web Panel extensions and their per-digest versions, grants, and storage usage. */
   readonly panels: readonly WebPanelInstalledSummary[]
@@ -245,6 +245,18 @@ export interface WebPanelMountInfo {
   readonly title: string
   /** Capabilities currently granted to this exact mounted content digest. */
   readonly grantedCapabilities: readonly GuiExtension.WebPanelCapability[]
+}
+
+/** Availability of the management entry for one installed `management_page` extension and host-captured target. */
+export interface WebPanelManagementStatus {
+  /** True only when the `/2` activation, grant, Management Surface, and authoritative backend binding all match. */
+  readonly available: boolean
+  /** Machine-readable unavailability reason when `available` is false; omitted when available. */
+  readonly reason?: string
+  /** Logical `management.page` identifier when available; omitted otherwise. */
+  readonly managementPage?: string
+  /** Declared `management.rpc.id` when available; omitted otherwise. */
+  readonly rpcID?: string
 }
 
 /**
@@ -357,7 +369,8 @@ export interface WebPanelPrefillEvent {
 
 /**
  * Renderer bridge for isolated `omnixa.gui-extension/2` Web Panels (G01 track 2).
- * All management and mount methods reject fail-closed in packaged desktop builds until packaged sign-off.
+ * Management and mount methods apply equally in development and packaged desktop builds; legacy `/1`
+ * and any Electron `main` code remain blocked by their own hosts.
  */
 export interface WebPanelBridgeClient {
   /**
@@ -376,7 +389,7 @@ export interface WebPanelBridgeClient {
   list(): Promise<WebPanelListResult>
   /**
    * Installs a validated local Web Panel archive after native main-process confirmation.
-   * Rejects if confirmation is declined, the archive is invalid, or the build is packaged.
+   * Rejects if confirmation is declined or the archive is invalid.
    *
    * @param input - Workspace context and raw archive bytes to install.
    * @returns Installed extension identifier, content digest, and version.
@@ -418,7 +431,7 @@ export interface WebPanelBridgeClient {
   }>
   /**
    * Enables a content-addressed Web Panel version after native confirmation, optionally authorizing it in the same step.
-   * Rejects when unauthorized (if `authorize` is false), declined, or running in a packaged build.
+   * Rejects when unauthorized (if `authorize` is false) or declined.
    *
    * @param input - Enable target, digest, workspace directory, and optional combined authorization flag.
    * @returns Activation status (`pending_mount`, `ready`, `discarded`, `rolled_back`, or `blocked`).
@@ -500,13 +513,31 @@ export interface WebPanelBridgeClient {
   }): Promise<WebPanelPurgePreview>
   /**
    * Issues or reuses a window-scoped mount lease and nonce-scoped `oc://ext-panel/` entry URL for an enabled panel.
-   * Rejects when the extension is not enabled, lacks a live grant, or runs in a packaged build.
+   * Rejects when the extension is not enabled or lacks a live grant.
    *
    * @param extensionId - Enabled extension identifier to mount in the current window.
    * @param target - Current business target (`serverID`, `serverAttempt`, directory, optional workspace and session).
    * @returns Issued mount lease with `mountID`, `epoch`, and `entryUrl`.
    */
   mount(extensionId: string, target: WebPanelMountTarget): Promise<WebPanelMountInfo>
+  /**
+   * Evaluates whether the management entry is available for an installed `management_page` extension and a
+   * host-captured target, without mounting the page.
+   *
+   * @param extensionId - Installed `/2` extension identifier.
+   * @param target - Host-captured server attempt and location; never taken from the iframe.
+   * @returns Availability and an optional machine-readable reason; never throws for an unavailable binding.
+   */
+  managementStatus(extensionId: string, target: WebPanelMountTarget): Promise<WebPanelManagementStatus>
+  /**
+   * Opens (or reuses) the isolated management mount for an available `management_page` extension.
+   * Fails closed when the `/2` activation, grant, or authoritative backend binding is not ready.
+   *
+   * @param extensionId - Installed `/2` extension identifier.
+   * @param target - Host-captured server attempt and location; session targets are rejected.
+   * @returns Active mount lease for the management iframe.
+   */
+  managementMount(extensionId: string, target: WebPanelMountTarget): Promise<WebPanelMountInfo>
   /**
    * Updates the business target bound to an existing mount, revoking its previous nonce and rotating `epoch`.
    * Returns `null` when the mount no longer exists or was revoked.
@@ -773,8 +804,15 @@ export interface Bridge {
       /** Immutable archive bytes produced from the pinned Git commit snapshot. */
       readonly source: Uint8Array
     }>
-    /** An ordinary sidecar exposes no management grant. */
+    /** Available confirmed targets and a credential-free signal for native lifecycle confirmation. */
     readonly connection?: () => Promise<LocalPackage.Connection | null>
+    /**
+     * Requests native target registration, withdrawal, or an exact package digest approval revocation.
+     * Registration chooses its directory in main. Success never retries a package action or restores approvals.
+     *
+     * @param input - Target action with only the exact directory and package digest when required.
+     */
+    readonly target?: (input: LocalPackage.TargetAction) => Promise<void>
     /**
      * Only the window host receives a confirmed renderer. Omitting the entry withdraws that target (or a single package on that target when `packageID` is given).
      *

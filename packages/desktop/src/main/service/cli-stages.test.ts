@@ -1,11 +1,75 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { NodeFileSystem, NodePath } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
 
-import { cleanStages } from "./cli-stages"
+import { cleanStages, stageCli } from "./cli-stages"
+
+describe("stageCli", () => {
+  test.each([
+    { name: "missing cache", source: "binary-new\n", cached: null },
+    { name: "matching cache", source: "binary-new\n", cached: "binary-new\n" },
+    { name: "same-length stale cache", source: "binary-new\n", cached: "binary-old\n" },
+    { name: "truncated cache", source: "binary-new\n", cached: "bin" },
+    { name: "missing bundled source", source: null, cached: "binary-old\n" },
+  ])("uses the current bundled bytes with $name", async (input) => {
+    const root = mkdtempSync(path.join(tmpdir(), "omnixa-cli-stage-"))
+    const source = path.join(root, "bundled")
+    const destination = path.join(root, "cli", "0.0.31", "omnixa-cli")
+
+    try {
+      if (input.source !== null) {
+        writeFileSync(source, input.source)
+        utimesSync(source, 1, 1)
+      }
+
+      if (input.cached !== null) {
+        mkdirSync(path.dirname(destination), { recursive: true })
+        writeFileSync(destination, input.cached)
+
+        if (process.platform !== "win32") chmodSync(destination, 0o755)
+        utimesSync(destination, 1, 1)
+      }
+
+      const before = input.cached === null ? undefined : statSync(destination)
+
+      const staged = Effect.runPromise(
+        stageCli(source, destination).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
+      )
+
+      if (input.source === null) {
+        await expect(staged).rejects.toThrow()
+        expect(readFileSync(destination, "utf8")).toBe(input.cached)
+
+        return
+      }
+
+      expect(await staged).toBe(destination)
+      expect(readFileSync(destination, "utf8")).toBe(input.source)
+      expect(readdirSync(path.dirname(destination))).toEqual(["omnixa-cli"])
+
+      if (input.source === input.cached) {
+        if (!before) throw new Error("Expected the cached executable before staging")
+        expect(statSync(destination).ino).toBe(before.ino)
+        expect(statSync(destination).mtimeMs).toBe(before.mtimeMs)
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe("cleanStages", () => {
   test.each([

@@ -5,16 +5,19 @@ export const rendererHost = "renderer"
 /** Files of installed GUI extensions: `oc://extensions/<id>/<path>`. */
 export const extensionHost = "extensions"
 
-export function isRendererUrl(value?: string, html = false) {
+export function rendererDevelopmentUrl(packaged: boolean, configuredUrl: string | undefined) {
+  return packaged ? undefined : configuredUrl
+}
+
+export function matchesRendererUrl(value?: string, html = false, developmentUrl?: string) {
   if (!value || !URL.canParse(value)) return false
   const url = new URL(value)
 
   if (html && !url.pathname.endsWith(".html")) return false
 
   if (url.protocol === `${rendererProtocol}:` && url.host === rendererHost) return true
-  const devUrl = process.env.ELECTRON_RENDERER_URL
 
-  if (!devUrl || !URL.canParse(devUrl)) return false
+  if (!developmentUrl || !URL.canParse(developmentUrl)) return false
 
-  return url.origin === new URL(devUrl).origin
+  return url.origin === new URL(developmentUrl).origin
 }

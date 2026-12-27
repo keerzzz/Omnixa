@@ -114,7 +114,7 @@ export type ServerLocalPackageInput = {
             readonly digest: string
             readonly name: string
             readonly capabilities: ReadonlyArray<string>
-            readonly management?: { readonly page: string; readonly rpc: string } | undefined
+            readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
             readonly origin?:
               | { readonly kind: "archive" }
               | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -135,7 +135,7 @@ export type ServerLocalPackageInput = {
                 readonly digest: string
                 readonly name: string
                 readonly capabilities: ReadonlyArray<string>
-                readonly management?: { readonly page: string; readonly rpc: string } | undefined
+                readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
                 readonly origin?:
                   | { readonly kind: "archive" }
                   | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -157,7 +157,7 @@ export type ServerLocalPackageInput = {
                 readonly digest: string
                 readonly name: string
                 readonly capabilities: ReadonlyArray<string>
-                readonly management?: { readonly page: string; readonly rpc: string } | undefined
+                readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
                 readonly origin?:
                   | { readonly kind: "archive" }
                   | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -202,7 +202,7 @@ export type ServerLocalPackageOutput = {
       readonly digest: string
       readonly name: string
       readonly capabilities: ReadonlyArray<string>
-      readonly management?: { readonly page: string; readonly rpc: string } | undefined
+      readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
       readonly origin?:
         | { readonly kind: "archive" }
         | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -223,7 +223,7 @@ export type ServerLocalPackageOutput = {
           readonly digest: string
           readonly name: string
           readonly capabilities: ReadonlyArray<string>
-          readonly management?: { readonly page: string; readonly rpc: string } | undefined
+          readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
           readonly origin?:
             | { readonly kind: "archive" }
             | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -245,7 +245,7 @@ export type ServerLocalPackageOutput = {
           readonly digest: string
           readonly name: string
           readonly capabilities: ReadonlyArray<string>
-          readonly management?: { readonly page: string; readonly rpc: string } | undefined
+          readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
           readonly origin?:
             | { readonly kind: "archive" }
             | { readonly kind: "directory"; readonly builtFromSource: boolean }
@@ -269,6 +269,9 @@ export type ServerLocalPackageOutput = {
         readonly serverID: string
         readonly digest: string
         readonly activationGeneration?: string | undefined
+        readonly registrationID?: string | undefined
+        readonly managementRpc?: string | undefined
+        readonly methods?: ReadonlyArray<string> | undefined
         readonly status: "active" | "failed" | "policy_blocked"
         readonly error?: string | undefined
       }>
@@ -277,6 +280,96 @@ export type ServerLocalPackageOutput = {
 export type ServerLocalPackageOperation<E = never> = (
   input: ServerLocalPackageInput,
 ) => Effect.Effect<ServerLocalPackageOutput, E>
+
+export type ServerLocalPackageBindingInput = { readonly directory: string; readonly instance: string }
+export type ServerLocalPackageBindingOutput = {
+  readonly instance: string
+  readonly location: Location.PublicInfo
+  readonly packages: ReadonlyArray<{
+    readonly selected: {
+      readonly id: string
+      readonly version: string
+      readonly digest: string
+      readonly name: string
+      readonly capabilities: ReadonlyArray<string>
+      readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
+      readonly origin?:
+        | { readonly kind: "archive" }
+        | { readonly kind: "directory"; readonly builtFromSource: boolean }
+        | {
+            readonly kind: "git"
+            readonly repository: string
+            readonly ref: string
+            readonly commit: string
+            readonly objectFormat?: "sha1" | "sha256" | undefined
+            readonly builtFromSource: boolean
+          }
+        | undefined
+    }
+    readonly candidate?:
+      | {
+          readonly id: string
+          readonly version: string
+          readonly digest: string
+          readonly name: string
+          readonly capabilities: ReadonlyArray<string>
+          readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
+          readonly origin?:
+            | { readonly kind: "archive" }
+            | { readonly kind: "directory"; readonly builtFromSource: boolean }
+            | {
+                readonly kind: "git"
+                readonly repository: string
+                readonly ref: string
+                readonly commit: string
+                readonly objectFormat?: "sha1" | "sha256" | undefined
+                readonly builtFromSource: boolean
+              }
+            | undefined
+        }
+      | undefined
+    readonly recovery?:
+      | {
+          readonly id: string
+          readonly version: string
+          readonly digest: string
+          readonly name: string
+          readonly capabilities: ReadonlyArray<string>
+          readonly management?: { readonly rpc: string; readonly page?: string | undefined } | undefined
+          readonly origin?:
+            | { readonly kind: "archive" }
+            | { readonly kind: "directory"; readonly builtFromSource: boolean }
+            | {
+                readonly kind: "git"
+                readonly repository: string
+                readonly ref: string
+                readonly commit: string
+                readonly objectFormat?: "sha1" | "sha256" | undefined
+                readonly builtFromSource: boolean
+              }
+            | undefined
+        }
+      | undefined
+    readonly enabled: boolean
+  }>
+  readonly active?: ReadonlyArray<string> | undefined
+  readonly serverPackages?:
+    | ReadonlyArray<{
+        readonly id: string
+        readonly serverID: string
+        readonly digest: string
+        readonly activationGeneration?: string | undefined
+        readonly registrationID?: string | undefined
+        readonly managementRpc?: string | undefined
+        readonly methods?: ReadonlyArray<string> | undefined
+        readonly status: "active" | "failed" | "policy_blocked"
+        readonly error?: string | undefined
+      }>
+    | undefined
+}
+export type ServerLocalPackageBindingOperation<E = never> = (
+  input: ServerLocalPackageBindingInput,
+) => Effect.Effect<ServerLocalPackageBindingOutput, E>
 
 export type ServerPairOutput = { readonly code: string; readonly expires_in: number }
 export type ServerPairOperation<E = never> = () => Effect.Effect<ServerPairOutput, E>
@@ -288,6 +381,7 @@ export type ServerConnectOperation<E = never> = (input: ServerConnectInput) => E
 export interface ServerApi<E = never> {
   readonly info: ServerInfoOperation<E>
   readonly localPackage: ServerLocalPackageOperation<E>
+  readonly localPackageBinding: ServerLocalPackageBindingOperation<E>
   readonly pair: ServerPairOperation<E>
   readonly connect: ServerConnectOperation<E>
 }

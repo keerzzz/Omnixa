@@ -1,6 +1,6 @@
 export * as GuiExtension from "./gui-extension.js"
 
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Struct } from "effect"
 import { optional } from "./schema.js"
 
 /** Maximum local GUI archive size before expansion, and maximum total expanded file bytes. */
@@ -121,10 +121,11 @@ export const LocalPackage = Schema.Struct({
   server: Schema.Struct({
     id: text(256),
     entry: path,
+    protocol: Schema.Literal("omnixa.plugin-host/1").pipe(optional),
     imports: Schema.Array(text(256)),
     files: Schema.Array(path).pipe(optional),
   }).pipe(optional),
-  management: Schema.Struct({ page: text(256), rpc: text(256) }).pipe(optional),
+  management: Schema.Struct({ rpc: text(256), page: text(256).pipe(optional) }).pipe(optional),
 }).annotate({ identifier: "GuiExtension.LocalPackage" })
 export interface LocalPackage extends Schema.Schema.Type<typeof LocalPackage> {}
 
@@ -194,12 +195,13 @@ export function composerKind(manifest: LocalPackage): boolean {
   )
     return false
   return (
-    documentKind({
-      ...manifest,
-      renderer: undefined,
-      imports: undefined,
-      capabilities: manifest.capabilities.filter((capability) => !composerCapabilities.includes(capability)),
-    }) === "custom"
+    documentKind(
+      Struct.assign(manifest, {
+        renderer: undefined,
+        imports: undefined,
+        capabilities: manifest.capabilities.filter((capability) => !composerCapabilities.includes(capability)),
+      }),
+    ) === "custom"
   )
 }
 
@@ -234,6 +236,14 @@ export function executableKind(manifest: LocalPackage): "composer" | "managed" |
   if (manifest.style && !capabilities.includes("window.style")) return undefined
   if (manifest.server) {
     if (
+      manifest.server.protocol &&
+      (manifest.renderer ||
+        manifest.assets.length ||
+        manifest.server.imports.length ||
+        capabilities.some((cap) => !cap.startsWith("server.") || cap === "server.network.external"))
+    )
+      return undefined
+    if (
       manifest.server.id.startsWith("omnixa") ||
       manifest.server.imports.length !== new Set(manifest.server.imports).size ||
       manifest.server.imports.some((name) => !isServerImportAllowed(name))
@@ -241,24 +251,21 @@ export function executableKind(manifest: LocalPackage): "composer" | "managed" |
       return undefined
   }
   if (manifest.management) {
-    if (
-      !manifest.renderer ||
-      !manifest.server ||
-      !capabilities.includes("window.settings") ||
-      !capabilities.includes("server.rpc")
-    )
+    if (!manifest.server || !capabilities.includes("server.rpc")) return undefined
+    if (manifest.management.page !== undefined && (!manifest.renderer || !capabilities.includes("window.settings")))
       return undefined
   }
   if (manifest.assets.length > 0) {
-    const doc = documentKind({
-      ...manifest,
-      renderer: undefined,
-      style: undefined,
-      imports: undefined,
-      server: undefined,
-      management: undefined,
-      capabilities: capabilities.filter((cap) => cap.startsWith("asset.") || cap === "tool.read:notes/*"),
-    })
+    const doc = documentKind(
+      Struct.assign(manifest, {
+        renderer: undefined,
+        style: undefined,
+        imports: undefined,
+        server: undefined,
+        management: undefined,
+        capabilities: capabilities.filter((cap) => cap.startsWith("asset.") || cap === "tool.read:notes/*"),
+      }),
+    )
     if (!doc) return undefined
   }
   return "managed"
@@ -317,17 +324,58 @@ export function installable(
 }
 
 /** Explicit minimal capability allowlist for isolated third-party Web Panel extensions (`omnixa.gui-extension/2`). */
-export const webPanelCapabilities = ["session.context.read", "session.intent.propose", "panel.storage"] as const
+export const webPanelCapabilities = [
+  "session.context.read",
+  "session.intent.propose",
+  "panel.storage",
+  "management.rpc",
+] as const
 
 export const WebPanelCapability = Schema.Literals(webPanelCapabilities).annotate({
   identifier: "GuiExtension.WebPanelCapability",
 })
 export type WebPanelCapability = typeof WebPanelCapability.Type
 
-export const WebPanelSlot = Schema.Literal("side_panel").annotate({
+export const WebPanelSlot = Schema.Literals(["side_panel", "management_page"]).annotate({
   identifier: "GuiExtension.WebPanelSlot",
 })
 export type WebPanelSlot = typeof WebPanelSlot.Type
+
+const managementPage = text(256).check(
+  Schema.makeFilter<string>(
+    (value) =>
+      !value.includes("/") && !value.includes("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f]/.test(value),
+    { message: "management.page must be a logical page identifier without path separators or control characters" },
+  ),
+)
+
+const managementMethod = text(128).check(
+  Schema.makeFilter<string>((value) => !/[\u0000-\u001f\u007f]/.test(value), {
+    message: "management.rpc.methods entries must not contain control characters",
+  }),
+)
+
+/** Explicit backend binding declared by a `management_page` Web Panel. */
+export const WebPanelManagement = Schema.Struct({
+  server: Schema.Struct({
+    id: text(256).check(
+      Schema.makeFilter<string>((value) => !value.startsWith("omnixa"), {
+        message: "management.server.id must not use the reserved omnixa namespace",
+      }),
+    ),
+    packageID: text(128).check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/)),
+  }),
+  page: managementPage,
+  rpc: Schema.Struct({
+    id: text(256),
+    methods: Schema.Array(managementMethod).check(
+      Schema.makeFilter<readonly string[]>((items) => items.length > 0 && new Set(items).size === items.length, {
+        message: "management.rpc.methods must be non-empty and unique",
+      }),
+    ),
+  }),
+}).annotate({ identifier: "GuiExtension.WebPanelManagement" })
+export interface WebPanelManagement extends Schema.Schema.Type<typeof WebPanelManagement> {}
 
 const webPanelEntry = path.check(Schema.isPattern(/\.html$/))
 
@@ -353,11 +401,28 @@ export const WebPanelManifest = Schema.Struct({
     slot: WebPanelSlot,
     title: text(64),
   }),
+  management: WebPanelManagement.pipe(optional),
   capabilities: webPanelCapabilitiesField,
-}).annotate({
-  identifier: "GuiExtension.WebPanelManifest",
-  parseOptions: { onExcessProperty: "error" },
 })
+  .check(
+    Schema.makeFilter<{
+      readonly webPanel: { readonly slot: "side_panel" | "management_page" }
+      readonly management?: { readonly page?: string } | undefined
+      readonly capabilities: readonly string[]
+    }>(
+      (manifest) =>
+        manifest.webPanel.slot === "management_page"
+          ? manifest.management?.page !== undefined && manifest.capabilities.includes("management.rpc")
+          : manifest.management === undefined,
+      {
+        message: "management_page requires management and management.rpc; side_panel must not declare management",
+      },
+    ),
+  )
+  .annotate({
+    identifier: "GuiExtension.WebPanelManifest",
+    parseOptions: { onExcessProperty: "error" },
+  })
 export interface WebPanelManifest extends Schema.Schema.Type<typeof WebPanelManifest> {}
 
 /** Read-only preview of a local `omnixa.gui-extension/2` archive; carries no installation or grant receipt. */

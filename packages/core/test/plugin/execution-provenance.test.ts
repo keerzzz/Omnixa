@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { Agent } from "@omnixa/core/agent"
 import { CompositionDigest } from "@omnixa/core/composition/digest"
 import { Plugin } from "@omnixa/core/plugin"
@@ -66,7 +66,10 @@ const overlay = (revision: string): Plugin.Generation => ({
       )
       .pipe(Effect.asVoid),
 })
-const hook = (name: "execute.before" | "execute.after", revision: string): Plugin.Generation => ({
+const hook = (
+  name: "execute.before" | "execute.after",
+  revision: string,
+): Exclude<Plugin.Generation, { isolated: object }> => ({
   id: `provenance-${name}`,
   revision,
   producer: new Plugin.Producer({ id: `provenance-${name}`, revision }),
@@ -320,11 +323,7 @@ it.effect("does not retrofit provenance into historical captures without a produ
     yield* plugins.activate([base])
     const original = yield* tools.snapshot()
     const legacy = CompositionDigest.captureTools(
-      original.catalog.map((tool) => {
-        const captured = { ...tool }
-        delete captured.producer
-        return captured
-      }),
+      original.catalog.map((tool) => Struct.omit(tool, ["producer"])),
       "/project",
       "host",
     )

@@ -5,6 +5,7 @@ import { LLMClient, Message, type AIError } from "@omnixa/ai"
 import { Effect } from "effect"
 import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
+import { PluginHooks } from "../plugin/hooks.js"
 import { Plugin } from "../plugin/service.js"
 import type { Instructions } from "../instructions/index.js"
 import { SessionContext } from "./context.js"
@@ -68,7 +69,9 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
       providerID: model.ref.providerID,
       modelID: model.ref.id,
     })
-    const response = yield* llm.generate(prepared.request, prepared.options)
+    const response = yield* Effect.suspend(() => llm.generate(prepared.request, prepared.options)).pipe(
+      PluginHooks.withAttempt(prepared.hooks, selection.session.id, model.ref.providerID, model.connection),
+    )
     yield* Effect.logInfo("session generation usage diagnostic", { usage: response.usage })
     return response.text
   }).pipe(instances.provide(input.session))

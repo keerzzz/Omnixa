@@ -23,9 +23,9 @@ import {
   wireZoom,
 } from "./appearance"
 import { registerRendererProtocol, setProtocolReporter } from "./protocol"
-import { loadWindow } from "./scheme"
+import { loadWindow, rendererDevUrl } from "./scheme"
 import { createWindowRegistry } from "./registry"
-import { makeWindowRecovery } from "./recovery"
+import { windowRecovery } from "./recovery"
 import { takeEarlyWindow, type EarlyWindow } from "./early"
 import { manageWindowState, readWindowState, resolveWindowState, windowStateFile } from "./window-state"
 import { allowRendererPermissions, wireNavigationPolicy, wireRendererHeaders } from "./security"
@@ -120,7 +120,7 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
   const paths = yield* DesktopPaths.resolve
   const storage = yield* DesktopStorage.Service
   const runFork = Effect.runForkWith(yield* Effect.context())
-  const wireWindowRecovery = yield* makeWindowRecovery
+  const wireWindowRecovery = yield* windowRecovery
 
   const restore = () => {
     // The entry module created and showed the first restored window on ready; it is adopted here,
@@ -161,9 +161,9 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
     if (early) early.openExternal = (url) => runFork(openExternalURL(url))
 
     if (!early) {
-      allowRendererPermissions(win)
-      wireNavigationPolicy(win, (url) => runFork(openExternalURL(url)))
-      wireRendererHeaders(win)
+      allowRendererPermissions(win, rendererDevUrl)
+      wireNavigationPolicy(win, (url) => runFork(openExternalURL(url)), rendererDevUrl)
+      wireRendererHeaders(win, rendererDevUrl)
       manageWindowState(win, stateFile, state, displays)
     }
 

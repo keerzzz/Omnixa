@@ -18,7 +18,7 @@ import type { StreamOptions } from "@omnixa/ai/route"
 import type { SessionCompactionResult } from "@omnixa/plugin/effect/session"
 import type { SessionError } from "@omnixa/schema/session-error"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
-import { Context, Effect, Layer, Option, Result, Stream } from "effect"
+import { Context, Effect, Layer, Option, Result, Stream, Struct } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
@@ -219,7 +219,7 @@ const layer = Layer.effect(
       const agent = native ? undefined : yield* agents.get(Agent.ID.make("compaction"))
       const resolved = agent?.model
         ? yield* models
-            .resolve({ ...context.session, model: agent.model }, catalog.available)
+            .resolve(Struct.assign(context.session, { model: agent.model }), catalog.available)
             .pipe(PluginHooks.withSnapshot(context.tools.hooks), Effect.result)
         : undefined
       if (resolved && Result.isFailure(resolved)) {
@@ -249,8 +249,8 @@ const layer = Layer.effect(
 
     const due = (context: SessionContext.Loaded, ceiling: number) => {
       const messages = context.messages
-      // A compaction just completed; let the runner rebuild the request from it first.
-      const last = messages.at(-1)
+      // Rebuilding may append instruction updates. They carry no new exchange to summarize.
+      const last = messages.findLast((message) => message.type !== "system")
       if (last?.type === "compaction" && last.status === "completed") return false
       // An encrypted native window estimates as nothing, so wait for a response to measure it.
       const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
@@ -294,14 +294,20 @@ const layer = Layer.effect(
 
       // Hooks saw the request without the summary prompt, so it is appended here. A reply that ignores the
       // template gets one reminder before it counts as a failure.
+      const attempt = PluginHooks.withAttempt(
+        prepared.hooks,
+        context.session.id,
+        context.model.ref.providerID,
+        context.model.connection,
+      )
       const send = (request: LLMRequest) =>
         Effect.gen(function* () {
           const prompted = LLMRequest.update(request, { messages: [...request.messages, Message.user(prompt)] })
-          const reply = yield* stream(context, prompted, prepared.options)
+          const reply = yield* stream(context, prompted, prepared.options).pipe(attempt)
           if (filled(reply.text)) return { ...reply, recent: split.recent }
 
           const nudged = LLMRequest.update(prompted, { messages: [...prompted.messages, Message.user(NUDGE)] })
-          const retry = yield* stream(context, nudged, prepared.options)
+          const retry = yield* stream(context, nudged, prepared.options).pipe(attempt)
           if (filled(retry.text)) return { ...retry, recent: split.recent }
           return yield* Effect.fail<Failure>({
             error: {
@@ -407,6 +413,12 @@ const layer = Layer.effect(
           } satisfies Result
         })
 
+      const attempt = PluginHooks.withAttempt(
+        prepared.hooks,
+        context.session.id,
+        context.model.ref.providerID,
+        context.model.connection,
+      )
       const send = (request: LLMRequest) => {
         if (LLMClient.canCompact(request, { mechanism: "trigger" })) {
           return Effect.gen(function* () {
@@ -416,7 +428,10 @@ const layer = Layer.effect(
             const refs = yield* goals
               .beforeAttempt({ sessionID: context.session.id, kind: "compaction" })
               .pipe(Effect.mapError((error): Failure => ({ error: { type: "goal.budget", message: error.reason } })))
-            const response = yield* llm.compact(request, { ...options, mechanism: "trigger" }).pipe(
+            const response = yield* Effect.suspend(() =>
+              llm.compact(request, { ...options, mechanism: "trigger" }),
+            ).pipe(
+              attempt,
               Effect.onExit((exit) =>
                 goals
                   .settleAttempt({
@@ -438,7 +453,10 @@ const layer = Layer.effect(
             const refs = yield* goals
               .beforeAttempt({ sessionID: context.session.id, kind: "compaction" })
               .pipe(Effect.mapError((error): Failure => ({ error: { type: "goal.budget", message: error.reason } })))
-            const response = yield* llm.compact(request, { mechanism: "endpoint", http: options.http }).pipe(
+            const response = yield* Effect.suspend(() =>
+              llm.compact(request, { mechanism: "endpoint", http: options.http }),
+            ).pipe(
+              attempt,
               Effect.onExit((exit) =>
                 goals
                   .settleAttempt({
@@ -523,7 +541,7 @@ const layer = Layer.effect(
 
         if (tooLarge || isContextOverflowFailure(cause)) {
           const step = SHRINK_STEPS[rejections]
-          if (step === undefined) return yield* Effect.fail<Failure>({ error })
+          if (step === undefined) return yield* Effect.fail({ error })
           rejected ??= estimateRequest(request)
           target = Math.floor(rejected * step)
           rejections++
@@ -538,7 +556,7 @@ const layer = Layer.effect(
           hook: prepared.retry,
           retry: SessionRunnerRetry.isRetryable(cause),
         })
-        if (!decision.retry) return yield* Effect.fail<Failure>({ error })
+        if (!decision.retry) return yield* Effect.fail({ error })
         yield* Effect.sleep(decision.delay)
       }
     })
@@ -563,11 +581,11 @@ const layer = Layer.effect(
       // TODO: Read the previous summary from the hooked request once it no longer merges summary and recent into one
       // message. Until then it is rebuilt from storage, which drops a compaction hook's edits to that message.
       const lead = summary
-        ? toLLMMessages([{ ...summary, recent: "" }], context.model.ref)
+        ? toLLMMessages([Struct.assign(summary, { recent: "" })], context.model.ref)
         : request.messages.slice(0, end)
 
       // A user message and everything after it, up to the next one, is one exchange: kept or dropped whole.
-      const exchanges = request.messages.slice(end).reduce<string[]>(
+      const exchanges = request.messages.slice(end).reduce(
         (groups, message) => {
           const text = flattenMessage(message)
           if (!text) return groups
@@ -599,7 +617,7 @@ const layer = Layer.effect(
     ) {
       const sessionID = context.session.id
       const metadataKey = context.model.model.route.providerMetadataKey ?? context.model.model.provider
-      const unusable = (error: SessionError.Error) => Effect.fail<Failure>({ error })
+      const unusable = (error: SessionError.Error) => Effect.fail({ error })
 
       yield* validateSource(context)
       const refs = yield* goals
@@ -986,7 +1004,7 @@ export const recentUserMessages = (
 ) => {
   const users = messages
     .filter((message) => message.type === "user")
-    .map((message) => ({ ...message, skills: undefined }))
+    .map((message) => Struct.assign(message, { skills: undefined }))
   const sendable = SessionModelRequest.boundImages(
     SessionModelRequest.unsupportedParts(toLLMMessages(users, model.ref), model.capabilities),
   )

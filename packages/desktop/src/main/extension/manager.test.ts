@@ -153,7 +153,7 @@ test.each(cases)("read-only package inspection: $name", async (input) => {
       await expect(manager.preview(bytes)).rejects.toMatchObject({ code: "missingEntry", message: input.missing })
     } else {
       const result = await manager.preview(bytes)
-      expect(result).toMatchObject({ manifest: input.manifest, issues: input.issues })
+      expect(result).toMatchObject({ manifest: input.manifest, issues: input.issues, origin: { kind: "archive" } })
       expect(Schema.encodeSync(GuiExtension.Preview)(result)).toEqual(result)
       if (input.manifest.schema === local.schema)
         await expect(manager.install(bytes)).rejects.toMatchObject({ code: "invalidManifest" })

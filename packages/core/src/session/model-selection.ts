@@ -202,6 +202,11 @@ export const prepareCommit = Effect.fn("SessionModelSelection.prepareCommit")(fu
         kind: "model_source_unavailable",
         message: "The selected platform connection is unavailable",
       })
+    // A managed account belongs to a live activation and has no row in the credential store.
+    const managed =
+      integrationID && connection?.type === "credential"
+        ? integrations.connection.managed?.(integrationID, connection.id)
+        : undefined
     // The first connection view can materialize a catalog and advance its own revision.
     if (
       models.revision() !== modelRevision ||
@@ -217,6 +222,14 @@ export const prepareCommit = Effect.fn("SessionModelSelection.prepareCommit")(fu
       )
         yield* Effect.die(new SessionInbox.LifecycleConflict({ id: messageID, reason: "source_changed" }))
       if (connection?.type !== "credential") return
+      if (managed && integrationID) {
+        if (
+          managed.providerID !== direct?.providerID ||
+          integrations.connection.managed?.(integrationID, connection.id) !== managed
+        )
+          yield* Effect.die(new SessionInbox.LifecycleConflict({ id: messageID, reason: "source_changed" }))
+        return
+      }
       const stored = yield* database.db
         .select({
           generation: CredentialTable.generation,

@@ -1,4 +1,5 @@
 import "@/index.css"
+import "@/search-highlights.css"
 import { DialogProvider } from "@omnixa/ui/context/dialog"
 import { FileComponentProvider } from "@omnixa/ui/context/file"
 import { Font } from "@omnixa/ui/font"
@@ -44,6 +45,7 @@ function BodyTypography() {
     const updateVisibility = () => {
       document.documentElement.dataset.windowVisible = document.visibilityState === "visible" ? "true" : "false"
     }
+
     updateVisibility()
     document.addEventListener("visibilitychange", updateVisibility)
     onCleanup(() => {

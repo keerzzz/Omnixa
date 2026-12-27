@@ -1,5 +1,6 @@
 import { defineConfig } from "electron-vite"
 import type { Plugin } from "vite"
+import { readManagementBuildTrust } from "@omnixa/plugin/management-build"
 import { pickerPlugin } from "./scripts/picker"
 
 const channel = (() => {
@@ -14,7 +15,7 @@ const channel = (() => {
 
 const nodePtyPkg = `@lydell/node-pty-${process.platform}-${process.arch}`
 
-const appPlugin = (await import("@omnixa/app/vite")).default
+const { default: appPlugin, dataAssets } = await import("@omnixa/app/vite")
 
 const sentry =
   process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT
@@ -59,6 +60,13 @@ export default defineConfig(({ command }) => ({
     define: {
       // Local renderer/server mode still uses the dev application identity and updater policy.
       "import.meta.env.OMNIXA_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
+      OMNIXA_MANAGEMENT_BUILD_TRUST: JSON.stringify(
+        readManagementBuildTrust(process.env.OMNIXA_MANAGEMENT_BUILD_CONFIG, {
+          channel: channel === "local" ? "dev" : channel,
+          platform: process.env.OMNIXA_DESKTOP_TARGET_PLATFORM ?? process.platform,
+          arch: process.env.OMNIXA_DESKTOP_TARGET_ARCH ?? process.arch,
+        }),
+      ),
     },
     build: {
       minify: command === "build",
@@ -125,6 +133,7 @@ const require = __cjs_mod__.createRequire(import.meta.url);
       ),
     },
     plugins: [pickerPlugin(), appPlugin, initialChunk, sentry],
+    worker: { format: "es", plugins: () => [dataAssets()] },
     publicDir: "../../../app/public",
     root: "src/renderer",
     build: {
@@ -134,9 +143,34 @@ const require = __cjs_mod__.createRequire(import.meta.url);
         input: {
           main: "src/renderer/index.html",
         },
+        experimental: { onDemandWrapping: true },
         output: {
+          strictExecutionOrder: true,
           codeSplitting: {
-            groups: [{ name: (id) => (initialGraph.has(id) ? "app" : null), priority: 10 }],
+            includeDependenciesRecursively: false,
+            groups: [
+              { name: "parser-engine", test: /\?langium$/ },
+              {
+                name: "effect-runtime",
+                priority: 20,
+                test: /\/effect\/dist\/Effect\.js$/,
+                includeDependenciesRecursively: true,
+              },
+              {
+                name: "effect-schema",
+                priority: 10,
+                test: /\/effect\/dist\/Schema\.js$/,
+                includeDependenciesRecursively: true,
+              },
+              { name: "drag", test: /\/@dnd-kit\// },
+              { name: "home", test: /\/app\/src\/home\//, tags: ["$initial"] },
+              {
+                name: "extensions",
+                test: /\/gui-extensions\/src\/(?:session-management|terminal|microsoft-office)\//,
+                tags: ["$initial"],
+              },
+              { name: (id) => (initialGraph.has(id) ? "app" : null), priority: 10 },
+            ],
           },
         },
       },

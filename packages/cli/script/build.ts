@@ -8,7 +8,9 @@ import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
 import type { BunPlugin } from "bun"
 import pkg from "../package.json"
 import { discoverPluginRuntimeSpecifiers, pluginRuntimeLoaderCode } from "@omnixa/plugin/runtime-modules"
+import { readManagementBuildTrust } from "@omnixa/plugin/management-build"
 import { buildAppArchive } from "./app-assets"
+import { buildPluginHost } from "./plugin-host"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./omnixa-pty"
 
@@ -149,12 +151,19 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
   const target = targetName(item)
   const name = target.replace(binary, "cli")
   const executablePath = await compileExecutable(item)
+  const trust = readManagementBuildTrust(process.env.OMNIXA_MANAGEMENT_BUILD_CONFIG, {
+    channel: Script.channel === "latest" ? "prod" : Script.channel === "local" ? "dev" : Script.channel,
+    platform: item.os,
+    arch: item.arch,
+  })
+  if (trust?.isolated && item.abi) throw new Error("The isolated runtime requires Linux x64 glibc")
   console.log(`building ${name}`)
   const result = await Bun.build({
     entrypoints: ["./src/index.ts"],
     tsconfig: "./tsconfig.json",
     plugins: [
       appAssetsPlugin,
+      ...(trust?.isolated ? [await buildPluginHost(outdir)] : []),
       solidPlugin,
       parcelWatcherPlugin,
       omnixaPtyPlugin,
@@ -190,6 +199,7 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
       OMNIXA_CHANNEL: `'${Script.channel}'`,
       OMNIXA_ARTIFACT: `'cli'`,
       OMNIXA_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "undefined",
+      OMNIXA_MANAGEMENT_BUILD_TRUST: JSON.stringify(trust),
       // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".
       FFF_LIBC: item.os === "linux" ? `'${item.abi ?? "gnu"}'` : "undefined",
       ...(item.os === "linux" ? { "process.env.OPENTUI_LIBC": JSON.stringify(item.abi ?? "glibc") } : {}),
