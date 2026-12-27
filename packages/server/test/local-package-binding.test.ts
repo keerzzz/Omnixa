@@ -8,12 +8,13 @@ import { grantLeaseManagementRead, grantManagementRead } from "../src/management
 import type { ManagementReadLease } from "../src/management-read"
 import { grantPackages } from "../src/package-grant"
 import { LocalPackage } from "@omnixa/schema/local-package"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { ManagedPackages } from "@omnixa/core/plugin/managed-packages"
 import { Rpc } from "@omnixa/core/rpc"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { Plugin } from "@omnixa/core/plugin"
-import { Context, Deferred, Effect, Fiber, Schema } from "effect"
+import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { AssetHttpFixture } from "./fixture/asset-http"
 
@@ -200,6 +201,11 @@ for (const change of ["lease replaced", "target replaced"] as const) {
       const oldKey = randomUUID()
       const test = yield* AssetHttpFixture.setup({
         ...fixture,
+        // Native watches on project descendants can prevent the directory rename on Windows.
+        watcher:
+          change === "target replaced"
+            ? Watcher.layer({ enabled: false }).pipe(Layer.provide(Watcher.nativeLayer))
+            : undefined,
         management: (directory) => {
           lease.current = {
             instance,
@@ -254,7 +260,7 @@ for (const change of ["lease replaced", "target replaced"] as const) {
       if (change === "target replaced") {
         yield* Effect.promise(async () => {
           await rename(test.directory, test.directory + ".old")
-          await symlink(test.other, test.directory)
+          await symlink(test.other, test.directory, process.platform === "win32" ? "junction" : "dir")
         })
       }
       yield* release
