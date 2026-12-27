@@ -74,7 +74,7 @@
 - **两条独立身份链**：`/2` 管理页与后端 `/1` LocalPackage 由 `/2` 清单的 `management.server`/`management.rpc` 显式关联，互不替代。`/2` `contentDigest` 不进入 `ManagedGuard.digest`；后端 guard 使用 `packageID`、`digest`（即 `packageDigest`）、`pluginID`、`activationGeneration`，另以 `registrationID` 绑定同代次注册身份。宿主从目标 Location 权威只读绑定视图（`POST /api/local-package-binding`，独立管理读取授权，普通登录不等于管理读取授权）读取 `LocalPackage.Inventory` 与 `ServerPackageState`（含 `registrationID`、`managementRpc`、`methods`），校验活动选择、`ServerPackageState.status === "active"`、摘要、代次、注册身份与方法集合完全一致后才开放入口。
 - **入口可用状态与挂载状态分离**：入口可用不依赖页面是否已挂载。宿主在扩展详情专用管理视图内渲染 `<iframe sandbox="allow-scripts">`（无 preload、无 `window.electron`、CSP `connect-src 'none'`），由宿主发起挂载（`WebPanelManagementMount`），加载 `oc://ext-panel/<nonce>/<entry>` 后完成 `handoffPort` 与 `host.ready`。挂载失败或失效时显示错误与重试入口，不自动重挂或重放；换版、停用、撤销、卸载、同版重启、后端包变化、同代次注册变化、目标切换、隐藏/关闭或 nonce 过期均使旧 epoch/旧页面写入在分派前被拒绝（零管理 `Rpc.call`/handler 分派）。
 - **受限管理桥**：新增唯一方法 `management.rpc.call`，参数 `{ method, input? }`，成功 `{ output? }`。方法必须在 `/2` `management.rpc.methods` 白名单且在当前权威快照内；请求/响应受 256 KiB、在途 8、30 请求/秒、请求 ID ≤128 限制，输出 ≤256 KiB；30 秒超时，不自动重试；输出须为有界 JSON，出现已知凭据字段名（`authorization`、`password`、`token`、`secret`、`cookie`、`apiKey`、`set-cookie` 等，大小写不敏感）时整次拒绝；错误映射见合同 §6.4。
-- **当前限制**：普通 `serve --service` 的管理读取、执行与包生命周期都绑定租约和构建内嵌的精确 buildID/策略；已批准、已启用的记录本身不授权执行，策略外的包和方法继续拒绝。当前可复核的普通服务正向证据只来自隔离 dev 构建与第一方 `closure.ronly` 夹具（S4-2/S4-3，`docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/`），尚未取得模型池或第三方后台的正式验收。Linux 打包 pilot 证据与普通服务证据分别保留；具名 workspace 目标仍关闭。
+- **当前限制** 普通 `serve --service` 的管理读取、执行和包生命周期受租约及构建内嵌策略约束。安装或启用后，只有策略允许的包和方法才能执行。[Linux x64 隔离开发构建验收记录](./implementation-evidence.md)涵盖第一方夹具和使用合成账号的模型池样本。普通发行版仍未开放任意第三方后台，具名 workspace 目标仍关闭。
 
 ## 常见错误与恢复方式
 

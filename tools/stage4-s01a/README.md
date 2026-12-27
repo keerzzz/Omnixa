@@ -57,7 +57,7 @@ OS/资源：`ns-fs`、`limits`、`pids-limit`、`mem-limit`、`cpu-limit`、`env
 ## 结果与证据
 
 最近一次运行：41 个场景、189 项检查，**189 PASS / 0 FAIL / 0 UNVERIFIED**，退出码 0。
-证据在 [docs/review/evidence/stage4-sandbox/s01a/](../../../docs/review/evidence/stage4-sandbox/s01a/)：
+本地生成的证据保存在 `docs/review/evidence/stage4-sandbox/s01a/`，包括
 `probe.log`、`checks.json`、`bwrap-args.txt`、`limits.json`、`proxy-protocol.log`、`seccomp-bwrap.bpf`、`seccomp-runtime.bpf`、`README.md`。
 
 ## 原型边界（未覆盖 / 不适用）

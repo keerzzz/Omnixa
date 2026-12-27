@@ -150,7 +150,7 @@ Core canonical `typecheck` 首先在 5 GiB scope 下以 **137** 退出，日志 
 
 ## 2026-12-25 S4-2/S4-3 隔离候选证据
 
-本节记录 `extension-isolation-closure` 分支（HEAD `ff6ddf694cc5b09b2500943bc99fdd9b356c588f`）的 s43 批次。归档在 `docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/`，逐项覆盖矩阵在 `coverage-matrix.md`。**完整目标仍未完成**：这些证据只覆盖下列局部范围。
+本节是 2026 年 12 月 25 日的历史记录，结论仅适用于 `extension-isolation-closure` 分支当时的提交 `ff6ddf694cc5b09b2500943bc99fdd9b356c588f`。该批次未完成全部目标。本地归档位于 `docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/`，逐项覆盖矩阵见归档内的 `coverage-matrix.md`。
 
 - **构建**：candidate2 由 `s43-frozen-2` 同源构建；buildID `32aa3ce4f6dea5ecd61541695834c56007b733b35bb7147d997b9ae6a74f661e.7afc9730-b377-465c-8fcd-abb1ae2b69e3`，keyID `isolated-b952590c-96e0-445f-8974-10ceb210934e`，app.asar `8727ecfc…`，omnixa-cli `57a18f9c…`，manifest `c8f914cb…`。当前工作树 `packages/` 与 `s43-frozen-2/packages` 一致；8078 个 buildInputs 与 154 个 frozen manifest 文件全部匹配。
 - **UI（第一方夹具）**：`s43-final2`–`s43-final5` 17 个阶段、1952 条断言通过；覆盖登记、取消、安装、启用、停用、撤回、卸载、重装、A/B 更新切换恢复、单端中断恢复、双目标、冷重启与管理页只读（`read` 2 次，`increment`/`other` 拒绝且 handler 计数 0）。驱动 `s43-driver` 的哈希与所有 final receipt 匹配；调试失败与修复记录见归档 `ui/debug-failure-summary.json`。
@@ -159,3 +159,12 @@ Core canonical `typecheck` 首先在 5 GiB scope 下以 **137** 退出，日志 
 - **S01**：`s01-run-5` 的 environment 1、carrier 9、faults 2、session 1 个 case 通过，是 S01-a Linux x64 校准载体证据；S01-b/S01-c 与第三方正式准入未完成，仅 stdio，无受限 socket。
 - **门禁**：全仓 typecheck 24/24 通过（5m40.408s）；`gates-lint-rest-5` 与 gui ast-grep 通过；最终工作树全量 lint/format 未干净通过：3 个 `Reflect` error（`isolated-child.ts`、`isolated-contributions.ts`、`plugin-host-protocol.ts`）、1 个 `no-import-alias` error（`management-lease.ts`）、65 个 Prettier 文件。`lint-and-format-fixes.patch` 已生成但未应用，应用会改变 candidate2 源码闭包并需要重建与复跑证据。完整 `bun run check` 未通过。
 - **范围限制**：仅 Linux x64、隔离 dev 构建、第一方 `closure.ronly` 夹具与内嵌精确策略；不是模型池、第三方后台或生产信任根。未提交、未推送、未创建 PR；`docs/architecture-proposals/`、`docs/prototypes/`、`tools/` 未触碰。
+
+## 2026-12-27 普通服务与模型池的打包验收
+
+Build 21 使用提交 `989741c06946740ff68a06035146fcc3a4b5f47a` 的 Linux x64 开发构建（0.0.31）。在离线虚拟机中，先启动同源 CLI 的 `serve --service`，再由桌面端连接该实例。逐项核对 85 个绑定文件、CLI、桌面程序和 `app.asar`，管理清单 SHA-256 为 `038448ddfb94a5d258ee0e61d2e4a0f7b0b8ca97d5bfbf563dc3322dde564780`。
+
+- 模型池通过 25 个场景、4,231 条断言，覆盖双项目、版本切换、会话路由、导出与重新导入、停用、故障恢复及卸载。第一方扩展通过 17 个场景、1,970 条断言。
+- 两组合成旧库迁移、偏好切换、离线操作、迟到响应和服务重启共通过 6 个场景、1,596 条断言。账号探针覆盖 16 个离线样本，分别校准登录、续期、目录、余额和推理的失败路径。模型池使用合成账号及受控上游，结论限于构建策略列出的包和方法。
+- deb、rpm、AppImage AppRun 和 AppImage FUSE 分别通过 1,129、1,129、1,142、1,151 条断言，FUSE 挂载已释放。Electron 隔离测试 3 项通过。Web 实测覆盖历史搜索、草稿恢复、发送后重载及唯一投递。
+- 本地汇总 `rca21/acceptance21-final.json` 保留了 11 次失败尝试。首次存储用例在剪贴板操作超时后原样复测通过。低磁盘空间下出现管理页异常和重启窗口崩溃，改用进程私有内存盘存放测试 CLI 副本，并在重启用例中将缓存放入内存盘后复测通过。业务数据仍落盘，断言和超时未改，重启用例连续两次通过且未重放写入。构建日志保留 Vite 的 `PLUGIN_TIMINGS` 提示。
