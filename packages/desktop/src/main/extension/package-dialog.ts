@@ -426,6 +426,7 @@ export function packageDialog(
         if (parent.isDestroyed() || parent.id !== caller().window) throw new Error("connectionChanged")
 
         if (!selection.canceled && selection.filePaths.length === 1) return selection.filePaths[0]
+
         return undefined
       },
       async confirm(preview: StoragePreview, directory?: string) {

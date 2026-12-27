@@ -13,6 +13,7 @@ export function dataAssets(): Rolldown.Plugin {
       filter: { id: /\?langium$/ },
       handler(id) {
         if (engine.has(id)) return id
+
         return undefined
       },
     },
@@ -70,8 +71,10 @@ export function dataAssets(): Rolldown.Plugin {
 
         if (!data) {
           this.error("Unrecognized embedded asset in " + id)
+
           return undefined
         }
+
         const code = new MagicString(source)
 
         const asset = this.emitFile({

@@ -29,6 +29,7 @@ const getLocale = () => {
 
 const getRootNotFoundError = async () => {
   const key = "error.dev.rootNotFound" as const
+
   if (getLocale() !== "zh") return en[key]
   const { default: zh } = await import("@/runtime/i18n/zh")
 
