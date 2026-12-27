@@ -4,7 +4,7 @@ const { createHash, createPublicKey, verify } = require("node:crypto")
 
 const { readFileSync } = require("node:fs")
 
-const { isAbsolute } = require("node:path")
+const path = require("node:path")
 
 const { isBoolean, isObject, isString } = require("effect/Predicate")
 
@@ -106,7 +106,7 @@ function validateSourceIdentity(value) {
 
   if (value.schema !== SOURCE_SCHEMA) errors.push(`schema must be ${SOURCE_SCHEMA}`)
 
-  if (!isString(value.workspace) || !isAbsolute(value.workspace)) {
+  if (!isString(value.workspace) || !path.isAbsolute(value.workspace)) {
     errors.push("workspace must be an absolute path")
   }
 
