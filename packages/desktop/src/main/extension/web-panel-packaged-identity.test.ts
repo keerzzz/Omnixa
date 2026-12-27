@@ -2,7 +2,16 @@ import { Struct, type Schema } from "effect"
 import { expect, test } from "bun:test"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, generateKeyPairSync, sign } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
@@ -411,51 +420,52 @@ test("signed build evidence rejects a different key and altered payload even whe
   )
 })
 
-test("collector CLI writes a validated source identity and rejects a missing workspace", () => {
+// Unit jobs start from a checkout without a built app. Keep fixture output out of the real workspace.
+function packagedWorkspace(dir: string) {
+  const root = path.join(dir, "workspace")
+  execFileSync("git", ["clone", "--quiet", "--shared", "--no-checkout", "--no-tags", workspaceDir, root])
+  const source = collector.collect(workspaceDir)
+  const paths = new Set([
+    ...identity.REQUIRED_BUILD_INPUTS,
+    ...source.files.map((file) => file.path),
+    ...source.harness.files.map((file) => file.path),
+  ])
+  for (const relative of paths) {
+    const file = path.join(root, relative)
+    mkdirSync(path.dirname(file), { recursive: true })
+    copyFileSync(path.join(workspaceDir, relative), file)
+  }
+  mkdirSync(path.join(root, "packages/app/dist"))
+  writeFileSync(path.join(root, "packages/app/dist/index.html"), "<title>Packaged fixture</title>")
+  return root
+}
+
+test("collector CLI requires a built app and writes a validated identity only for an existing workspace", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "omnixa-identity-"))
 
   try {
+    const root = packagedWorkspace(dir)
     const output = path.join(dir, "nested/source-identity.json")
-
-    const stdout = execFileSync(
-      process.execPath,
-      [path.join(scriptsDir, "web-panel-packaged-source-identity.cjs"), workspaceDir, output],
-      {
-        encoding: "utf8",
-      },
-    )
+    const script = path.join(scriptsDir, "web-panel-packaged-source-identity.cjs")
+    const stdout = execFileSync(process.execPath, [script, root, output], { encoding: "utf8" })
 
     expect(stdout).toContain(output)
     const written = identity.loadSourceIdentity(output)
     expect(written.schema).toBe(identity.SOURCE_SCHEMA)
-    expect(written.files.length).toBeGreaterThan(identity.REQUIRED_SOURCE_FILES.length - 1)
+    expect(written.workspace).toBe(root)
+    expect(written.files.length).toBeGreaterThanOrEqual(identity.REQUIRED_SOURCE_FILES.length)
     expect(written.buildInputs.fileCount).toBeGreaterThan(0)
-    expect(written.buildInputs.appDist.present).toBe(true)
+    expect(written.buildInputs.appDist).toMatchObject({ present: true, fileCount: 1 })
     expect(identity.validateSourceIdentity(written).ok).toBe(true)
 
-    let failure: unknown
-
-    try {
-      execFileSync(
-        process.execPath,
-        [
-          path.join(scriptsDir, "web-panel-packaged-source-identity.cjs"),
-          path.join(dir, "missing"),
-          path.join(dir, "x.json"),
-        ],
-        {
-          encoding: "utf8",
-          stdio: "pipe",
-        },
-      )
-    } catch (error) {
-      failure = error
+    rmSync(path.join(root, "packages/app/dist"), { recursive: true })
+    const refused = path.join(dir, "refused.json")
+    for (const workspace of [root, path.join(dir, "missing")]) {
+      const failure = spawnSync(process.execPath, [script, workspace, refused], { encoding: "utf8" })
+      expect(failure.status).toBe(1)
+      if (workspace === root) expect(failure.stderr).toContain("buildInputs.appDist.present must be true")
+      expect(existsSync(refused)).toBe(false)
     }
-
-    expect(failure).toBeInstanceOf(Error)
-    expect(readFileSync(path.join(scriptsDir, "web-panel-packaged-source-identity.cjs"), "utf8")).toContain(
-      "require.main === module",
-    )
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -464,6 +474,9 @@ test("collector CLI writes a validated source identity and rejects a missing wor
 test("source identity validation rejects missing, partial, and tampered records", () => {
   const valid = fixtureSource()
   expect(identity.validateSourceIdentity(valid).ok).toBe(true)
+  expect(identity.validateSourceIdentity({ ...valid, workspace: "relative/workspace" }).errors).toContain(
+    "workspace must be an absolute path",
+  )
 
   const missing = { ...valid, files: valid.files.filter((file) => file.path !== identity.REQUIRED_SOURCE_FILES[0]) }
   expect(identity.validateSourceIdentity(missing).errors.join("\n")).toContain("missing required source path")
@@ -779,8 +792,12 @@ test.skipIf(process.platform !== "linux")(
 
       // Leave chrome-sandbox absent so the real journey stops at artifact collection, before Electron.
       if (Bun.which("xvfb-run") && Bun.which("xauth")) {
+        const root = packagedWorkspace(dir)
+        for (const modules of ["node_modules", "packages/app/node_modules", "packages/desktop/node_modules"]) {
+          symlinkSync(path.join(workspaceDir, modules), path.join(root, modules), "dir")
+        }
         const ordinary = spawnSync("bash", [direct, dir, output], {
-          cwd: packageDir,
+          cwd: path.join(root, "packages/desktop"),
           env: { PATH: process.env.PATH, OMNIXA_WEBPANEL_PILOT: "0", OMNIXA_WEBPANEL_BUILD_RECEIPT: build },
           encoding: "utf8",
           timeout: 20000,
@@ -814,9 +831,16 @@ test.skipIf(process.platform !== "linux")(
   },
 )
 
-test("collector on the real tree validates and includes the harness files", () => {
+test("collector covers the real source and harness even before the app build", () => {
   const identityValue = collector.collect(workspaceDir)
-  expect(identity.validateSourceIdentity(identityValue).ok).toBe(true)
+  const expected = existsSync(path.join(workspaceDir, "packages/app/dist"))
+    ? []
+    : [
+        "buildInputs.appDist.present must be true",
+        "buildInputs.appDist.fileCount must be a positive integer",
+        "buildInputs.appDist.fingerprint must be a sha256 hex",
+      ]
+  expect(identity.validateSourceIdentity(identityValue).errors).toEqual(expected)
   expect(identityValue.files.some((file) => file.path.endsWith("web-panel-manager.ts"))).toBe(true)
   expect(identityValue.harness.files.some((file) => file.path.endsWith("web-panel-packaged-identity.cjs"))).toBe(true)
   expect(identityValue.harness.fileCount).toBeGreaterThanOrEqual(6)

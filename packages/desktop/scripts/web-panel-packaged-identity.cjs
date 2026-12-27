@@ -4,6 +4,8 @@ const { createHash, createPublicKey, verify } = require("node:crypto")
 
 const { readFileSync } = require("node:fs")
 
+const { isAbsolute } = require("node:path")
+
 const { isBoolean, isObject, isString } = require("effect/Predicate")
 
 const SOURCE_SCHEMA = "omnixa.web-panel.source-identity/1"
@@ -104,7 +106,7 @@ function validateSourceIdentity(value) {
 
   if (value.schema !== SOURCE_SCHEMA) errors.push(`schema must be ${SOURCE_SCHEMA}`)
 
-  if (!isString(value.workspace) || !value.workspace.startsWith("/")) {
+  if (!isString(value.workspace) || !isAbsolute(value.workspace)) {
     errors.push("workspace must be an absolute path")
   }
 

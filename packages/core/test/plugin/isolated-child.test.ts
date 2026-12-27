@@ -202,15 +202,18 @@ test("real child declared failures preserve only typed data and arbitrary except
   try {
     const session = host.connect()
     await session.ready
-    await expect(session.callback(callbackID(host.registrations[0], "declared"), {})).rejects.toMatchObject({
-      type: "account_missing",
-      data: { id: "one" },
-    })
-    for (const name of ["defect", "invalid"])
-      await expect(session.callback(callbackID(host.registrations[0], name), {})).rejects.toMatchObject({
-        type: "operation_failed",
-        message: "isolated operation failed",
+    for (const name of ["declared", "defect", "invalid"]) {
+      // Let the child pipe settle before entering Bun's synchronous matcher on Windows.
+      const [result] = await Promise.allSettled([session.callback(callbackID(host.registrations[0], name), {})])
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: {
+          type: name === "declared" ? "account_missing" : "operation_failed",
+          data: name === "declared" ? { id: "one" } : undefined,
+          message: "isolated operation failed",
+        },
       })
+    }
     expect(await session.contribution(host.registrations[0].contributionID, "echo", { probe: true })).toEqual({
       probe: true,
     })
