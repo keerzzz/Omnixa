@@ -202,8 +202,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "חייב להתחיל עם http:// או https://",
   "provider.custom.error.required": "חובה",
   "provider.custom.error.duplicate": "כפילות",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} מנותק",
-  "provider.disconnect.toast.disconnected.description": "המודלים של {{provider}} אינם זמינים עוד.",
   "model.tag.free": "חינם",
   "model.tag.latest": "העדכני ביותר",
   "model.provider.anthropic": "Anthropic",
@@ -568,8 +566,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "פרומפט",
   "settings.providers.title": "ספקים",
   "settings.providers.description": "חבר ונהל ספקי מודלים",
-  "settings.providers.section.connected": "ספקים מחוברים",
-  "settings.providers.connected.empty": "אין ספקים מחוברים",
   "settings.providers.connected.environmentDescription": "מחובר ממשתני הסביבה שלך",
   "settings.providers.section.popular": "ספקים פופולריים",
   "settings.providers.tag.environment": "סביבה",
@@ -649,9 +645,6 @@ export const dict = {
   "settings.workspaces.count.two": "{{count}} סביבות עבודה",
   "settings.workspaces.sessions.two": "{{count}} הפעלות ב-{{project}}",
   "toast.migration.failed.title": "העברת הנתונים נכשלה",
-  "provider.disconnect.toast.noCredentials.description":
-    "לא נמצאו פרטי התחברות שניתן להסיר עבור \u2068{{provider}}\u2069.",
-  "provider.disconnect.toast.failed.description": "הניתוק של \u2068{{provider}}\u2069 נכשל.",
   "command.project.copyID": "העתק מזהה פרויקט",
   "command.session.copyID": "העתק מזהה הפעלה",
   "server.row.incompatible":

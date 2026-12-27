@@ -220,9 +220,6 @@ export const dict = {
   "provider.custom.error.required": "Obavezno",
   "provider.custom.error.duplicate": "Duplikat",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} odspojen",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} modeli više nisu dostupni.",
-
   "model.tag.free": "Besplatno",
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",
@@ -562,8 +559,6 @@ export const dict = {
 
   "settings.providers.title": "Provajderi",
   "settings.providers.description": "Postavke provajdera će se ovdje moći podešavati.",
-  "settings.providers.section.connected": "Povezani provajderi",
-  "settings.providers.connected.empty": "Nema povezanih provajdera",
   "settings.providers.section.popular": "Popularni provajderi",
   "settings.providers.tag.environment": "Okruženje",
   "settings.providers.tag.config": "Konfiguracija",
@@ -654,8 +649,6 @@ export const dict = {
   "error.childStore.persistedProjectMetadataCreateFailed": "Nije uspjelo kreiranje trajnih metapodataka projekta",
   "error.childStore.persistedProjectIconCreateFailed": "Nije uspjelo kreiranje trajne ikone projekta",
   "error.childStore.storeCreateFailed": "Nije uspjelo kreiranje skladišta",
-  "provider.disconnect.toast.noCredentials.description": "Nisu pronađeni uklonjivi akreditivi za {{provider}}.",
-  "provider.disconnect.toast.failed.description": "Prekid veze {{provider}} nije uspio.",
   "toast.migration.failed.title": "Migracija podataka nije uspjela",
   "command.session.background": "Premjesti u pozadinu",
   "settings.tab.preferences": "Postavke",

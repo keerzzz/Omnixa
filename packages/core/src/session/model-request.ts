@@ -169,6 +169,7 @@ export const baseTranscript = (input: {
       input.model.ref,
       providerMetadataKey,
       SessionProviderContext.provenance(input.model),
+      input.model.effortVariants,
     ),
   }
 }
@@ -424,6 +425,14 @@ export const layer = Layer.effect(
         generation: Object.keys(generation).length === 0 ? undefined : generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,
       })
+      // A context hook can replace the selected variant's effort before HTTP hooks see the body.
+      // Retain that fact so a later request cannot attest the selected variant as the one actually sent.
+      const effortChanged =
+        model.ref.variant !== undefined &&
+        model.effortVariants?.includes(model.ref.variant) === true &&
+        ["effort", "reasoningEffort"].some(
+          (key) => !isDeepStrictEqual(base.providerOptions?.[key], model.model.defaults?.providerOptions?.[key]),
+        )
 
       const baseURL = base.model.route.endpoint.baseURL
       const modelHook = yield* capturedHooks.hooks.trigger("session", "model.request", {
@@ -451,7 +460,7 @@ export const layer = Layer.effect(
         SessionProviderContext.compatible(
           selected,
           SessionProviderContext.provenance(
-            { model: routed.model, ref: model.ref, connection: model.connection },
+            { model: routed.model, ref: model.ref, connection: model.connection, sourceRevision: model.sourceRevision },
             undefined,
             routed,
           ),
@@ -487,7 +496,7 @@ export const layer = Layer.effect(
             )),
       )
       const requestDeployment = SessionProviderContext.provenance(
-        { model: request.model, ref: model.ref, connection: model.connection },
+        { model: request.model, ref: model.ref, connection: model.connection, sourceRevision: model.sourceRevision },
         undefined,
         request,
       )
@@ -516,13 +525,18 @@ export const layer = Layer.effect(
                       url === undefined
                         ? undefined
                         : SessionProviderContext.provenance(
-                            { model: request.model, ref: model.ref, connection: model.connection },
+                            {
+                              model: request.model,
+                              ref: model.ref,
+                              connection: model.connection,
+                              sourceRevision: model.sourceRevision,
+                            },
                             url,
                           ),
                     transport,
                     delivery,
-                    ...(bodyChange ? { requestBodyModified: true } : {}),
-                    ...(bodyChange === "extended" ? { requestBodyPreservesInput: true } : {}),
+                    ...(bodyChange || effortChanged ? { requestBodyModified: true } : {}),
+                    ...(bodyChange === "extended" && !effortChanged ? { requestBodyPreservesInput: true } : {}),
                   }),
                 )
               })
@@ -584,7 +598,12 @@ export const layer = Layer.effect(
                         url === undefined
                           ? undefined
                           : SessionProviderContext.provenance(
-                              { model: request.model, ref: model.ref, connection: model.connection },
+                              {
+                                model: request.model,
+                                ref: model.ref,
+                                connection: model.connection,
+                                sourceRevision: model.sourceRevision,
+                              },
                               url,
                             ),
                       ))
@@ -644,7 +663,12 @@ export const layer = Layer.effect(
                 {
                   provenance: (url) =>
                     SessionProviderContext.provenance(
-                      { model: request.model, ref: model.ref, connection: model.connection },
+                      {
+                        model: request.model,
+                        ref: model.ref,
+                        connection: model.connection,
+                        sourceRevision: model.sourceRevision,
+                      },
                       url,
                     ),
                   handshake: (connect) =>
@@ -663,7 +687,12 @@ export const layer = Layer.effect(
                                 !SessionProviderContext.compatible(
                                   requestDeployment,
                                   SessionProviderContext.provenance(
-                                    { model: request.model, ref: model.ref, connection: model.connection },
+                                    {
+                                      model: request.model,
+                                      ref: model.ref,
+                                      connection: model.connection,
+                                      sourceRevision: model.sourceRevision,
+                                    },
                                     event.url,
                                   ),
                                 ))

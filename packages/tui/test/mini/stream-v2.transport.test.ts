@@ -4,6 +4,7 @@ import path from "path"
 import { pathToFileURL } from "node:url"
 import {
   Omnixa,
+  ClientError,
   type EventSubscribeOutput,
   type FormInfo,
   type MessageListOutput,
@@ -86,8 +87,8 @@ function promptAdmission(input: Parameters<OmnixaClient["session"]["prompt"]>[0]
     type: "user" as const,
     payload: {
       text: input.text,
-      files: input.files,
-      agents: input.agents,
+      files: input.files?.map((file) => ({ ...file })),
+      agents: input.agents?.map((agent) => ({ ...agent })),
       metadata: input.metadata,
     },
     delivery: input.delivery ?? ("steer" as const),
@@ -232,6 +233,230 @@ afterEach(() => {
 })
 
 describe("V2 mini transport", () => {
+  test.each([
+    ["steer", "Transport"],
+    ["queue", "Transport"],
+    ["steer", "MalformedResponse"],
+    ["queue", "MalformedResponse"],
+  ] as const)(
+    "retries an unconfirmed physical %s admission after %s with its original complete intent",
+    async (delivery, reason) => {
+      const events = feed()
+      events.push(connected())
+      const client = sdk({ streams: [events], messages: { ses_1: [] } })
+      const ui = footer()
+      const transport = await createSessionTransport({
+        sdk: client,
+        sessionID: "ses_1",
+        thinking: false,
+        footer: ui.api,
+      })
+      const connection = { type: "credential" as const, id: "cred_b" }
+      const input = {
+        agent: undefined,
+        model: { providerID: "test", modelID: "shared", connection },
+        variant: "high",
+        selection: { modelBindings: { test: connection }, selectionRevision: 4 },
+        sourceRevision: "observed-B",
+        prompt: { messageID: "msg_retry_B", text: "Keep account B", parts: [] },
+        files: [],
+        includeFiles: false,
+      }
+      const requests: Array<Parameters<OmnixaClient["session"]["prompt"]>[0]> = []
+      spyOn(client.session, "prompt").mockImplementation((request) => {
+        requests.push(structuredClone(request))
+        if (requests.length === 1) {
+          connection.id = "cred_a"
+          input.selection.selectionRevision = 5
+          input.prompt.text = "A newer question"
+          return Promise.reject(new ClientError(reason))
+        }
+        return ok({ ...promptAdmission(request), payload: { text: request.text } })
+      })
+      try {
+        if (delivery === "steer") await transport.runPromptTurn(input)
+        if (delivery === "queue") await transport.admitPromptTurn(input, delivery)
+        expect(requests).toHaveLength(2)
+        expect(requests[1]).toEqual(requests[0])
+        expect(requests[0]).toMatchObject({
+          id: "msg_retry_B",
+          text: "Keep account B",
+          delivery,
+          selection: {
+            model: {
+              providerID: "test",
+              id: "shared",
+              variant: "high",
+              connection: { type: "credential", id: "cred_b" },
+            },
+            selectionRevision: 4,
+            sourceRevision: "observed-B",
+          },
+        })
+        expect(client.session.switchModel).not.toHaveBeenCalled()
+      } finally {
+        await transport.close()
+      }
+    },
+  )
+
+  test("does not retry an explicit ordinary admission conflict", async () => {
+    const events = feed()
+    events.push(connected())
+    const client = sdk({ streams: [events], messages: { ses_1: [] } })
+    const ui = footer()
+    const transport = await createSessionTransport({ sdk: client, sessionID: "ses_1", thinking: false, footer: ui.api })
+    const error = {
+      _tag: "ConflictError",
+      kind: "selection_changed",
+      resource: "selection",
+      message: "Review the current connection",
+    }
+    const prompt = spyOn(client.session, "prompt").mockRejectedValue(error)
+    try {
+      await expect(
+        transport.admitPromptTurn(
+          {
+            agent: undefined,
+            model: { providerID: "test", modelID: "shared", connection: { type: "credential", id: "cred_b" } },
+            variant: undefined,
+            selection: { selectionRevision: 4 },
+            sourceRevision: "observed-B",
+            prompt: { messageID: "msg_conflict", text: "Keep this question", parts: [] },
+            files: [],
+            includeFiles: false,
+          },
+          "queue",
+        ),
+      ).rejects.toBe(error)
+      expect(prompt).toHaveBeenCalledTimes(1)
+    } finally {
+      await transport.close()
+    }
+  })
+
+  test.each(["steer", "queue"] as const)(
+    "refreshes the revision after changing the agent for a physical %s input",
+    async (delivery) => {
+      const events = feed()
+      events.push(connected())
+      const client = sdk({ streams: [events], messages: { ses_1: [] } })
+      const ui = footer()
+      const transport = await createSessionTransport({
+        sdk: client,
+        sessionID: "ses_1",
+        thinking: false,
+        footer: ui.api,
+      })
+      const connection = { type: "credential" as const, id: "cred_b" }
+      const selected = { providerID: "test", id: "shared", connection }
+      const prompt = spyOn(client.session, "prompt").mockImplementation((request) =>
+        ok({ ...promptAdmission(request), payload: { text: request.text } }),
+      )
+      const readback = spyOn(client.session, "get").mockImplementation(() =>
+        ok({
+          id: "ses_1",
+          agent: "plan",
+          model: { providerID: "test", id: "different-default" },
+          title: "Fixture",
+          location: { directory: "/project" },
+          projectID: "proj_1",
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 0, updated: 0 },
+          selectionRevision: 5,
+          modelBindings: { test: { type: "credential", id: "cred_a" } },
+        }),
+      )
+      const input = {
+        agent: "plan",
+        model: { providerID: "test", modelID: "shared", connection },
+        variant: "high",
+        selection: { agent: "build", model: selected, modelBindings: { test: connection }, selectionRevision: 4 },
+        sourceRevision: "observed-B",
+        prompt: { messageID: "msg_after_agent", text: "Use captured B", parts: [] },
+        files: [],
+        includeFiles: false,
+      }
+      try {
+        if (delivery === "steer") await transport.runPromptTurn(input)
+        if (delivery === "queue") await transport.admitPromptTurn(input, delivery)
+        expect(client.session.switchAgent).toHaveBeenCalledWith(
+          { sessionID: "ses_1", agent: "plan" },
+          expect.anything(),
+        )
+        expect(client.session.switchModel).not.toHaveBeenCalled()
+        expect(prompt.mock.calls.map(([request]) => request.selection)).toEqual([
+          {
+            model: { ...selected, variant: "high" },
+            selectionRevision: 5,
+            sourceRevision: "observed-B",
+          },
+        ])
+        expect(readback).toHaveBeenCalledTimes(1)
+        expect(input.selection.selectionRevision).toBe(4)
+      } finally {
+        await transport.close()
+      }
+    },
+  )
+
+  test.each(["steer", "queue"] as const)(
+    "admits the complete physical %s selection without a separate model write",
+    async (delivery) => {
+      const events = feed()
+      events.push(connected())
+      const client = sdk({ streams: [events], messages: { ses_1: [] } })
+      const ui = footer()
+      const transport = await createSessionTransport({
+        sdk: client,
+        sessionID: "ses_1",
+        thinking: false,
+        footer: ui.api,
+      })
+      const prompt = spyOn(client.session, "prompt").mockImplementation((request) =>
+        ok({ ...promptAdmission(request), payload: { text: request.text } }),
+      )
+      const connection = { type: "credential" as const, id: "cred_b" }
+      try {
+        await transport.admitPromptTurn(
+          {
+            agent: undefined,
+            model: { providerID: "test", modelID: "shared", connection },
+            variant: "high",
+            selection: {
+              model: { providerID: "test", id: "shared", connection },
+              modelBindings: { test: connection },
+              selectionRevision: 4,
+            },
+            sourceRevision: "observed-B",
+            prompt: { messageID: "msg_bound", text: "Use B", parts: [] },
+            files: [],
+            includeFiles: false,
+          },
+          delivery,
+        )
+        expect(client.session.switchModel).not.toHaveBeenCalled()
+        expect(client.session.switchAgent).not.toHaveBeenCalled()
+        expect(prompt.mock.calls.map(([request]) => request)).toEqual([
+          {
+            sessionID: "ses_1",
+            id: "msg_bound",
+            text: "Use B",
+            delivery,
+            selection: {
+              model: { providerID: "test", id: "shared", variant: "high", connection },
+              selectionRevision: 4,
+              sourceRevision: "observed-B",
+            },
+          },
+        ])
+      } finally {
+        await transport.close()
+      }
+    },
+  )
+
   test("admits a logical Group without converting it to a physical model", async () => {
     const events = feed()
     events.push(connected())
@@ -305,9 +530,6 @@ describe("V2 mini transport", () => {
     })
     const queue = runPromptQueue({
       footer: ui.api,
-      onSend: (_prompt, emittedUser) => {
-        if (emittedUser) live.push(ui.commits.at(-1)!)
-      },
       run: (prompt, signal, onAdmitted) =>
         transport.runPromptTurn(
           { agent: undefined, model: undefined, variant: undefined, prompt, files: [], includeFiles: false, signal },
@@ -1226,8 +1448,19 @@ describe("V2 mini transport", () => {
     expect(ui.commits.filter((commit) => commit.image)).toEqual([
       expect.objectContaining({ kind: "user", messageID: "msg_queued", image: "data:image/png;base64,cG5n" }),
     ])
-    const prompt = spyOn(client.session, "prompt").mockImplementation(
-      (request) => ok(promptAdmission(request)) as never,
+    const prompt = spyOn(client.session, "prompt").mockImplementation((request) =>
+      ok({ ...promptAdmission(request), payload: { text: request.text } }),
+    )
+    spyOn(client.session, "get").mockImplementation(() =>
+      ok({
+        id: "ses_1",
+        agent: "review",
+        projectID: "proj_1",
+        location: { directory: "/tmp" },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 0, updated: 0 },
+      }),
     )
     await transport.admitPromptTurn(
       {
@@ -1241,8 +1474,9 @@ describe("V2 mini transport", () => {
       delivery,
     )
     expect(client.session.switchAgent).toHaveBeenCalledWith({ sessionID: "ses_1", agent: "review" }, expect.anything())
-    expect(client.session.switchModel).toHaveBeenCalledWith(
-      { sessionID: "ses_1", model: { providerID: "test", id: "next", variant: "high" } },
+    expect(client.session.switchModel).not.toHaveBeenCalled()
+    expect(prompt).toHaveBeenCalledWith(
+      expect.objectContaining({ selection: { model: { providerID: "test", id: "next", variant: "high" } } }),
       expect.anything(),
     )
     expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ delivery }), expect.anything())
@@ -2924,75 +3158,89 @@ describe("V2 mini transport", () => {
     await transport.close()
   })
 
-  test("falls back to the default model when selecting a variant on a fresh session", async () => {
-    const events = feed()
-    events.push(connected())
-    const client = sdk({ streams: [events] })
-    const ui = footer()
-    const transport = await createSessionTransport({
-      sdk: client,
-      location: { directory: "/project" },
-      sessionID: "ses_1",
-      thinking: false,
-      footer: ui.api,
-    })
-    spyOn(client.session, "get").mockImplementation(() => ok({ model: undefined }) as never)
-    const defaultModel = spyOn(client.model.group.definition, "get").mockImplementation(
-      () =>
+  test.each([undefined, { type: "credential", id: "cred_b" }, { type: "env", name: "ACCOUNT_B" }] as const)(
+    "preserves default connection %j when selecting a variant on a fresh session",
+    async (connection) => {
+      const events = feed()
+      events.push(connected())
+      const client = sdk({ streams: [events] })
+      const ui = footer()
+      const transport = await createSessionTransport({
+        sdk: client,
+        location: { directory: "/project" },
+        sessionID: "ses_1",
+        thinking: false,
+        footer: ui.api,
+      })
+      spyOn(client.session, "get").mockImplementation(() =>
         ok({
-          location: { directory: "/tmp", project: { id: "proj_1", directory: "/tmp" } },
+          id: "ses_1",
+          projectID: "proj_1",
+          location: { directory: "/project" },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 0, updated: 0 },
+        }),
+      )
+      const defaultModel = spyOn(client.model.group.definition, "get").mockImplementation(() =>
+        ok({
+          location: { directory: "/tmp" },
           data: {
             targets: [],
             definitions: [],
             effective: [],
-            defaultSelection: { id: "gpt-5", providerID: "openai" },
+            defaultSelection: { id: "gpt-5", providerID: "openai", ...(connection ? { connection } : {}) },
           },
-        }) as never,
-    )
-    const switched = spyOn(client.session, "switchModel").mockImplementation(() => ok(undefined))
-    let admitted = false
-    // The generated method has conditional return types for throwOnError; this mock represents the successful branch.
-    // @ts-expect-error successful SDK response is valid for both modes at runtime
-    spyOn(client.session, "prompt").mockImplementation((request) => {
-      admitted = true
-      return ok({ data: promptAdmission(request) })
-    })
+        }),
+      )
+      const switched = spyOn(client.session, "switchModel").mockImplementation(() => ok(undefined))
+      let admitted = false
+      const prompt = spyOn(client.session, "prompt").mockImplementation((request) => {
+        admitted = true
+        return ok({ ...promptAdmission(request), payload: { text: request.text } })
+      })
 
-    const turn = transport.runPromptTurn({
-      agent: undefined,
-      model: undefined,
-      variant: "high",
-      prompt: { messageID: "msg_prompt", text: "hello", parts: [] },
-      files: [],
-      includeFiles: true,
-    })
-    while (!admitted) await Bun.sleep(0)
-    events.push({
-      id: "evt_prompted",
-      created: 0,
-      type: "session.inbox.delivered",
-      durable: durable("ses_1"),
-      data: {
-        sessionID: "ses_1",
-        inboxID: "msg_prompt",
-      },
-    })
-    events.push({
-      id: "evt_settled",
-      created: 0,
-      type: "session.execution.succeeded",
-      durable: durable("ses_1"),
-      data: { sessionID: "ses_1" },
-    })
-    await turn
+      const turn = transport.runPromptTurn({
+        agent: undefined,
+        model: undefined,
+        variant: "high",
+        prompt: { messageID: "msg_prompt", text: "hello", parts: [] },
+        files: [],
+        includeFiles: true,
+      })
+      while (!admitted) await Bun.sleep(0)
+      events.push({
+        id: "evt_prompted",
+        created: 0,
+        type: "session.inbox.delivered",
+        durable: durable("ses_1"),
+        data: {
+          sessionID: "ses_1",
+          inboxID: "msg_prompt",
+        },
+      })
+      events.push({
+        id: "evt_settled",
+        created: 0,
+        type: "session.execution.succeeded",
+        durable: durable("ses_1"),
+        data: { sessionID: "ses_1" },
+      })
+      await turn
 
-    expect(switched).toHaveBeenCalledWith(
-      { sessionID: "ses_1", model: { providerID: "openai", id: "gpt-5", variant: "high" } },
-      { signal: undefined },
-    )
-    expect(defaultModel).toHaveBeenCalledWith({ location: { directory: "/project" } }, { signal: undefined })
-    await transport.close()
-  })
+      expect(switched).not.toHaveBeenCalled()
+      expect(prompt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selection: {
+            model: { providerID: "openai", id: "gpt-5", variant: "high", ...(connection ? { connection } : {}) },
+          },
+        }),
+        { signal: undefined },
+      )
+      expect(defaultModel).toHaveBeenCalledWith({ location: { directory: "/project" } }, { signal: undefined })
+      await transport.close()
+    },
+  )
 
   test("interrupts the current Session when an active turn is aborted", async () => {
     const events = feed()
@@ -3580,6 +3828,138 @@ describe("V2 mini transport", () => {
       delivery: "steer",
     })
     await transport.close()
+  })
+
+  test.each([
+    {
+      type: "session.agent.selected",
+      create: (sessionID: string) => ({
+        type: "session.agent.selected" as const,
+        data: { sessionID, agent: "plan" },
+      }),
+    },
+    {
+      type: "session.model.selected",
+      create: (sessionID: string) => ({
+        type: "session.model.selected" as const,
+        data: { sessionID, model: { providerID: "test", id: "shared" } },
+      }),
+    },
+    {
+      type: "session.executor.selected",
+      create: (sessionID: string) => ({
+        type: "session.executor.selected" as const,
+        data: { sessionID, executorPreference: { agent: "build" } },
+      }),
+    },
+    {
+      type: "session.model.binding.selected",
+      create: (sessionID: string) => ({
+        type: "session.model.binding.selected" as const,
+        data: { sessionID, providerID: "test", connection: { type: "credential" as const, id: "cred_b" } },
+      }),
+    },
+    {
+      type: "session.moved",
+      create: (sessionID: string) => ({
+        type: "session.moved" as const,
+        data: { sessionID, location: { directory: "/destination" }, projectID: "proj_1" },
+      }),
+    },
+  ] as const)("refreshes the root Session selection on $type and ignores other Sessions", async (change) => {
+    const events = feed()
+    events.push(connected())
+    const client = sdk({ streams: [events] })
+    const ui = footer()
+    const consumed = defer()
+    const refreshes: Array<boolean | undefined> = []
+    const transport = await createSessionTransport({
+      sdk: client,
+      location: { directory: "/project" },
+      sessionID: "ses_1",
+      thinking: false,
+      footer: ui.api,
+      onSessionTitle: () => consumed.resolve(),
+      onCatalogRefresh: (_signal, sessionChanged) => {
+        refreshes.push(sessionChanged)
+      },
+    })
+    try {
+      refreshes.length = 0
+      for (const sessionID of ["ses_other", "ses_1"])
+        events.push({
+          id: "evt_" + sessionID,
+          created: 1,
+          ...change.create(sessionID),
+          durable: durable(sessionID),
+        })
+      events.push({
+        id: "evt_consumed",
+        created: 2,
+        type: "session.renamed",
+        durable: durable("ses_1"),
+        data: { sessionID: "ses_1", title: "Ready" },
+      })
+      await consumed.promise
+      expect(refreshes).toEqual([true])
+    } finally {
+      await transport.close()
+    }
+  })
+
+  test("catalog invalidations follow the current Session location after a move", async () => {
+    const events = feed()
+    events.push(connected())
+    const client = sdk({ streams: [events] })
+    const ui = footer()
+    const consumed = defer()
+    const location = { current: { directory: "/project" } }
+    const refreshes: Array<boolean | undefined> = []
+    const transport = await createSessionTransport({
+      sdk: client,
+      get location() {
+        return location.current
+      },
+      sessionID: "ses_1",
+      thinking: false,
+      footer: ui.api,
+      onSessionTitle: () => consumed.resolve(),
+      onCatalogRefresh: (_signal, sessionChanged) => {
+        refreshes.push(sessionChanged)
+        if (sessionChanged) location.current = { directory: "/destination" }
+      },
+    })
+    try {
+      refreshes.length = 0
+      location.current = { directory: "/project" }
+      events.push({
+        id: "evt_move",
+        type: "session.moved",
+        created: 1,
+        durable: durable("ses_1"),
+        data: { sessionID: "ses_1", location: { directory: "/destination" }, projectID: "proj_1" },
+      })
+      for (const directory of ["/project", "/destination"])
+        events.push({
+          id: "evt_model_" + directory,
+          type: "model.updated",
+          created: 2,
+          location: { directory },
+          data: {},
+        })
+      events.push({
+        id: "evt_consumed",
+        created: 3,
+        type: "session.renamed",
+        durable: durable("ses_1"),
+        data: { sessionID: "ses_1", title: "Ready" },
+      })
+      await consumed.promise
+      expect(location.current.directory).toBe("/destination")
+      expect(refreshes).toEqual([true, false])
+    } finally {
+      await transport.close()
+    }
   })
 
   test("refreshes catalogs on connection, location-scoped invalidations, and global credential switches", async () => {

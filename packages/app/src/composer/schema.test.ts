@@ -7,6 +7,7 @@ import {
   ComposerStore,
   DEFAULT_PROMPT,
   PromptHistoryState,
+  RetryAdmission,
   type TextPart,
   type ImageAttachmentPart,
   type FileAttachmentPart,
@@ -29,6 +30,30 @@ const decode = Schema.decodeUnknownSync(
 )
 
 describe("composer persistence schemas", () => {
+  test("round-trips an uncertain admission with its original account, revision, files, context, and delivery", () => {
+    const admission = {
+      sessionID: "ses_retry",
+      id: "msg_retry",
+      text: "keep this question",
+      context: ["editor selection"],
+      selection: {
+        model: { providerID: "provider", id: "model", connection: { type: "credential", id: "account-a" } },
+        selectionRevision: 4,
+        sourceRevision: "source-a",
+      },
+      files: [{ uri: "data:image/png;base64,YQ==", name: "image.png" }, { uri: "file:///repo/draft.txt" }],
+      metadata: { displayText: "keep this question", agent: "build" },
+      delivery: "steer",
+    } satisfies typeof RetryAdmission.Type
+    const value = decode({
+      prompt: [text],
+      retry: { id: "msg_retry", agent: "build", providerID: "provider", modelID: "model", admission },
+    })
+
+    expect(value.retry?.admission).toEqual(admission)
+    expect(decode(JSON.parse(JSON.stringify(Schema.encodeSync(ComposerStore)(value))))).toEqual(value)
+  })
+
   test("round-trips mixed Session references with their saved server identity", () => {
     const value = decode({
       prompt: [

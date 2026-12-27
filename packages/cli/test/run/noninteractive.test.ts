@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import {
   Omnixa,
+  ClientError,
   type EventSubscribeOutput,
   type SessionMessageAssistantTool,
   type SessionMessageInfo,
+  type SessionInfo,
+  type OmnixaClient,
 } from "@omnixa/client/promise"
+import type { ModelPreferenceSelection } from "@omnixa/tui/model-preference"
 import { runNonInteractivePrompt } from "../../src/run/noninteractive"
 
 type V2Event = EventSubscribeOutput
@@ -218,6 +222,13 @@ async function run(input: {
   messages?: (inboxID: string) => SessionMessageInfo[]
   wait?: () => Promise<void>
   terminalDelay?: number
+  model?: ModelPreferenceSelection
+  variant?: string
+  selection?: Pick<
+    SessionInfo,
+    "agent" | "controller" | "model" | "executorPreference" | "modelBindings" | "selectionRevision"
+  >
+  onPrompt?: (request: Parameters<OmnixaClient["session"]["prompt"]>[0]) => void
 }) {
   const sdk = Omnixa.make({ baseUrl: "https://omnixa.test" })
   const values: V2Event[] = [{ id: "evt_connected", type: "server.connected", data: {} }]
@@ -242,6 +253,27 @@ async function run(input: {
   const raw = sdk.event.subscribe.raw
   spyOn(sdk.event, "subscribe").mockImplementation(Object.assign(() => stream, { raw }))
   spyOn(sdk.permission, "list").mockImplementation(() => ok([]) as never)
+  spyOn(sdk.session, "switchModel").mockResolvedValue(undefined)
+  spyOn(sdk.session, "switchAgent").mockResolvedValue(undefined)
+  spyOn(sdk.model, "list").mockResolvedValue({
+    location,
+    data: [
+      {
+        providerID: "test",
+        id: "shared",
+        modelID: "shared",
+        name: "Shared",
+        sourceRevision: "source-B",
+        status: "active",
+        enabled: true,
+        capabilities: { input: ["text"], output: ["text"], tools: true },
+        cost: [],
+        limit: { context: 128000, output: 16000 },
+        time: { released: 0 },
+        variants: [],
+      },
+    ],
+  })
   spyOn(sdk.session.form, "list").mockImplementation(
     (request) => ok(input.pendingForms?.filter((item) => item.sessionID === request.sessionID) ?? []) as never,
   )
@@ -261,7 +293,8 @@ async function run(input: {
       cursor: {},
     }),
   )
-  spyOn(sdk.session, "prompt").mockImplementation((request) => {
+  spyOn(sdk.session, "prompt").mockImplementation(async (request) => {
+    input.onPrompt?.(request)
     const messageID = request.id ?? "msg_prompt"
     promptID = messageID
     values.push(...input.turn(messageID))
@@ -280,6 +313,9 @@ async function run(input: {
     auto: false,
     attached: input.attached ?? false,
     compatibility: input.compatibility,
+    model: input.model,
+    variant: input.variant,
+    selection: input.selection,
     renderTool: input.renderTool ?? (() => Promise.resolve()),
     renderToolError: input.renderToolError ?? (() => Promise.resolve()),
   })
@@ -314,6 +350,55 @@ afterEach(() => {
 })
 
 describe("runNonInteractivePrompt", () => {
+  test("retries an unconfirmed ordinary admission with the original connection snapshot", async () => {
+    const connection = { type: "credential" as const, id: "cred_b" }
+    const selection = { agent: "build", selectionRevision: 7, modelBindings: { test: connection } }
+    const requests: Array<Parameters<OmnixaClient["session"]["prompt"]>[0]> = []
+    const sdk = await run({
+      turn: (messageID) => [prompted(messageID), settled()],
+      model: { providerID: "test", modelID: "shared", connection },
+      selection,
+      onPrompt: (request) => {
+        requests.push(structuredClone(request))
+        if (requests.length !== 1) return
+        connection.id = "cred_a"
+        selection.selectionRevision = 8
+        throw new ClientError("MalformedResponse")
+      },
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual(requests[0])
+    expect(requests[0].selection).toEqual({
+      model: { providerID: "test", id: "shared", connection: { type: "credential", id: "cred_b" } },
+      selectionRevision: 7,
+      sourceRevision: "source-B",
+    })
+    expect(sdk.session.switchModel).not.toHaveBeenCalled()
+  })
+
+  test.each(["explicit", "binding"])("admits an ordinary %s connection with its complete selection", async (mode) => {
+    const connection = { type: "credential" as const, id: "cred_b" }
+    const sdk = await run({
+      turn: (messageID) => [prompted(messageID), settled()],
+      model: { providerID: "test", modelID: "shared", ...(mode === "explicit" ? { connection } : {}) },
+      variant: "high",
+      selection: { agent: "build", selectionRevision: 7, modelBindings: { test: connection } },
+    })
+    expect(sdk.session.switchModel).not.toHaveBeenCalled()
+    expect(sdk.session.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "hello",
+        selection: {
+          model: { providerID: "test", id: "shared", variant: "high", connection },
+          selectionRevision: 7,
+          sourceRevision: "source-B",
+        },
+      }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+    expect(sdk.model.list).toHaveBeenCalledWith({ location, scope: { providerID: "test", connection } })
+  })
+
   test("keeps formatted tool output and compact tool metadata in JSON", async () => {
     const output = await capture({ format: "json", turn: successfulGrep })
     const events = output.stdout

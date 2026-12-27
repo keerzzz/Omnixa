@@ -41,8 +41,9 @@ describe("model variant", () => {
     expect(cycleModelVariant({ ...input, preferred: "default" })).toBe("low")
   })
 
-  test("normalizes unavailable selections instead of silently applying another variant", () => {
-    expect(resolveModelVariant({ variants: ["low"], selected: "high", configured: "low" })).toBeUndefined()
+  test("preserves an unavailable explicit variant while ignoring an unavailable preference", () => {
+    expect(resolveModelVariant({ variants: ["low"], selected: "high", configured: "low" })).toBe("high")
+    expect(resolveModelVariant({ variants: [], selected: "high", configured: undefined })).toBe("high")
     expect(
       resolveModelVariant({ variants: ["low"], selected: undefined, preferred: "high", configured: "low" }),
     ).toBeUndefined()

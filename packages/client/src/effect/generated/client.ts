@@ -76,6 +76,8 @@ import type {
   SessionSwitchAgentOutput,
   SessionSwitchModelInput,
   SessionSwitchModelOutput,
+  SessionBindConnectionInput,
+  SessionBindConnectionOutput,
   SessionPreviewExecutionSourceInput,
   SessionPreviewExecutionSourceOutput,
   SessionSwitchExecutionSourceInput,
@@ -1196,6 +1198,7 @@ const EndpointSessionCreate = (raw: RawClient["server.session"]) => (input?: Ses
           mode: input?.["mode"],
           agent: input?.["agent"],
           model: input?.["model"],
+          modelBindings: input?.["modelBindings"],
           location: input?.["location"],
           metadata: input?.["metadata"],
           permissions: input?.["permissions"],
@@ -1469,7 +1472,13 @@ const EndpointSessionSwitchModel = (raw: RawClient["server.session"]) => (input:
   preserveEffect<SessionSwitchModelOutput>()(
     Effect.gen(function* () {
       const payload = yield* EndpointSessionSwitchModelPayload(
-        { model: input["model"] },
+        {
+          model: input["model"],
+          apply: input["apply"],
+          selectionRevision: input["selectionRevision"],
+          anchorInputID: input["anchorInputID"],
+          sourceRevision: input["sourceRevision"],
+        },
         {
           parseOptions: Context.getOrElse(
             ClientApi.groups["server.session"].endpoints["session.switchModel"].annotations,
@@ -1482,6 +1491,18 @@ const EndpointSessionSwitchModel = (raw: RawClient["server.session"]) => (input:
         Effect.mapError(mapClientError),
       )
     }),
+  )
+
+const EndpointSessionBindConnection = (raw: RawClient["server.session"]) => (input: SessionBindConnectionInput) =>
+  preserveEffect<SessionBindConnectionOutput>()(
+    raw["session.bindConnection"]({
+      params: { sessionID: input["sessionID"] },
+      payload: {
+        providerID: input["providerID"],
+        connection: input["connection"],
+        selectionRevision: input["selectionRevision"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
   )
 
 const EndpointSessionPreviewExecutionSource =
@@ -1549,11 +1570,13 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
         {
           id: input["id"],
           text: input["text"],
+          context: input["context"],
           files: input["files"],
           agents: input["agents"],
           skills: input["skills"],
           workWorkflow: input["workWorkflow"],
           executionSource: input["executionSource"],
+          selection: input["selection"],
           metadata: input["metadata"],
           delivery: input["delivery"],
           resume: input["resume"],
@@ -1590,11 +1613,13 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
         {
           name: input["name"],
           text: input["text"],
+          context: input["context"],
           files: input["files"],
           agents: input["agents"],
           skills: input["skills"],
           workWorkflow: input["workWorkflow"],
           executionSource: input["executionSource"],
+          selection: input["selection"],
           delivery: input["delivery"],
         },
         {
@@ -1879,6 +1904,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   selectExecutor: EndpointSessionSelectExecutor(raw),
   switchAgent: EndpointSessionSwitchAgent(raw),
   switchModel: EndpointSessionSwitchModel(raw),
+  bindConnection: EndpointSessionBindConnection(raw),
   previewExecutionSource: EndpointSessionPreviewExecutionSource(raw),
   switchExecutionSource: EndpointSessionSwitchExecutionSource(raw),
   bindings: EndpointSessionBindings(raw),
@@ -2266,7 +2292,9 @@ const EndpointModelGroupDefinitionRemove =
 
 const EndpointModelList = (raw: RawClient["server.model"]) => (input?: ModelListInput) =>
   preserveEffect<ModelListOutput>()(
-    raw["model.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["model.list"]({ query: { location: input?.["location"], scope: input?.["scope"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const EndpointModelDefault = (raw: RawClient["server.model"]) => (input?: ModelDefaultInput) =>
@@ -2379,6 +2407,8 @@ const EndpointProviderDefinitionSave = (raw: RawClient["server.provider"]) => (i
           target: input["target"],
           expectedDigest: input["expectedDigest"],
           patch: input["patch"],
+          connection: input["connection"],
+          connectionPatch: input["connectionPatch"],
           credential: input["credential"],
         },
         {
@@ -2488,7 +2518,13 @@ const EndpointIntegrationConnectKey = (raw: RawClient["server.integration"]) => 
     raw["integration.connect.key"]({
       params: { integrationID: input["integrationID"] },
       query: { location: input["location"] },
-      payload: { key: input["key"], answer: input["answer"], label: input["label"] },
+      payload: {
+        submissionID: input["submissionID"],
+        key: input["key"],
+        answer: input["answer"],
+        label: input["label"],
+        activate: input["activate"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 

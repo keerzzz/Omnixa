@@ -73,7 +73,11 @@ type Entry = {
 type SelectedEvent = Extract<
   OmnixaEvent,
   {
-    type: "session.model.selected" | "session.agent.selected" | "session.executor.selected"
+    type:
+      | "session.model.selected"
+      | "session.agent.selected"
+      | "session.executor.selected"
+      | "session.model.binding.selected"
   }
 >
 
@@ -101,7 +105,8 @@ export const make = Effect.fnUntraced(function* (input: {
       (event): event is SelectedEvent =>
         event.type === "session.model.selected" ||
         event.type === "session.agent.selected" ||
-        event.type === "session.executor.selected",
+        event.type === "session.executor.selected" ||
+        event.type === "session.model.binding.selected",
     ),
     Stream.runForEach((event) => {
       const entry = sessions.get(event.data.sessionID)
@@ -188,7 +193,7 @@ export const make = Effect.fnUntraced(function* (input: {
 
   const options = Effect.fnUntraced(function* (attached: Attached) {
     yield* owner(attached)
-    const catalog = yield* input.catalog.get(attached.cwd)
+    const catalog = yield* input.catalog.get(attached.cwd, (yield* Ref.get(attached.selection)).modelBindings)
     yield* owner(attached)
     return configOptions(catalog, yield* Ref.get(attached.selection))
   })
@@ -208,15 +213,23 @@ export const make = Effect.fnUntraced(function* (input: {
     if (!current(entry) || (update?.generation !== undefined && entry.generation !== update.generation)) return previous
     if (update?.refresh) yield* refresh(entry, entry.generation).pipe(Effect.ignore)
     if (!current(entry) || (update?.generation !== undefined && entry.generation !== update.generation)) return previous
-    const selected = configOptions(next, yield* Ref.get(entry.attached.selection))
+    const selection = yield* Ref.get(entry.attached.selection)
+    if (Object.keys(selection.modelBindings ?? {}).length > 0 && next !== previous.catalog)
+      yield* input.catalog.reload(entry.attached.cwd, selection.modelBindings)
+    const catalog =
+      Object.keys(selection.modelBindings ?? {}).length > 0
+        ? yield* input.catalog.get(entry.attached.cwd, selection.modelBindings)
+        : next
+    if (!current(entry) || (update?.generation !== undefined && entry.generation !== update.generation)) return previous
+    const selected = configOptions(catalog, selection)
     if (update?.force || !isDeepStrictEqual(selected, previous.options)) {
       yield* input.connection.sessionUpdate({
         sessionId: entry.attached.id,
         update: { sessionUpdate: "config_option_update", configOptions: selected },
       })
     }
-    if (!isDeepStrictEqual(next.commands, previous.catalog.commands)) yield* sendCommands(entry.attached.id, next)
-    return { catalog: next, options: selected }
+    if (!isDeepStrictEqual(catalog.commands, previous.catalog.commands)) yield* sendCommands(entry.attached.id, catalog)
+    return { catalog, options: selected }
   })
 
   const registerMcp = (attached: Attached, servers: readonly SupportedMcpServer[]) =>
@@ -275,7 +288,7 @@ export const make = Effect.fnUntraced(function* (input: {
     validateSnapshot,
     attach: Effect.fn("cli.acp.sessions.attach")(function* (session, cwd, mcpServers, snapshot) {
       yield* Deferred.await(connected)
-      const catalog = yield* input.catalog.get(cwd)
+      const catalog = yield* input.catalog.get(cwd, session.modelBindings)
       const entry: Entry = {
         attached: {
           id: session.id,
@@ -352,9 +365,9 @@ export const make = Effect.fnUntraced(function* (input: {
       const attempt = Effect.gen(function* () {
         if (!current(entry, generation)) return yield* new ACPError.SessionNotFoundError({ sessionId: attached.id })
         if (typeof value !== "string") return yield* new ACPError.InvalidConfigOptionError({ configId })
-        const catalog = yield* input.catalog.get(attached.cwd)
-        if (!current(entry, generation)) return yield* new ACPError.SessionNotFoundError({ sessionId: attached.id })
         const selection = yield* Ref.get(attached.selection)
+        const catalog = yield* input.catalog.get(attached.cwd, selection.modelBindings)
+        if (!current(entry, generation)) return yield* new ACPError.SessionNotFoundError({ sessionId: attached.id })
         const change: Change | undefined = yield* resolveChange(catalog, selection, configId, value)
         if (!current(entry, generation)) return yield* new ACPError.SessionNotFoundError({ sessionId: attached.id })
         const revision = entry.revision
@@ -382,13 +395,22 @@ export const make = Effect.fnUntraced(function* (input: {
         if (!current(entry, generation)) return
         // First Meta selection must read its new identity and model from the server.
         const modeID = "modeID" in change ? change.modeID : undefined
-        if (selection.controller || modeID === "meta" || entry.revision !== revision) {
+        if (
+          selection.controller ||
+          selection.selectionRevision !== undefined ||
+          modeID === "meta" ||
+          entry.revision !== revision
+        ) {
           yield* refresh(entry, generation, modeID)
           return
         }
         yield* accept(entry, { ...selection, ...change }, generation, revision)
       })
-      const retry = () => input.catalog.reload(attached.cwd).pipe(Effect.andThen(attempt))
+      const retry = () =>
+        Ref.get(attached.selection).pipe(
+          Effect.flatMap((selection) => input.catalog.reload(attached.cwd, selection.modelBindings)),
+          Effect.andThen(attempt),
+        )
       yield* attempt.pipe(
         Effect.catchTags({ ACPInvalidModelError: retry, ACPInvalidModeError: retry, ACPInvalidEffortError: retry }),
         Effect.onError(() =>

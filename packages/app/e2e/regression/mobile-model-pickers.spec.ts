@@ -46,6 +46,8 @@ for (const direction of ["ltr", "rtl"] as const) {
       await expect(models.locator('[data-slot="model-selector-drawer"]')).toBeFocused()
       await expect(search).not.toBeFocused()
       await expect(models.getByRole("button", { name: /Mobile Model A/ })).toHaveAttribute("aria-pressed", "true")
+      await expect(models.getByRole("button", { name: /Mobile Model [AB]/ })).toHaveCount(2)
+      await expect(models.getByText(/Account [AB]/)).toHaveCount(0)
       await expect(models.getByRole("button", { name: "Close", exact: true })).toHaveCount(0)
       await expect(models).toBeInViewport({ ratio: 1 })
       await expect(models).not.toHaveAttribute("data-transitioning")
@@ -227,11 +229,13 @@ test("mobile drawer commits selected second connection instance on Enter without
 })
 
 async function openPickerSession(page: Page, direction: "ltr" | "rtl", paid: boolean) {
+  const connection = { type: "credential" as const, id: direction === "rtl" ? "picker-b" : "picker-a" }
   await mockOmnixaServer(page, {
     ...fixture,
     sessions: fixture.sessions.map((session) => ({
       ...session,
-      model: { id: "mobile-a", providerID: "omnixa", variant: "balanced" },
+      model: { id: "mobile-a", providerID: "omnixa", variant: "balanced", connection },
+      modelBindings: { omnixa: connection },
     })),
     provider: {
       all: [
@@ -255,6 +259,17 @@ async function openPickerSession(page: Page, direction: "ltr" | "rtl", paid: boo
       connected: ["omnixa"],
       default: { providerID: "omnixa", modelID: "mobile-a" },
     },
+    integrations: [
+      {
+        id: "omnixa",
+        name: "Omnixa",
+        methods: [{ type: "key" }],
+        connections: [
+          { type: "credential", id: "picker-a", label: "Account A", method: "key", active: true },
+          { type: "credential", id: "picker-b", label: "Account B", method: "key", active: false },
+        ],
+      },
+    ],
     pageMessages: () => ({ items: [] }),
   })
   await installStressSessionTabs(page)

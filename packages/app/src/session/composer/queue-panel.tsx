@@ -28,6 +28,11 @@ export function SessionQueuePanel(props: { queue: SessionQueueView }) {
         // Match the composer overlap so the scroll crop meets the input edge.
         classList={{ "pb-3": count() > 4, "pb-[18px]": count() <= 4 }}
       >
+        <Show when={!props.queue.rewritable()}>
+          <p class="px-1.5 pt-1 pb-1.5 text-[13px] leading-[var(--line-height-base)] text-v2-text-text-muted">
+            {language.t("session.queue.fixedSelection")}
+          </p>
+        </Show>
         <Show when={count() > 3}>
           <div class="px-1.5 pt-1 pb-px text-[11px] font-[530] uppercase leading-[var(--line-height-tight)] tracking-[0.05px] text-v2-text-text-muted [font-variant-numeric:tabular-nums]">
             {language.plural("session.queue.count", count())}
@@ -102,7 +107,7 @@ function SessionQueueRow(props: { queue: SessionQueueView; id: string; index: nu
       return props.index
     },
     get disabled() {
-      return props.queue.busy()
+      return props.queue.busy() || !props.queue.rewritable()
     },
   })
 
@@ -124,6 +129,7 @@ function SessionQueueRow(props: { queue: SessionQueueView; id: string; index: nu
               type="button"
               class="grid shrink-0 cursor-grab touch-none grid-cols-2 gap-x-[2px] gap-y-[2.25px] p-1"
               aria-label={language.t("session.queue.reorder")}
+              disabled={props.queue.busy() || !props.queue.rewritable()}
             >
               <For each={Array.from({ length: 6 })}>
                 {() => <span class="size-[2px] bg-v2-background-bg-layer-04" />}
@@ -134,7 +140,7 @@ function SessionQueueRow(props: { queue: SessionQueueView; id: string; index: nu
                 type="button"
                 data-action="session-queue-edit"
                 dir="auto"
-                disabled={props.queue.busy()}
+                disabled={props.queue.busy() || !props.queue.rewritable()}
                 class="max-w-full min-w-0 self-start truncate rounded-sm text-start text-[13px] font-[440] leading-[var(--line-height-compact)]"
                 classList={{
                   "text-v2-text-text-faint": editing(),

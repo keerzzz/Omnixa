@@ -419,6 +419,165 @@ const parkedClient = (arrived: Deferred.Deferred<void>, gate: Deferred.Deferred<
   ).pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Layer.provide(Reactivity.layer))
 
 describe("DatabaseMigration", () => {
+  test("upgrades an isolated old database copy and recovers new bindings without changing its backup", async () => {
+    await using tmp = await tmpdir("omnixa-provider-upgrade-")
+    const original = path.join(tmp.path, "old.sqlite")
+    const candidate = path.join(tmp.path, "candidate.sqlite")
+    const recovered = path.join(tmp.path, "recovered.sqlite")
+    const global = Global.make({ data: tmp.path })
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.applyOnly(
+          db,
+          migrations.filter((item) => item.id < "20261222164311_provider-connections"),
+        )
+        yield* db.run(sql`INSERT INTO project (id, worktree, sandboxes, time_created, time_updated, time_active)
+        VALUES ('project-copy', '/copy', '[]', 1, 1, 1)`)
+        yield* db.run(sql`INSERT INTO session_v2 (id, project_id, slug, directory, version, model, time_created, time_updated)
+        VALUES ('ses_copy', 'project-copy', 'copy', '/copy', 'old', '{"providerID":"provider","id":"shared"}', 1, 1)`)
+        yield* db.run(sql`INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+        VALUES ('cred_copy_a', 'provider', 'A', '{"type":"key","key":"fixture-copy-a"}', 1, 1, 1),
+          ('cred_copy_b', 'provider', 'B', '{"type":"key","key":"fixture-copy-b"}', 0, 1, 1)`)
+        yield* db.run(sql`INSERT INTO session_inbox (id, session_id, type, payload, delivery, enqueued_seq, time_created)
+        VALUES ('msg_old_copy', 'ses_copy', 'user', '{"text":"Preserved old question"}', 'queue', 2, 2)`)
+      }),
+      global,
+      original,
+    )
+    const backup = await Bun.file(original).arrayBuffer()
+    await Bun.write(candidate, backup)
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.apply(db)
+        expect(yield* db.get(sql`SELECT payload FROM session_inbox WHERE id = 'msg_old_copy'`)).toEqual({
+          payload: '{"text":"Preserved old question"}',
+        })
+        expect(yield* db.all(sql`SELECT id, active FROM credential ORDER BY id`)).toEqual([
+          { id: "cred_copy_a", active: 1 },
+          { id: "cred_copy_b", active: 0 },
+        ])
+        yield* db.run(sql`UPDATE session_v2 SET selection_revision = 1,
+        model_bindings = '{"provider":{"type":"credential","id":"cred_copy_b"}}',
+        execution_model = '{"model":{"providerID":"provider","id":"shared","connection":{"type":"credential","id":"cred_copy_b"}},"selectionRevision":1}'
+        WHERE id = 'ses_copy'`)
+        yield* db.run(
+          sql`INSERT INTO session_inbox_cancelled (id, session_id) VALUES ('msg_cancelled_copy', 'ses_copy')`,
+        )
+        yield* db.run(sql`VACUUM INTO ${recovered}`)
+      }),
+      global,
+      candidate,
+    )
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.apply(db)
+        yield* DatabaseMigration.apply(db)
+        expect(
+          yield* db.get(
+            sql`SELECT selection_revision, model_bindings, execution_model FROM session_v2 WHERE id = 'ses_copy'`,
+          ),
+        ).toEqual({
+          selection_revision: 1,
+          model_bindings: '{"provider":{"type":"credential","id":"cred_copy_b"}}',
+          execution_model:
+            '{"model":{"providerID":"provider","id":"shared","connection":{"type":"credential","id":"cred_copy_b"}},"selectionRevision":1}',
+        })
+        expect(yield* db.get(sql`SELECT id FROM session_inbox WHERE id = 'msg_old_copy'`)).toEqual({
+          id: "msg_old_copy",
+        })
+        expect(yield* db.get(sql`SELECT id FROM session_inbox_cancelled WHERE id = 'msg_cancelled_copy'`)).toEqual({
+          id: "msg_cancelled_copy",
+        })
+        expect(yield* db.get(sql`SELECT count(*) AS count FROM credential`)).toEqual({ count: 2 })
+        expect(yield* db.get(sql`SELECT count(*) AS count FROM migration`)).toEqual({ count: migrations.length })
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+      }),
+      global,
+      recovered,
+    )
+    expect(await Bun.file(original).arrayBuffer()).toEqual(backup)
+  })
+
+  test("upgrades stored credentials with a durable generation while preserving identity and inactive state", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.applyOnly(
+          db,
+          migrations.filter((item) => item.id < "20261222184058_credential-generation"),
+        )
+        yield* db.run(sql`
+          INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+          VALUES ('cred_generation_upgrade', 'generation-upgrade', 'Spare', '{"type":"key","key":"fixture-upgrade"}', 0, 1, 1)
+        `)
+        yield* DatabaseMigration.apply(db)
+        expect(
+          yield* db.get(
+            sql`SELECT generation, instance_id, active, value FROM credential WHERE id = 'cred_generation_upgrade'`,
+          ),
+        ).toEqual({
+          generation: 0,
+          instance_id: null,
+          active: 0,
+          value: '{"type":"key","key":"fixture-upgrade"}',
+        })
+        yield* db.run(
+          sql`UPDATE credential SET generation = 2, instance_id = 'fixture-instance' WHERE id = 'cred_generation_upgrade'`,
+        )
+        yield* DatabaseMigration.apply(db)
+        expect(
+          yield* db.get(sql`SELECT generation, instance_id FROM credential WHERE id = 'cred_generation_upgrade'`),
+        ).toEqual({ generation: 2, instance_id: "fixture-instance" })
+      }),
+    )
+  })
+
+  test("upgrades existing Sessions with selection defaults and durable cancellation storage", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.applyOnly(
+          db,
+          migrations.filter((item) => item.id < "20261222164311_provider-connections"),
+        )
+        yield* db.run(sql`
+        INSERT INTO project (id, worktree, sandboxes, time_created, time_updated, time_active)
+        VALUES ('project-selection-upgrade', '/selection-upgrade', '[]', 1, 1, 1)
+      `)
+        yield* db.run(sql`
+        INSERT INTO session_v2 (id, project_id, slug, directory, version, model, time_created, time_updated)
+        VALUES ('ses_selection_upgrade', 'project-selection-upgrade', 'selection-upgrade', '/selection-upgrade',
+          'test', '{"providerID":"provider","id":"shared","connection":{"type":"credential","id":"cred_b"}}', 1, 1)
+      `)
+        yield* DatabaseMigration.apply(db)
+        expect(
+          yield* db.get(sql`
+        SELECT selection_revision, model_bindings, execution_model, model FROM session_v2 WHERE id = 'ses_selection_upgrade'
+      `),
+        ).toEqual({
+          selection_revision: 0,
+          model_bindings: null,
+          execution_model: null,
+          model: '{"providerID":"provider","id":"shared","connection":{"type":"credential","id":"cred_b"}}',
+        })
+        yield* db.run(
+          sql`INSERT INTO session_inbox_cancelled (id, session_id) VALUES ('msg_cancelled_upgrade', 'ses_selection_upgrade')`,
+        )
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+        yield* DatabaseMigration.apply(db)
+        expect(yield* db.all(sql`SELECT * FROM session_inbox_cancelled`)).toEqual([
+          { id: "msg_cancelled_upgrade", session_id: "ses_selection_upgrade" },
+        ])
+        yield* db.run(sql`DELETE FROM session_v2 WHERE id = 'ses_selection_upgrade'`)
+        expect(yield* db.all(sql`SELECT * FROM session_inbox_cancelled`)).toEqual([])
+      }),
+    )
+  })
+
   test("recovers old main history and snapshots without deleting the legacy source", async () => {
     await run(
       Effect.gen(function* () {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { $ } from "bun"
-import { mkdtemp, rm, symlink } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { ChangedLines } from "./changed-lines"
@@ -221,6 +221,10 @@ describe("lint-changed script", () => {
     directories.push(root)
     await Bun.write(path.join(root, ".gitignore"), "node_modules\n")
     await Bun.write(path.join(root, ".oxlintrc.json"), JSON.stringify({ ignorePatterns: ["**/*.d.ts"] }))
+    await Bun.write(
+      path.join(root, ".oxlintrc.incremental.json"),
+      JSON.stringify({ extends: ["./.oxlintrc.json"], ignorePatterns: ["**/*.d.ts"] }),
+    )
     await Bun.write(path.join(root, "package.json"), JSON.stringify({ version: "0.0.8" }))
     await $`git -C ${root} init -b main`.quiet()
     await $`git -C ${root} config user.email lint-test@example.invalid`.quiet()
@@ -247,6 +251,135 @@ describe("lint-changed script", () => {
     expect({ exitCode, output: stdout + stderr }).toEqual({
       exitCode: input.exitCode,
       output: expect.stringContaining(input.output),
+    })
+  })
+})
+
+describe("lint-changed incremental anti-slop gate", () => {
+  const repository = async (baseFiles: Record<string, string> = {}) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "omnixa-lint-changed-anti-slop-"))
+    directories.push(root)
+    const source = (relative: string) => path.resolve(import.meta.dir, "../../../", relative)
+    await Bun.write(path.join(root, ".gitignore"), "node_modules\n")
+    await Bun.write(path.join(root, ".oxlintrc.json"), await Bun.file(source(".oxlintrc.json")).text())
+    await Bun.write(
+      path.join(root, ".oxlintrc.incremental.json"),
+      await Bun.file(source(".oxlintrc.incremental.json")).text(),
+    )
+    await Bun.write(path.join(root, "package.json"), JSON.stringify({ version: "0.0.8" }))
+    await mkdir(path.join(root, "script/oxlint"), { recursive: true })
+    await symlink(source("script/oxlint/anti-slop"), path.join(root, "script/oxlint/anti-slop"), "junction")
+    await symlink(source("node_modules"), path.join(root, "node_modules"), "junction")
+    for (const [file, content] of Object.entries(baseFiles)) await Bun.write(path.join(root, file), content)
+    await $`git -C ${root} init -b main`.quiet()
+    await $`git -C ${root} config user.email lint-test@example.invalid`.quiet()
+    await $`git -C ${root} config user.name lint-test`.quiet()
+    await $`git -C ${root} add .`.quiet()
+    await $`git -C ${root} commit -m initial`.quiet()
+    return root
+  }
+
+  const lintChanged = async (root: string) => {
+    const child = Bun.spawn(
+      [process.execPath, path.resolve(import.meta.dir, "../../../script/lint-changed.ts"), "HEAD"],
+      { cwd: root, stdout: "pipe", stderr: "pipe" },
+    )
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    return { exitCode, output: stdout + stderr }
+  }
+
+  const chainedAssertion = [
+    "export function parse(input: unknown) {",
+    "  const value = (input as unknown) as string",
+    "  return value",
+    "}",
+    "",
+  ].join("\n")
+
+  const manualEffectTag = [
+    "const Effect = { catch: <A>(handler: (error: { _tag: string }) => A) => handler }",
+    'export const handle = Effect.catch((error) => (error._tag === "NotFound" ? "missing" : "other"))',
+    "",
+  ].join("\n")
+
+  test("blocks a newly added type-escape violation in core", async () => {
+    const root = await repository()
+    await Bun.write(path.join(root, "packages/core/src/new.ts"), chainedAssertion)
+    expect(await lintChanged(root)).toEqual({
+      exitCode: 1,
+      output: expect.stringContaining("anti-slop(no-chained-type-assertions)"),
+    })
+  })
+
+  test("blocks a newly added hidden unknown alias in GUI and core", async () => {
+    const root = await repository()
+    const content = "type Hidden = unknown\nexport const value: Hidden = 1\n"
+    for (const file of ["packages/core/src/alias.ts", "packages/ui/src/alias.ts"]) {
+      await Bun.write(path.join(root, file), content)
+      expect(await lintChanged(root)).toEqual({
+        exitCode: 1,
+        output: expect.stringContaining("anti-slop(no-unknown-type-aliases)"),
+      })
+      await rm(path.join(root, file))
+    }
+  })
+
+  test("does not block an existing violation on an unchanged line", async () => {
+    const root = await repository({ "packages/core/src/legacy.ts": chainedAssertion })
+    await Bun.write(path.join(root, "packages/core/src/legacy.ts"), `${chainedAssertion}export const clean = 1\n`)
+    expect(await lintChanged(root)).toEqual({
+      exitCode: 0,
+      output: expect.stringContaining("Incremental lint passed"),
+    })
+  })
+
+  test("applies the Effect rule to core and skips packages without effect", async () => {
+    const root = await repository()
+    await Bun.write(path.join(root, "packages/core/src/effect.ts"), manualEffectTag)
+    expect(await lintChanged(root)).toEqual({
+      exitCode: 1,
+      output: expect.stringContaining("anti-slop-effect(no-manual-effect-error-tag)"),
+    })
+    await rm(path.join(root, "packages/core/src/effect.ts"))
+    await Bun.write(path.join(root, "packages/ui/src/effect.ts"), manualEffectTag)
+    expect(await lintChanged(root)).toEqual({
+      exitCode: 0,
+      output: expect.stringContaining("Incremental lint passed"),
+    })
+  })
+
+  test("blocks a new service constructor import in runtime code", async () => {
+    const root = await repository()
+    await Bun.write(
+      path.join(root, "packages/core/src/import.ts"),
+      'import { makeThing } from "./thing"\nexport const thing = makeThing\n',
+    )
+    expect(await lintChanged(root)).toEqual({
+      exitCode: 1,
+      output: expect.stringContaining("anti-slop-effect(no-service-constructor-imports)"),
+    })
+  })
+
+  test("honors oxlint-disable suppressions on added lines", async () => {
+    const root = await repository()
+    await Bun.write(
+      path.join(root, "packages/core/src/suppressed.ts"),
+      [
+        "export function parse(input: unknown) {",
+        "  // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion, typescript/no-unnecessary-type-assertion",
+        "  const value = (input as unknown) as string",
+        "  return value",
+        "}",
+        "",
+      ].join("\n"),
+    )
+    expect(await lintChanged(root)).toEqual({
+      exitCode: 0,
+      output: expect.stringContaining("Incremental lint passed"),
     })
   })
 })

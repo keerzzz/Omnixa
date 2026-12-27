@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   AIError,
+  LLM,
   CompactionPart,
   CompactionCheckpointResponse,
   HttpContext,
@@ -44,12 +45,14 @@ import { Session } from "@omnixa/core/session"
 import { Snapshot } from "@omnixa/core/snapshot"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionCompaction } from "@omnixa/core/session/compaction"
+import { SessionTitle } from "@omnixa/core/session/title"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionGoal } from "@omnixa/core/session/goal"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionModelTransport } from "@omnixa/core/session/model-transport"
+import { SessionModelSelection } from "@omnixa/core/session/model-selection"
 import { SessionProviderContext } from "@omnixa/core/session/provider-context"
 import { Money } from "@omnixa/schema/money"
 import { SessionProjector } from "@omnixa/core/session/projector"
@@ -82,6 +85,7 @@ import { Integration } from "@omnixa/core/integration"
 import { Credential } from "@omnixa/core/credential"
 import { ModelGroup } from "@omnixa/core/model-group"
 import { ModelResolver } from "@omnixa/core/model-resolver"
+import { Variant } from "@omnixa/core/variant"
 import { ModelSource } from "@omnixa/schema/model-source"
 import { SessionAttempt } from "@omnixa/schema/session-attempt"
 import { IntegrationConnection } from "@omnixa/core/integration/connection"
@@ -116,10 +120,10 @@ import { Location } from "@omnixa/core/location"
 import { Provider } from "@omnixa/core/provider"
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { asc, desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, sql } from "drizzle-orm"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { registerToolPlugin } from "./lib/tool"
-import { promptLocationNode } from "./fixture/prompt-location"
+import { makePromptLocationNode, promptLocationNode } from "./fixture/prompt-location"
 import { SessionWire } from "./fixture/session-wire"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
@@ -312,7 +316,13 @@ const transformTools = (registry: Tool.Interface, tools: Readonly<Record<string,
   registry.transform((editor) =>
     Object.entries(tools).forEach(([name, tool]) => editor.add({ ...tool, name, options: options ?? tool.options })),
   )
-const layerFor = <Memory extends boolean>(memory: Memory, realModels = false, transport = false) =>
+const layerFor = <Memory extends boolean>(
+  memory: Memory,
+  realModels = false,
+  transport = false,
+  databasePath?: string,
+  http = false,
+) =>
   Layer.unwrap(
     Effect.map(RunnerState, (state) => {
       const modelTransport = Layer.succeed(
@@ -454,21 +464,81 @@ const layerFor = <Memory extends boolean>(memory: Memory, realModels = false, tr
         }),
       ])
       const promptModels = Layer.mock(Model.Service, {
+        revision: () => 0,
         get: () => Effect.undefined,
         all: () => Effect.succeed([]),
         available: () => Effect.succeed([]),
         default: () => Effect.undefined,
-        selection: () => Effect.undefined,
+        selection: () =>
+          Effect.sync(() =>
+            Model.Ref.make({
+              providerID: Provider.ID.make(state.currentModel.provider),
+              id: Model.ID.make(state.currentModel.id),
+            }),
+          ),
         small: () => Effect.undefined,
       })
+      // Public admission uses the same finite scripted catalog as this runner.
+      // Unknown providers and models still fail source validation.
+      const admittedModel = (providerID: Provider.ID, id: Model.ID) => {
+        const current =
+          String(providerID) === String(state.currentModel.provider) && String(id) === String(state.currentModel.id)
+        if (!current && !(providerID === "fake" && modelLimits.has(id))) return undefined
+        return {
+          ...Model.Info.default(providerID, id),
+          package: "@omnixa/ai/providers/openai",
+          settings: { baseURL: "http://offline.invalid", apiKey: "offline" },
+          limit: modelLimits.get(id) ?? defaultModelLimit,
+          variants: current ? [{ id: Model.VariantID.make("test-variant") }] : [],
+        }
+      }
+      const promptLocations = realModels
+        ? promptLocationNode
+        : makePromptLocationNode([
+            Model.node.replace(
+              Layer.mock(Model.Service, {
+                revision: () => 0,
+                selection: () =>
+                  Effect.sync(() =>
+                    Model.Ref.make({
+                      providerID: Provider.ID.make(state.currentModel.provider),
+                      id: Model.ID.make(state.currentModel.id),
+                    }),
+                  ),
+                available: () =>
+                  Effect.sync(() => [
+                    admittedModel(Provider.ID.make(state.currentModel.provider), Model.ID.make(state.currentModel.id))!,
+                  ]),
+                get: (providerID, id) => Effect.sync(() => admittedModel(providerID, id)),
+              }),
+            ),
+            Provider.node.replace(
+              Layer.mock(Provider.Service, {
+                revision: () => 0,
+                get: (id) =>
+                  Effect.sync(() =>
+                    id === "fake" || String(id) === String(state.currentModel.provider)
+                      ? Provider.Info.empty(id)
+                      : undefined,
+                  ),
+              }),
+            ),
+          ])
       const configTestNode = makeLocationNode({ service: Config.Test, layer: config, deps: [] })
       const replacements: LayerNode.Replacements = [
+        ...(databasePath === undefined
+          ? []
+          : [Database.node.replace(Database.layer({ path: databasePath }).pipe(Layer.provide(tempGlobalLayer)))]),
         // The captured runner and the public fixture must observe the same event bus.
         Bus.node.replace(Bus.configured({ persist: true })),
         Snapshot.node.replace(Snapshot.noopLayer),
-        LayerNodePlatform.llmClient.replace(
-          (transport ? SessionWire.layer : TestLLM.clientLayer).pipe(Layer.provide(testLLM)),
-        ),
+        ...(http
+          ? []
+          : [
+              LayerNodePlatform.llmClient.replace(
+                (transport ? SessionWire.layer : TestLLM.clientLayer).pipe(Layer.provide(testLLM)),
+              ),
+            ]),
         ...(realModels ? [] : [SessionRunnerModel.node.replace(models)]),
         InstructionBuiltIns.node.replace(systemContext),
         InstructionDiscovery.node.replace(instructionContext),
@@ -528,6 +598,7 @@ const layerFor = <Memory extends boolean>(memory: Memory, realModels = false, tr
           Agent.node,
           Model.node,
           Provider.node,
+          Plugin.node,
           Integration.node,
           Credential.node,
           Tool.node,
@@ -545,6 +616,7 @@ const layerFor = <Memory extends boolean>(memory: Memory, realModels = false, tr
           configTestNode,
           Snapshot.node,
           SessionCompaction.node,
+          SessionTitle.node,
           LayerNodePlatform.llmClient,
           SessionRunnerLLM.node,
           MetaAgentMemory.node,
@@ -557,7 +629,7 @@ const layerFor = <Memory extends boolean>(memory: Memory, realModels = false, tr
         ]),
         [
           ...replacements,
-          LocationServiceMap.node.replace(promptLocationNode),
+          LocationServiceMap.node.replace(promptLocations),
           ...(realModels ? [] : [Model.node.replace(promptModels)]),
           SessionExecution.node.replace(execution),
         ],
@@ -569,6 +641,7 @@ const it = testEffect(layer)
 const wireIt = testEffect(layerFor(false, false, true))
 const memoryIt = testEffect(layerFor(true))
 const groupIt = testEffect(layerFor(false, true))
+const httpIt = testEffect(layerFor(false, true, false, undefined, true))
 const sessionID = Session.ID.make("ses_runner_test")
 const otherSessionID = Session.ID.make("ses_runner_other")
 
@@ -1493,7 +1566,11 @@ const setupGroup = Effect.fnUntraced(function* (definition = groupDefinition(), 
   yield* Effect.forEach(
     [groupA.providerID, groupB.providerID, groupC.providerID],
     (providerID) =>
-      integrations.connection.key({ integrationID: Integration.ID.make(providerID), key: `fixture-${providerID}` }),
+      Effect.gen(function* () {
+        const integrationID = Integration.ID.make(providerID)
+        if (yield* integrations.connection.active(integrationID)) return
+        yield* integrations.connection.key({ integrationID, key: `fixture-${providerID}` })
+      }),
     { discard: true },
   )
   if (priced)
@@ -1512,19 +1589,343 @@ const setupGroup = Effect.fnUntraced(function* (definition = groupDefinition(), 
     })
   yield* models.reload()
   yield* agents.transform((editor) => editor.remove(Agent.ID.make("title")))
-  yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: groupSelection })
+  if (!(yield* s.session.get(sessionID))?.model)
+    yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: groupSelection })
   return {
     s,
     config,
     // The public virtual Location fixture has no group catalog; B and Server keepers own public selection.
-    admit: (text: string) =>
-      s.sessionInbox.admit({
-        id: SessionMessage.ID.create(),
+    admit: Effect.fnUntraced(function* (text: string) {
+      const session = yield* s.session.get(sessionID)
+      if (!session) return yield* Effect.die(new Error("The group fixture Session disappeared"))
+      const id = SessionMessage.ID.create()
+      const selection = yield* SessionModelSelection.capture(session, undefined, id)
+      return yield* s.sessionInbox.admit({
+        id,
         sessionID,
-        item: { type: "user", payload: { text }, delivery: "steer" },
-      }),
+        item: { type: "user", payload: { text, selection }, delivery: "steer" },
+      })
+    }),
   }
 })
+
+const effortBody = Schema.Struct({
+  model: Schema.String,
+  output_config: Schema.Struct({ effort: Schema.String }),
+  messages: Schema.Array(
+    Schema.Struct({
+      role: Schema.String,
+      content: Schema.Unknown,
+      output_config: Schema.Struct({ effort: Schema.String }).pipe(Schema.optional),
+    }),
+  ),
+})
+
+const responsesEffortBody = Schema.Struct({
+  model: Schema.String,
+  reasoning: Schema.Struct({ effort: Schema.String }),
+  input: Schema.Array(
+    Schema.Struct({
+      type: Schema.String.pipe(Schema.optional),
+      role: Schema.String.pipe(Schema.optional),
+      content: Schema.Unknown.pipe(Schema.optional),
+      reasoning: Schema.Struct({ effort: Schema.String }).pipe(Schema.optional),
+    }),
+  ),
+})
+
+const effortUpstream = Effect.fnUntraced(function* (protocol: "responses" | "anthropic" = "responses") {
+  const rejected: Array<{ account: "unknown"; path: string }> = []
+  const requests: Array<{
+    account: "A" | "unknown"
+    path: string
+    body: Partial<typeof effortBody.Type & typeof responsesEffortBody.Type>
+  }> = []
+  const server = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const account =
+            request.headers.get(protocol === "responses" ? "authorization" : "x-api-key") ===
+            (protocol === "responses" ? "Bearer fixture-p3-primary" : "fixture-p3-primary")
+              ? "A"
+              : "unknown"
+          if (account === "unknown") {
+            rejected.push({ account, path: new URL(request.url).pathname })
+            return new Response("Unknown fixture account", { status: 401 })
+          }
+          const body = await request.text()
+          requests.push({
+            account,
+            path: new URL(request.url).pathname,
+            body:
+              protocol === "responses"
+                ? Schema.decodeUnknownSync(Schema.fromJsonString(responsesEffortBody))(body)
+                : Schema.decodeUnknownSync(Schema.fromJsonString(effortBody))(body),
+          })
+          const id = `effort-request-${requests.length}`
+          if (protocol === "responses") {
+            const item = {
+              type: "message",
+              id: `msg-${id}`,
+              status: "completed",
+              role: "assistant",
+              content: [{ type: "output_text", text: `Actual ${id} output`, annotations: [], logprobs: [] }],
+            }
+            return new Response(
+              [
+                { type: "response.created", response: { id } },
+                { type: "response.output_item.added", item: { type: "message", id: item.id } },
+                { type: "response.output_text.delta", item_id: item.id, delta: `Actual ${id} output` },
+                { type: "response.output_item.done", item },
+                {
+                  type: "response.completed",
+                  response: {
+                    id,
+                    status: "completed",
+                    output: [item],
+                    usage: { input_tokens: 8, output_tokens: 4, total_tokens: 12 },
+                  },
+                },
+              ]
+                .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+                .join(""),
+              { headers: { "content-type": "text/event-stream" } },
+            )
+          }
+          const events = [
+            {
+              type: "message_start",
+              message: {
+                id,
+                type: "message",
+                role: "assistant",
+                model: "claude-opus-5",
+                content: [],
+                stop_reason: null,
+                stop_sequence: null,
+                usage: { input_tokens: 8, output_tokens: 0 },
+              },
+            },
+            { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+            { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `Actual ${id} output` } },
+            { type: "content_block_stop", index: 0 },
+            {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn", stop_sequence: null },
+              usage: { output_tokens: 4 },
+            },
+            { type: "message_stop" },
+          ]
+          return new Response(
+            events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+            {
+              headers: { "content-type": "text/event-stream" },
+            },
+          )
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+  return { requests, rejected, baseURL: `http://127.0.0.1:${server.port}/v1` }
+})
+
+const setupEffort = Effect.fnUntraced(function* (
+  baseURL: string,
+  high = "high",
+  protocol: "responses" | "anthropic" = "responses",
+) {
+  const fixture = yield* setupGroup()
+  const providers = yield* Provider.Service
+  const models = yield* Model.Service
+  const integrations = yield* Integration.Service
+  const connection = yield* integrations.connection.active(Integration.ID.make(groupA.providerID))
+  if (connection?.type !== "credential") return yield* Effect.die(new Error("The effort keeper requires account A"))
+  const ref = { ...groupA, connection: { type: "credential" as const, id: connection.id } }
+  const packageName = protocol === "responses" ? "@omnixa/ai/providers/openai" : "@omnixa/ai/providers/anthropic"
+  const modelID = protocol === "responses" ? "gpt-6" : "claude-opus-5"
+  const configure = (effort: string) =>
+    Effect.gen(function* () {
+      const document = groupDocument()
+      yield* fixture.config.setEntries([
+        new Document({
+          type: "document",
+          info: Schema.decodeUnknownSync(Info)({
+            ...document.info,
+            providers: {
+              ...document.info.providers,
+              [groupA.providerID]: {
+                package: packageName,
+                settings: { baseURL },
+                models: {
+                  [groupA.id]: {
+                    modelID,
+                    variantsMode: "replace",
+                    variants: Variant.resolve(
+                      {
+                        ...Model.Info.default(groupA.providerID, groupA.id),
+                        package: packageName,
+                        modelID: Model.ID.make(modelID),
+                      },
+                      [{ type: "effort", values: ["low", "high"] }],
+                    ).map((variant) =>
+                      variant.id === "high"
+                        ? {
+                            ...variant,
+                            settings: {
+                              ...variant.settings,
+                              [protocol === "responses" ? "reasoningEffort" : "effort"]: effort,
+                            },
+                          }
+                        : variant,
+                    ),
+                  },
+                },
+              },
+            },
+          }),
+        }),
+      ])
+      yield* providers.reload()
+      yield* models.reload()
+    })
+  yield* configure(high)
+  return {
+    ...fixture,
+    ref,
+    configure,
+    run: Effect.fnUntraced(function* (text: string, variant: string, target = sessionID) {
+      const id = SessionMessage.ID.create()
+      const selection = yield* SessionModelSelection.capture(
+        yield* fixture.s.session.get(target),
+        { model: { ...ref, variant: Model.VariantID.make(variant) } },
+        id,
+      )
+      const item = yield* fixture.s.sessionInbox.admit({
+        id,
+        sessionID: target,
+        item: { type: "user", payload: { text, selection }, delivery: "steer" },
+      })
+      yield* fixture.s.session.resume(target)
+      return item
+    }),
+  }
+})
+
+httpIt.live("preserves adopted effort wire updates and rejects an old mapping after SQLite reopen", () =>
+  Effect.gen(function* () {
+    const upstream = yield* effortUpstream()
+    const fixture = yield* setupEffort(upstream.baseURL)
+    const resolver = yield* ModelResolver.Service
+    expect(
+      (yield* resolver.resolve({ ...fixture.ref, variant: Model.VariantID.make("high") }, fixture.ref.connection))
+        ?.effortVariants,
+    ).toEqual([Model.VariantID.make("low"), Model.VariantID.make("high")])
+    yield* fixture.run("Retain the actual high response", "high")
+    yield* fixture.run("Use low after the actual high response", "low")
+    expect(upstream.requests.map((request) => request.account)).toEqual(["A", "A"])
+    expect(upstream.requests.map((request) => request.path)).toEqual(["/v1/responses", "/v1/responses"])
+    expect(upstream.requests[1].body.reasoning?.effort).toBe("high")
+    expect(upstream.requests[1].body.input?.filter((item) => item.type === "configuration_update")).toEqual([
+      { type: "configuration_update", reasoning: { effort: "low" } },
+    ])
+    const original = (yield* fixture.s.session.messages({ sessionID, order: "asc" })).filter(
+      (message) => message.type === "assistant",
+    )
+    expect(original.map((message) => message.attempts?.[0].sourceRevision)).toEqual([
+      original[0].attempts?.[0].sourceRevision,
+      original[0].attempts?.[0].sourceRevision,
+    ])
+    const directory = yield* tmpdirScoped()
+    for (const mapping of ["high", "medium"]) {
+      yield* fixture.configure(mapping)
+      const path = `${directory.path}/effort-${mapping}.sqlite`
+      yield* fixture.s.db.run(sql`VACUUM INTO ${path}`).pipe(Effect.orDie)
+      yield* Effect.gen(function* () {
+        const cold = yield* setupEffort(upstream.baseURL, mapping)
+        const restored = (yield* cold.s.session.messages({ sessionID, order: "asc" })).filter(
+          (message) => message.type === "assistant",
+        )
+        expect(restored).toEqual(original)
+        yield* cold.run("Continue after a real database reopen", mapping === "high" ? "low" : "high")
+        const sent = upstream.requests.at(-1)
+        expect(sent?.account).toBe("A")
+        expect(sent?.body.reasoning?.effort).toBe(mapping)
+        expect(sent?.body.input?.filter((item) => item.type === "configuration_update")).toEqual(
+          mapping === "high" ? [{ type: "configuration_update", reasoning: { effort: "low" } }] : [],
+        )
+        expect(JSON.stringify(sent?.body.input)).toContain("Actual effort-request-1 output")
+        expect(
+          (yield* cold.s.session.messages({ sessionID, order: "asc" }))
+            .filter((message) => message.type === "assistant")
+            .slice(0, 2),
+        ).toEqual(original)
+      }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerFor(false, true, false, path, true))))
+    }
+    expect(upstream.requests).toHaveLength(4)
+    expect(upstream.requests.map((request) => request.body.model)).toEqual(["gpt-6", "gpt-6", "gpt-6", "gpt-6"])
+    expect(upstream.rejected).toEqual([])
+  }),
+)
+
+httpIt.live("keeps readable effort history across a real fork and committed revert without inventing updates", () =>
+  Effect.gen(function* () {
+    const upstream = yield* effortUpstream()
+    const fixture = yield* setupEffort(upstream.baseURL)
+    yield* fixture.run("Original high input", "high")
+    const low = yield* fixture.run("Original low input", "low")
+    const original = (yield* fixture.s.session.messages({ sessionID, order: "asc" })).filter(
+      (message) => message.type === "assistant",
+    )
+    const fork = yield* fixture.s.session.fork({ sessionID, through: original[1].id })
+    const copied = (yield* fixture.s.session.messages({ sessionID: fork.id, order: "asc" })).filter(
+      (message) => message.type === "assistant",
+    )
+    expect(copied).toHaveLength(2)
+    expect(copied.every((message) => message.origin?.kind === "historical")).toBe(true)
+    expect(copied.map((message) => message.attempts)).toEqual(original.map((message) => message.attempts))
+    yield* fixture.run("Use the current low mapping in the fork", "low", fork.id)
+    const forked = upstream.requests.at(-1)
+    expect(forked?.body.reasoning?.effort).toBe("low")
+    expect(forked?.body.input?.filter((item) => item.type === "configuration_update")).toEqual([])
+    expect(JSON.stringify(forked?.body.input)).toContain("Actual effort-request-1 output")
+    yield* fixture.s.session.revert.stage({ sessionID, messageID: low.id, files: false })
+    yield* fixture.s.session.revert.commit(sessionID)
+    yield* fixture.run("Continue low after removing the original low input", "low")
+    const reverted = upstream.requests.at(-1)
+    expect(reverted?.body.reasoning?.effort).toBe("high")
+    expect(reverted?.body.input?.filter((item) => item.type === "configuration_update")).toEqual([
+      { type: "configuration_update", reasoning: { effort: "low" } },
+    ])
+    expect(JSON.stringify(reverted?.body.input)).toContain("Actual effort-request-1 output")
+    expect(JSON.stringify(reverted?.body.input)).not.toContain("Actual effort-request-2 output")
+    expect((yield* fixture.s.messages).find((message) => message.id === original[0].id)).toEqual(original[0])
+    expect(upstream.requests).toHaveLength(4)
+    expect(upstream.requests.map((request) => request.account)).toEqual(["A", "A", "A", "A"])
+    expect(upstream.rejected).toEqual([])
+  }),
+)
+
+httpIt.live("retains the requested Anthropic effort when a dynamic deployment cannot prove replay compatibility", () =>
+  Effect.gen(function* () {
+    const upstream = yield* effortUpstream("anthropic")
+    const fixture = yield* setupEffort(upstream.baseURL, "high", "anthropic")
+    yield* fixture.run("Keep a readable Anthropic high answer", "high")
+    yield* fixture.run("Use the current low setting without an unproved update", "low")
+    expect(upstream.requests.map((request) => request.account)).toEqual(["A", "A"])
+    expect(upstream.requests.map((request) => request.path)).toEqual(["/v1/messages", "/v1/messages"])
+    expect(upstream.requests.map((request) => request.body.output_config)).toEqual([
+      { effort: "high" },
+      { effort: "low" },
+    ])
+    expect(upstream.requests[1].body.messages?.filter((message) => message.output_config)).toEqual([])
+    expect(JSON.stringify(upstream.requests[1].body.messages)).toContain("Actual effort-request-1 output")
+    expect(upstream.rejected).toEqual([])
+  }),
+)
 
 describe("P3 model groups through the original runner", () => {
   groupIt.effect("preserves the selected group and no-candidates reason when every member is unavailable", () =>
@@ -2002,6 +2403,952 @@ const groupAccounts = Effect.fnUntraced(function* () {
     active: { type: "credential" as const, id: active.id },
     alternate: { type: "credential" as const, id: alternate.id },
   }
+})
+
+describe("provider connection execution boundaries", () => {
+  for (const proof of ["original", "credential-changed", "later-input"] as const) {
+    groupIt.effect(
+      "uses only the first legacy input's confirmed account for an implicit title with " + proof + " proof",
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* setupGroup()
+          const s = fixture.s
+          const accounts = yield* groupAccounts()
+          const catalog = yield* Model.Service
+          const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+          expect(source?.sourceRevision).toBeDefined()
+          const selection: Model.Intent = {
+            model: { ...groupA, connection: accounts.active },
+            sourceRevision: source?.sourceRevision,
+          }
+          yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+          if (proof === "later-input") {
+            const id = SessionMessage.ID.create()
+            yield* s.bus.publish(SessionEvent.InboxEnqueued, {
+              sessionID,
+              inboxID: id,
+              item: {
+                type: "user",
+                payload: { text: "The first legacy input has no confirmed account" },
+                delivery: "steer",
+              },
+            })
+            yield* s.bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: id })
+          }
+          const input = yield* s.sessionInbox.admit({
+            id: SessionMessage.ID.create(),
+            sessionID,
+            item: {
+              type: "user",
+              payload: { text: "This input was actually executed on A", selection },
+              delivery: "steer",
+            },
+          })
+          yield* s.llm.push(TestLLM.text("Confirmed account A output", "legacy-title-proof"))
+          yield* s.resume
+          const assistant = (yield* s.messages).find((message) => message.type === "assistant")
+          expect(assistant).toMatchObject({
+            origin: { kind: "step", sessionID },
+            attempts: [
+              {
+                resultAnchorInputID: input.id,
+                sourceRevision: source?.sourceRevision,
+                terminal: { outputStarted: true },
+              },
+            ],
+          })
+          yield* s.db
+            .update(SessionMessageTable)
+            .set({ data: sql.raw("json_remove(data, '$.selection')") })
+            .where(eq(SessionMessageTable.id, input.id))
+            .run()
+            .pipe(Effect.orDie)
+          yield* s.bus.publish(SessionEvent.ModelSelected, {
+            sessionID,
+            model: { ...groupA, connection: accounts.alternate },
+          })
+          if (proof === "credential-changed")
+            yield* accounts.credentials.update(accounts.active.id, {
+              value: Credential.Key.make({ type: "key", key: "legacy-title-changed-generation" }),
+            })
+          yield* prepareTitleGeneration
+          const before = (yield* s.session.get(sessionID)).title
+          yield* s.llm.push(TestLLM.text("Title from confirmed A", "legacy-title-generated"))
+          const title = yield* SessionTitle.Service
+          yield* title.generate(sessionID)
+          expect(s.requests).toHaveLength(proof === "original" ? 2 : 1)
+          expect((yield* s.session.get(sessionID)).title).toBe(proof === "original" ? "Title from confirmed A" : before)
+          if (proof !== "original") return
+          expect(s.requests[1].model.route.endpoint.baseURL).toBe("https://fixture.invalid/v1")
+          expect(userTexts(s.requests[1])).toEqual(["This input was actually executed on A"])
+        }),
+    )
+  }
+
+  for (const initial of [true, false]) {
+    groupIt.effect(
+      `recovers a legacy group from its ${initial ? "unchanged initial default" : "last pre-admission selection"}`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* setupGroup()
+          const s = fixture.s
+          const legacyID = Session.ID.create()
+          yield* s.bus.publish(SessionEvent.Created, {
+            sessionID: legacyID,
+            slug: legacyID,
+            version: "keeper",
+            projectID: Project.ID.global,
+            location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+            agent: Agent.ID.make("build"),
+            model: initial ? groupSelection : groupA,
+          })
+          if (!initial) yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID: legacyID, model: groupSelection })
+          const input = yield* s.sessionInbox.admit({
+            id: SessionMessage.ID.create(),
+            sessionID: legacyID,
+            item: { type: "user", payload: { text: "Keep this older group input" }, delivery: "queue" },
+          })
+          if (!initial) yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID: legacyID, model: groupA })
+          expect(yield* SessionModelSelection.recoverLegacy(s.db, yield* s.session.get(legacyID), input.id)).toEqual({
+            model: groupSelection,
+          })
+          expect(yield* s.session.inbox(legacyID)).toMatchObject([{ id: input.id }])
+          expect(s.requests).toEqual([])
+        }),
+    )
+  }
+
+  groupIt.effect("does not treat a later group default as proof of an older ordinary input", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const legacyID = Session.ID.create()
+      yield* s.bus.publish(SessionEvent.Created, {
+        sessionID: legacyID,
+        slug: legacyID,
+        version: "keeper",
+        projectID: Project.ID.global,
+        location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+        agent: Agent.ID.make("build"),
+        model: groupA,
+      })
+      const input = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID: legacyID,
+        item: { type: "user", payload: { text: "An old ordinary input has no confirmed source" }, delivery: "queue" },
+      })
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID: legacyID, previous: groupA, model: groupSelection })
+      const current = yield* s.session.get(legacyID)
+      expect(yield* SessionModelSelection.recoverLegacy(s.db, current, input.id).pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SessionRunnerModel.ModelConfigurationError" },
+      })
+      expect(yield* s.session.inbox(legacyID)).toMatchObject([{ id: input.id }])
+      expect(s.requests).toEqual([])
+    }),
+  )
+
+  groupIt.effect("keeps an unproved legacy input pending instead of borrowing the active account", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: groupA })
+      const input = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: {
+          type: "user",
+          payload: { text: "Keep this old input and its attachments", files: [] },
+          delivery: "queue",
+        },
+      })
+      yield* accounts.credentials.activate(accounts.alternate.id)
+      yield* s.llm.push(TestLLM.text("Must not borrow the new default", "unproved-legacy-answer"))
+      expect(yield* s.resume.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SessionRunnerModel.ModelConfigurationError" },
+      })
+      expect(s.requests).toEqual([])
+      expect(yield* s.inbox).toMatchObject([
+        { id: input.id, payload: { text: "Keep this old input and its attachments", files: [] } },
+      ])
+      expect((yield* s.messages).some((message) => message.id === input.id)).toBe(false)
+    }),
+  )
+
+  groupIt.effect("uses only a unique completed source proof from before legacy input admission", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: source?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "The historical source is account A", selection }, delivery: "steer" },
+      })
+      yield* s.llm.push(TestLLM.text("Earlier account A answer", "legacy-prior-proof"))
+      yield* s.resume
+      const input = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "Recover the old pending account A input" }, delivery: "queue" },
+      })
+      yield* s.bus.publish(SessionEvent.ModelSelected, {
+        sessionID,
+        model: { ...groupA, connection: accounts.alternate },
+      })
+      yield* accounts.credentials.activate(accounts.alternate.id)
+      yield* s.db.update(SessionTable).set({ execution_model: null }).where(eq(SessionTable.id, sessionID)).run()
+      yield* s.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run()
+      yield* s.llm.push(
+        TestLLM.tool("legacy-known-proof", "echo", { text: "Keep the recovered source through the next step" }),
+      )
+      const tools = yield* s.blockTools()
+      const run = yield* s.resume.pipe(Effect.forkChild)
+      yield* tools.started
+      expect(s.requests.map((request) => request.model.route.endpoint.baseURL)).toEqual([
+        "https://fixture.invalid/v1",
+        "https://fixture.invalid/v1",
+      ])
+      expect(
+        yield* s.db
+          .select({ model: SessionTable.execution_model })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, sessionID))
+          .get(),
+      ).toMatchObject({ model: selection })
+      const deliveries = yield* s.db
+        .select({ data: EventTable.data })
+        .from(EventTable)
+        .where(and(eq(EventTable.aggregate_id, sessionID), eq(EventTable.type, "session.inbox.delivered.1")))
+        .all()
+      expect(deliveries.find((event) => event.data.inboxID === input.id)?.data.selection).toMatchObject(selection)
+      const recovered = (yield* s.messages).find((message) => message.id === input.id)
+      expect(recovered).toMatchObject({ type: "user", text: "Recover the old pending account A input" })
+      expect(recovered && "selection" in recovered ? recovered.selection : undefined).toBeUndefined()
+      expect((yield* s.session.get(sessionID))?.model).toMatchObject({ connection: accounts.alternate })
+      yield* s.llm.push(TestLLM.text("The next step keeps account A", "legacy-next-step"))
+      yield* tools.release
+      yield* Fiber.join(run)
+      expect(s.requests.map((request) => request.model.route.endpoint.baseURL)).toEqual([
+        "https://fixture.invalid/v1",
+        "https://fixture.invalid/v1",
+        "https://fixture.invalid/v1",
+      ])
+    }),
+  )
+
+  for (const legacyFirst of [true, false]) {
+    groupIt.effect(
+      `keeps recovered legacy and typed steers on their own accounts with legacy ${legacyFirst ? "first" : "second"}`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* setupGroup()
+          const s = fixture.s
+          const accounts = yield* groupAccounts()
+          const catalog = yield* Model.Service
+          const sourceA = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+          const sourceB = yield* catalog.get(groupA.providerID, groupA.id, accounts.alternate)
+          const selectionA: Model.Intent = {
+            model: { ...groupA, connection: accounts.active },
+            sourceRevision: sourceA?.sourceRevision,
+          }
+          const selectionB: Model.Intent = {
+            model: { ...groupA, connection: accounts.alternate },
+            sourceRevision: sourceB?.sourceRevision,
+          }
+          yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selectionA.model })
+          yield* s.sessionInbox.admit({
+            id: SessionMessage.ID.create(),
+            sessionID,
+            item: {
+              type: "user",
+              payload: { text: "Completed source proof for account A", selection: selectionA },
+              delivery: "steer",
+            },
+          })
+          yield* s.llm.push(TestLLM.text("The completed proof used A", "mixed-legacy-proof"))
+          yield* s.resume
+          const legacy = { id: SessionMessage.ID.create(), text: "Legacy input belongs to A" }
+          const typed = { id: SessionMessage.ID.create(), text: "Typed input belongs to B", selection: selectionB }
+          yield* Effect.forEach(legacyFirst ? [legacy, typed] : [typed, legacy], (input) =>
+            s.sessionInbox.admit({
+              id: input.id,
+              sessionID,
+              item: { type: "user", payload: input, delivery: "steer" },
+            }),
+          )
+          yield* s.llm.push(
+            TestLLM.text("First independent answer", "mixed-legacy-first"),
+            TestLLM.text("Second independent answer", "mixed-legacy-second"),
+          )
+          yield* s.resume
+          expect(s.requests.map((request) => request.model.route.endpoint.baseURL)).toEqual([
+            "https://fixture.invalid/v1",
+            ...(legacyFirst
+              ? ["https://fixture.invalid/v1", "https://alternate-fixture.invalid/v1"]
+              : ["https://alternate-fixture.invalid/v1", "https://fixture.invalid/v1"]),
+          ])
+          expect(userTexts(s.requests[1])).toContain(legacyFirst ? legacy.text : typed.text)
+          expect(userTexts(s.requests[1])).not.toContain(legacyFirst ? typed.text : legacy.text)
+          expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: legacy.id })).toMatchObject({
+            status: "completed",
+            sharedInputs: [legacy.id],
+          })
+          expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: typed.id })).toMatchObject({
+            status: "completed",
+            sharedInputs: [typed.id],
+          })
+          expect(yield* s.inbox).toEqual([])
+        }),
+    )
+  }
+
+  for (const changed of ["credential", "model", "agent", "location"] as const) {
+    groupIt.effect(`rejects a legacy source proof invalidated by a ${changed} change`, () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupGroup()
+        const s = fixture.s
+        const accounts = yield* groupAccounts()
+        const catalog = yield* Model.Service
+        const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+        const selection: Model.Intent = {
+          model: { ...groupA, connection: accounts.active },
+          sourceRevision: source?.sourceRevision,
+        }
+        yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+        yield* s.sessionInbox.admit({
+          id: SessionMessage.ID.create(),
+          sessionID,
+          item: { type: "user", payload: { text: "The completed proof used account A", selection }, delivery: "steer" },
+        })
+        yield* s.llm.push(TestLLM.text("Original completed proof", "legacy-before-source-change"))
+        yield* s.resume
+        if (changed === "model") yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: groupB })
+        if (changed === "agent")
+          yield* s.bus.publish(SessionEvent.AgentSelected, { sessionID, agent: Agent.ID.make("reviewer") })
+        if (changed === "location")
+          yield* s.bus.publish(SessionEvent.Moved, {
+            sessionID,
+            location: { directory: AbsolutePath.make("/project/moved") },
+            projectID: Project.ID.global,
+          })
+        const input = yield* s.sessionInbox.admit({
+          id: SessionMessage.ID.create(),
+          sessionID,
+          item: { type: "user", payload: { text: "Keep this pending input for explicit recovery" }, delivery: "queue" },
+        })
+        if (changed === "credential")
+          yield* accounts.credentials.update(accounts.active.id, {
+            value: Credential.Key.make({ type: "key", key: "legacy-new-generation" }),
+          })
+        yield* s.llm.push(TestLLM.text("Must not use a changed proof", "legacy-invalid-proof"))
+        const current = yield* s.session.get(sessionID)
+        if (!current) throw new Error("The legacy fixture Session disappeared")
+        // This fixture runner is bound to /project. The moved owner rejects its prior projection proof before acquiring a new runner.
+        const result =
+          changed === "location"
+            ? SessionModelSelection.recoverLegacy(s.db, current, input.id).pipe(Effect.asVoid)
+            : s.resume
+        expect(yield* result.pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "SessionRunnerModel.ModelConfigurationError" },
+        })
+        expect(s.requests).toHaveLength(1)
+        expect(yield* s.inbox).toMatchObject([{ id: input.id }])
+        expect((yield* s.messages).some((message) => message.id === input.id)).toBe(false)
+      }),
+    )
+  }
+
+  groupIt.effect("does not use a later account attempt to invent an older pending input source", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: source?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      const input = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "An older input has no source proof" }, delivery: "queue" },
+      })
+      yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "The later input explicitly chooses A", selection }, delivery: "steer" },
+      })
+      yield* s.llm.push(TestLLM.text("Later account A answer", "legacy-later-proof"))
+      const runner = yield* SessionRunner.Service
+      yield* runner.drain({ sessionID, force: false, promotable: "steer" })
+      expect(s.requests).toHaveLength(1)
+      yield* s.llm.push(TestLLM.text("Must not borrow the later proof", "legacy-forbidden-later"))
+      expect(yield* s.resume.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SessionRunnerModel.ModelConfigurationError" },
+      })
+      expect(s.requests).toHaveLength(1)
+      expect(yield* s.inbox).toMatchObject([{ id: input.id }])
+    }),
+  )
+
+  groupIt.effect("proves canonical effort mappings through the real connection resolver", () =>
+    Effect.gen(function* () {
+      yield* setupGroup()
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const resolver = yield* ModelResolver.Service
+      for (const mapping of ["canonical", "custom", "body"] as const) {
+        yield* catalog.transform((editor) =>
+          editor.update(groupA.providerID, groupA.id, (model) => {
+            model.package = "@omnixa/ai/providers/anthropic"
+            model.modelID = Model.ID.make("claude-opus-5")
+            model.body = mapping === "body" ? { output_config: { effort: "low" } } : {}
+            model.variants = [...Variant.resolve(model, [{ type: "effort", values: ["low", "high"] }])].map(
+              (variant) =>
+                mapping === "custom" && variant.id === "high"
+                  ? { ...variant, settings: { ...variant.settings, effort: "medium" } }
+                  : variant,
+            )
+          }),
+        )
+        const resolved = yield* resolver.resolve({ ...groupA, variant: Model.VariantID.make("high") }, accounts.active)
+        expect(resolved).toBeDefined()
+        if (!resolved) return
+        expect(resolved.effortVariants?.map(String)).toEqual(
+          mapping === "canonical" ? ["low", "high"] : mapping === "custom" ? ["low"] : [],
+        )
+        const compiled = yield* compileRequest(
+          LLM.request({ model: resolved.model, prompt: "Use the resolved mapping" }),
+        )
+        expect(compiled.body).toMatchObject({ output_config: { effort: mapping === "custom" ? "medium" : "high" } })
+        if (mapping === "body")
+          expect(resolved.model.route.defaults.http?.body).toMatchObject({ output_config: { effort: "low" } })
+      }
+    }),
+  )
+
+  for (const target of ["actual", "configured", "unavailable"] as const) {
+    groupIt.effect(
+      `compacts the actual account with ${target} summary configuration while the default is another account`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* setupGroup()
+          const s = fixture.s
+          const accounts = yield* groupAccounts()
+          const catalog = yield* Model.Service
+          const agents = yield* Agent.Service
+          const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+          const selection: Model.Intent = {
+            model: { ...groupA, connection: accounts.active },
+            sourceRevision: source?.sourceRevision,
+          }
+          if (target !== "actual")
+            yield* agents.transform((editor) =>
+              editor.update(Agent.ID.make("compaction"), (agent) => {
+                agent.model = { ...groupA, connection: accounts.alternate }
+              }),
+            )
+          yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+          yield* s.sessionInbox.admit({
+            id: SessionMessage.ID.create(),
+            sessionID,
+            item: { type: "user", payload: { text: "Keep this actual account A input", selection }, delivery: "steer" },
+          })
+          yield* s.llm.push(TestLLM.tool(`summary-target-${target}`, "echo", { text: "Pause before summary" }))
+          const tools = yield* s.blockTools()
+          const run = yield* s.resume.pipe(Effect.forkChild)
+          yield* tools.started
+          yield* s.bus.publish(SessionEvent.ModelSelected, {
+            sessionID,
+            model: { ...groupA, connection: accounts.alternate },
+          })
+          const control = yield* s.sessionInbox.admitCompaction({
+            id: SessionMessage.ID.create(),
+            sessionID,
+            delivery: "steer",
+            selection,
+          })
+          if (target === "unavailable") yield* accounts.credentials.remove(accounts.alternate.id)
+          if (target !== "unavailable")
+            yield* s.llm.push(TestLLM.text("## Objective\n- Preserve the actual work", `summary-${target}`))
+          yield* s.llm.push(TestLLM.text("Actual account A completes", `after-summary-${target}`))
+          yield* tools.release
+          yield* Fiber.join(run)
+          expect(s.requests.map((request) => request.model.route.endpoint.baseURL)).toEqual(
+            target === "unavailable"
+              ? ["https://fixture.invalid/v1", "https://fixture.invalid/v1"]
+              : [
+                  "https://fixture.invalid/v1",
+                  target === "configured" ? "https://alternate-fixture.invalid/v1" : "https://fixture.invalid/v1",
+                  "https://fixture.invalid/v1",
+                ],
+          )
+          expect((yield* s.messages).find((message) => message.id === control.id)).toMatchObject({
+            type: "compaction",
+            status: target === "unavailable" ? "failed" : "completed",
+          })
+          expect((yield* s.session.get(sessionID))?.model).toMatchObject({ connection: accounts.alternate })
+        }),
+    )
+  }
+
+  for (const retry of ["nudge", "overflow"] as const) {
+    groupIt.effect(`rejects a changed summary source before the ${retry} request`, () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupGroup()
+        const s = fixture.s
+        const accounts = yield* groupAccounts()
+        const catalog = yield* Model.Service
+        const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+        const selection: Model.Intent = {
+          model: { ...groupA, connection: accounts.active },
+          sourceRevision: source?.sourceRevision,
+        }
+        yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+        yield* s.sessionInbox.admit({
+          id: SessionMessage.ID.create(),
+          sessionID,
+          item: {
+            type: "user",
+            payload: { text: "Conversation before a summary retry", selection },
+            delivery: "steer",
+          },
+        })
+        yield* s.llm.push(TestLLM.text("Earlier actual answer", `summary-retry-history-${retry}`))
+        yield* s.resume
+        const control = yield* s.sessionInbox.admitCompaction({
+          id: SessionMessage.ID.create(),
+          sessionID,
+          delivery: "steer",
+          selection,
+        })
+        const changed = accounts.credentials.update(accounts.active.id, {
+          value: Credential.Key.make({ type: "key", key: "changed-after-first-summary-request" }),
+        })
+        yield* s.llm.push(
+          Stream.concat(
+            Stream.fromIterable(
+              retry === "nudge" ? TestLLM.text("The heading is missing", "summary-retry-unformatted") : [],
+            ),
+            Stream.fromEffect(changed).pipe(
+              Stream.flatMap(() =>
+                retry === "overflow"
+                  ? Stream.fail(
+                      new AIError({
+                        reason: new InvalidRequestError({
+                          message: "Context too long",
+                          classification: "context-overflow",
+                        }),
+                      }),
+                    )
+                  : Stream.empty,
+              ),
+            ),
+          ),
+        )
+        yield* s.resume
+        expect(s.requests).toHaveLength(2)
+        expect((yield* s.messages).find((message) => message.id === control.id)).toMatchObject({
+          type: "compaction",
+          status: "failed",
+        })
+      }),
+    )
+  }
+
+  for (const stage of ["delivered", "attempt-started", "partial-output", "tool-completed"] as const) {
+    groupIt.live(`restores the adopted account and step watermark from SQLite after ${stage}`, () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupGroup()
+        const s = fixture.s
+        const accounts = yield* groupAccounts()
+        const catalog = yield* Model.Service
+        const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+        const selection: Model.Intent = {
+          model: { ...groupA, connection: accounts.active },
+          sourceRevision: source?.sourceRevision,
+        }
+        yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+        const input = yield* s.sessionInbox.admit({
+          id: SessionMessage.ID.create(),
+          sessionID,
+          item: {
+            type: "user",
+            payload: { text: `Recover ${stage} using the confirmed account`, selection },
+            delivery: "steer",
+          },
+        })
+        const reached = yield* Deferred.make<void>()
+        const blocked = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+        const switchCurrent = s.bus.publish(SessionEvent.ModelSelected, {
+          sessionID,
+          model: { ...groupA, connection: accounts.alternate },
+          apply: "current",
+          anchorInputID: input.id,
+        })
+        if (stage === "delivered") {
+          yield* SessionInbox.promote(s.db, s.bus, sessionID, "input", undefined, { anchorInputID: input.id })
+          yield* switchCurrent
+        }
+        const run =
+          stage === "delivered"
+            ? undefined
+            : yield* Effect.gen(function* () {
+                if (stage === "tool-completed") {
+                  const hooks = yield* PluginHooks.Service
+                  yield* hooks.register("session", "model.request", (event) =>
+                    event.kind === "primary" && s.requests.length > 0 ? blocked : Effect.void,
+                  )
+                  const tools = yield* s.blockTools()
+                  yield* s.llm.push(
+                    TestLLM.tool(`cold-${stage}`, "echo", { text: "Completed once before the snapshot" }),
+                  )
+                  const running = yield* s.resume.pipe(Effect.forkChild)
+                  yield* tools.started
+                  yield* switchCurrent
+                  yield* tools.release
+                  return running
+                }
+                yield* s.llm.push(
+                  Stream.concat(
+                    Stream.fromIterable(
+                      stage === "partial-output"
+                        ? [
+                            LLMEvent.stepStart({ index: 0 }),
+                            LLMEvent.textStart({ id: "cold-partial" }),
+                            LLMEvent.textDelta({ id: "cold-partial", text: "Durable partial account A output" }),
+                            LLMEvent.textEnd({ id: "cold-partial" }),
+                          ]
+                        : [],
+                    ),
+                    Stream.fromEffect(blocked),
+                  ),
+                )
+                const running = yield* s.resume.pipe(Effect.forkChild)
+                yield* awaitWithTimeout(
+                  Deferred.await(reached),
+                  "The original physical request did not reach its snapshot stage",
+                )
+                yield* switchCurrent
+                return running
+              })
+        if (stage === "tool-completed")
+          yield* awaitWithTimeout(
+            Deferred.await(reached),
+            "The completed tool step did not reach the next request boundary",
+          )
+        const before = (yield* s.session.messages({ sessionID, order: "asc" })).flatMap((message) =>
+          message.type === "assistant" ? (message.attempts ?? []) : [],
+        )
+        expect(before).toHaveLength(stage === "delivered" ? 0 : 1)
+        const directory = yield* tmpdirScoped()
+        const path = `${directory.path}/adopted-account.sqlite`
+        yield* s.db.run(sql`VACUUM INTO ${path}`).pipe(Effect.orDie)
+        if (run) yield* Fiber.interrupt(run)
+        yield* Effect.gen(function* () {
+          const cold = yield* setupGroup()
+          // Input membership and receipts must suffice after retained event payloads are gone.
+          yield* cold.s.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run().pipe(Effect.orDie)
+          expect(yield* SessionInputResult.current(cold.s.db, sessionID)).toMatchObject({ anchorInputID: input.id })
+          if (stage === "tool-completed") {
+            yield* cold.s.llm.push(TestLLM.text("Account B completes the next step", `cold-${stage}-finish`))
+          } else {
+            yield* cold.s.llm.push(
+              TestLLM.tool(`cold-${stage}-resume-tool`, "echo", { text: "Continue the recovered logical step" }),
+              TestLLM.text("The recovered input completes", `cold-${stage}-finish`),
+            )
+          }
+          yield* cold.s.resume
+          expect(cold.s.requests.map((request) => request.model.route.endpoint.baseURL)).toEqual(
+            stage === "tool-completed"
+              ? ["https://alternate-fixture.invalid/v1"]
+              : [
+                  "https://fixture.invalid/v1",
+                  stage === "delivered" ? "https://fixture.invalid/v1" : "https://alternate-fixture.invalid/v1",
+                ],
+          )
+          const attempts = (yield* cold.s.session.messages({ sessionID, order: "asc" })).flatMap((message) =>
+            message.type === "assistant" ? (message.attempts ?? []) : [],
+          )
+          expect(attempts.map((attempt) => attempt.step)).toEqual(
+            stage === "delivered" ? [1, 2] : stage === "tool-completed" ? [1, 2] : [1, 1, 2],
+          )
+          expect(attempts.every((attempt) => attempt.resultAnchorInputID === input.id)).toBe(true)
+          if (stage === "attempt-started" || stage === "partial-output") {
+            expect(attempts[1]?.logicalStepID).toBe(before[0]?.logicalStepID)
+            expect(attempts[1]?.selectionRevision).toBe(before[0]?.selectionRevision)
+            expect(attempts[1]?.transition).toBe("continuation")
+          }
+          if (stage === "partial-output")
+            expect(JSON.stringify(yield* cold.s.messages)).toContain("Durable partial account A output")
+          if (stage === "tool-completed") expect(cold.s.executions).toEqual([])
+          expect(yield* SessionInputResult.read(cold.s.db, { sessionID, inputID: input.id })).toMatchObject({
+            status: "completed",
+          })
+        }).pipe(Effect.provide(Layer.fresh(layerFor(false, true, false, path))), Effect.scoped)
+      }),
+    )
+  }
+
+  groupIt.effect("rejects a changed manual summary source after request preparation without dispatch", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: source?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "Retain this conversation", selection }, delivery: "steer" },
+      })
+      yield* s.llm.push(TestLLM.text("Original answer", "before-manual-summary"))
+      yield* s.resume
+      const control = yield* s.sessionInbox.admitCompaction({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        delivery: "steer",
+        selection,
+      })
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "model.request", (event) =>
+        event.kind !== "compaction"
+          ? Effect.void
+          : accounts.credentials
+              .update(accounts.active.id, {
+                value: Credential.Key.make({ type: "key", key: "changed-at-compaction-preparation" }),
+              })
+              .pipe(Effect.asVoid),
+      )
+      yield* s.llm.push(TestLLM.text("## Objective\n- Must not be sent", "stale-manual-summary"))
+      yield* s.resume
+      expect(s.requests).toHaveLength(1)
+      expect((yield* s.messages).find((message) => message.id === control.id)).toMatchObject({
+        type: "compaction",
+        status: "failed",
+      })
+    }),
+  )
+
+  groupIt.effect("adopts apply-current at the next logical step and keeps an independent queued account", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const sourceA = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const sourceB = yield* catalog.get(groupA.providerID, groupA.id, accounts.alternate)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: sourceA?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      const admitted = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "First account A input", selection }, delivery: "steer" },
+      })
+      const queued = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "Independent account A input", selection }, delivery: "queue" },
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      yield* s.llm.push(
+        Stream.fromEffect(Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))).pipe(
+          Stream.flatMap(() =>
+            Stream.fromIterable(TestLLM.tool("account-boundary-tool", "echo", { text: "Next step" })),
+          ),
+        ),
+        TestLLM.text("Account B completes the first input", "account-b-continuation"),
+        TestLLM.text("Original account A queue", "account-a-queue"),
+      )
+      const run = yield* s.resume.pipe(Effect.forkChild)
+      yield* awaitWithTimeout(Deferred.await(started), "Account A did not start its physical request")
+      yield* s.bus.publish(SessionEvent.ModelSelected, {
+        sessionID,
+        model: { ...groupA, connection: accounts.alternate },
+        apply: "current",
+        anchorInputID: admitted.id,
+        sourceRevision: sourceB?.sourceRevision,
+      })
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(run)
+      const attempts = (yield* s.session.messages({ sessionID, order: "asc" })).flatMap((message) =>
+        message.type === "assistant" ? (message.attempts ?? []) : [],
+      )
+      expect(s.requests.map((request) => request.model.route.endpoint.baseURL)).toEqual([
+        "https://fixture.invalid/v1",
+        "https://alternate-fixture.invalid/v1",
+        "https://fixture.invalid/v1",
+      ])
+      expect(attempts.map((attempt) => attempt.connection)).toEqual([
+        accounts.active,
+        accounts.alternate,
+        accounts.active,
+      ])
+      expect(attempts.map((attempt) => attempt.step)).toEqual([1, 2, 1])
+      expect(attempts.map((attempt) => attempt.resultAnchorInputID)).toEqual([admitted.id, admitted.id, queued.id])
+      expect(attempts[1]?.selectionRevision).toBeGreaterThan(attempts[0]?.selectionRevision ?? 0)
+      expect(yield* accounts.integrations.connection.active(Integration.ID.make(groupA.providerID))).toMatchObject(
+        accounts.active,
+      )
+    }),
+  )
+
+  groupIt.effect("freezes ordinary attempt source display and the first physical attempt selection watermark", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      yield* accounts.credentials.update(accounts.active.id, { label: "Work account A" })
+      const catalog = yield* Model.Service
+      const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: source?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      const admitted = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "Use account A", selection }, delivery: "steer" },
+      })
+      yield* s.bus.publish(SessionEvent.ModelSelected, {
+        sessionID,
+        model: { ...groupA, connection: accounts.alternate },
+      })
+      const watermark = (yield* s.session.get(sessionID))?.selectionRevision
+      yield* s.llm.push(TestLLM.text("Account A result", "ordinary-source-result"))
+      yield* s.resume
+      expect(s.requests).toHaveLength(1)
+      const attempt = requireAssistant(yield* s.context).attempts?.[0]
+      expect(attempt).toMatchObject({
+        selection: selection.model,
+        model: groupA,
+        connection: accounts.active,
+        connectionAlias: "Work account A",
+        sourceRevision: source?.sourceRevision,
+        selectionRevision: watermark,
+        step: 1,
+        resultAnchorInputID: admitted.id,
+      })
+      expect(attempt?.logicalStepID).toBeString()
+      yield* accounts.credentials.update(accounts.active.id, { label: "Renamed after execution" })
+      expect(requireAssistant(yield* s.context).attempts?.[0]?.connectionAlias).toBe("Work account A")
+    }),
+  )
+
+  groupIt.effect("uses the input account when apply-current was confirmed before its first physical attempt", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const sourceA = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const sourceB = yield* catalog.get(groupA.providerID, groupA.id, accounts.alternate)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: sourceA?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      const admitted = yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "Original bound input", selection }, delivery: "steer" },
+      })
+      const prepared = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const hooks = yield* PluginHooks.Service
+      let first = true
+      yield* hooks.register("session", "model.request", (event) =>
+        Effect.gen(function* () {
+          if (event.kind !== "primary" || !first) return
+          first = false
+          yield* Deferred.succeed(prepared, undefined)
+          yield* Deferred.await(release)
+        }),
+      )
+      yield* s.llm.push(
+        TestLLM.tool("ordinary-tool", "echo", { text: "Continue" }),
+        TestLLM.text("Done", "ordinary-finish"),
+      )
+      const pending = yield* s.resume.pipe(Effect.forkChild)
+      yield* awaitWithTimeout(Deferred.await(prepared), "First request did not enter preparation")
+      yield* s.bus.publish(SessionEvent.ModelSelected, {
+        sessionID,
+        model: { ...groupA, connection: accounts.alternate },
+        apply: "current",
+        anchorInputID: admitted.id,
+        sourceRevision: sourceB?.sourceRevision,
+      })
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(pending)
+      const attempts = (yield* s.session.messages({ sessionID, order: "asc" })).flatMap((message) =>
+        message.type === "assistant" ? (message.attempts ?? []) : [],
+      )
+      expect(attempts).toHaveLength(2)
+      expect(attempts.map((attempt) => attempt.connection)).toEqual([accounts.active, accounts.active])
+      expect(attempts.map((attempt) => attempt.step)).toEqual([1, 2])
+      expect(attempts[0]?.selectionRevision).toBe(attempts[1]?.selectionRevision)
+    }),
+  )
+
+  groupIt.effect("rejects a changed ordinary credential after request preparation before any provider call", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupGroup()
+      const s = fixture.s
+      const accounts = yield* groupAccounts()
+      const catalog = yield* Model.Service
+      const source = yield* catalog.get(groupA.providerID, groupA.id, accounts.active)
+      const selection: Model.Intent = {
+        model: { ...groupA, connection: accounts.active },
+        sourceRevision: source?.sourceRevision,
+      }
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: selection.model })
+      yield* s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: { type: "user", payload: { text: "Do not replace my account", selection }, delivery: "steer" },
+      })
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "model.request", (event) =>
+        event.kind !== "primary"
+          ? Effect.void
+          : accounts.credentials
+              .update(accounts.active.id, {
+                value: Credential.Key.make({ type: "key", key: "new-account-at-preparation" }),
+              })
+              .pipe(Effect.asVoid),
+      )
+      const outcome = yield* s.resume.pipe(Effect.exit)
+      expect(Exit.isFailure(outcome)).toBeTrue()
+      expect(s.requests).toEqual([])
+      expect(
+        (yield* s.messages).flatMap((message) => (message.type === "assistant" ? (message.attempts ?? []) : [])),
+      ).toEqual([])
+    }),
+  )
 })
 
 describe("P4 model group reservations through the original runner", () => {
@@ -3505,7 +4852,11 @@ const setupGoalEntry = Effect.fnUntraced(function* () {
       agent.permissions.push({ action: GoalTool.name, resource: "*", effect: "allow" })
     }),
   )
-  yield* s.session.switchAgent({ sessionID, agent: Agent.ID.make("meta") })
+  yield* s.session.switchAgent({
+    sessionID,
+    agent: Agent.ID.make("meta"),
+    model: { providerID: Provider.ID.make(s.currentModel.provider), id: Model.ID.make(s.currentModel.id) },
+  })
   const goals = yield* SessionGoal.Service
   const commands = yield* Command.Service
   yield* CommandPlugin.MetaCommands.effect(
@@ -3766,6 +5117,11 @@ it.effect("MP04 Goal entry a saved Goal worker completes and its full result is 
         }),
       },
     )
+    expect(operation).toMatchObject({
+      prepared: {
+        payload: { selection: { model: { providerID: s.currentModel.provider, id: s.currentModel.id } } },
+      },
+    })
     yield* awaitWithTimeout(gate.started, "The Goal worker did not start its actual request")
     expect(yield* s.goals.advance({ sessionID, goalID: goal.id })).toMatchObject({
       state: "waiting",
@@ -3888,6 +5244,19 @@ const replaySessionProjection = (id: Session.ID, through?: Event.Seq) =>
     yield* db.delete(InstructionStateTable).where(eq(InstructionStateTable.session_id, id)).run().pipe(Effect.orDie)
     yield* db.delete(SessionInboxTable).where(eq(SessionInboxTable.session_id, id)).run().pipe(Effect.orDie)
     yield* db.delete(SessionMessageTable).where(eq(SessionMessageTable.session_id, id)).run().pipe(Effect.orDie)
+    // The base fixture inserts its Session directly, so restore its selection
+    // projection before folding the recorded model changes and input revisions.
+    yield* db
+      .update(SessionTable)
+      .set({
+        model: null,
+        model_bindings: null,
+        execution_model: null,
+        selection_revision: 0,
+      })
+      .where(eq(SessionTable.id, id))
+      .run()
+      .pipe(Effect.orDie)
     if (through !== undefined)
       yield* db
         .delete(SessionInputResultTable)
@@ -5580,7 +6949,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.runPrompt("Fourth")
   })
 
-  scenario("records a same-model effort switch as a cache-preserving effort update", function* (s) {
+  scenario("uses the current effort when historical mapping and source cannot be proved", function* (s) {
     s.currentModel = LanguageModel.make({ id: "claude-opus-5", provider: "anthropic", route: AnthropicMessages.route })
     const model = { id: ID.make("claude-opus-5"), providerID: Provider.ID.make("anthropic") }
     yield* s.bus.publish(SessionEvent.ModelSelected, {
@@ -5588,27 +6957,39 @@ describe("SessionRunnerLLM", () => {
       model: { ...model, variant: Model.VariantID.make("high") },
     })
     yield* s.llm.push(TestLLM.text("Earlier answer", "text-effort-high"))
-    yield* s.runPrompt("First")
+    yield* s.sessionInbox.admit({
+      id: SessionMessage.ID.create(),
+      sessionID,
+      item: {
+        type: "user",
+        payload: { text: "First", selection: { model: { ...model, variant: Model.VariantID.make("high") } } },
+        delivery: "steer",
+      },
+    })
+    yield* s.resume
     yield* s.bus.publish(SessionEvent.ModelSelected, {
       sessionID,
       model: { ...model, variant: Model.VariantID.make("low") },
     })
     s.currentModel = LanguageModel.update(s.currentModel, { defaults: { providerOptions: { effort: "low" } } })
     yield* s.llm.push(TestLLM.text("Later answer", "text-effort-low"))
-    yield* s.runPrompt("Second")
+    yield* s.sessionInbox.admit({
+      id: SessionMessage.ID.create(),
+      sessionID,
+      item: {
+        type: "user",
+        payload: { text: "Second", selection: { model: { ...model, variant: Model.VariantID.make("low") } } },
+        delivery: "steer",
+      },
+    })
+    yield* s.resume
 
-    expect(messageRoles(s.requests[1])).toEqual(["user", "assistant", "system", "user"])
-    expect(s.requests[1]?.messages[2]).toEqual(Message.effort({ effort: "low", previous: "high" }))
+    expect(messageRoles(s.requests[1])).toEqual(["user", "assistant", "user"])
 
     const compiled = yield* compileRequest(s.requests[1]!)
     expect(compiled.body).toMatchObject({
-      output_config: { effort: "high" },
-      messages: [
-        { role: "user" },
-        { role: "assistant" },
-        { role: "system", content: [], output_config: { effort: "low" } },
-        { role: "user" },
-      ],
+      output_config: { effort: "low" },
+      messages: [{ role: "user" }, { role: "assistant" }, { role: "user" }],
     })
   })
 
@@ -6848,18 +8229,31 @@ describe("SessionRunnerLLM", () => {
       delivery: "queue",
       resume: false,
     })
-    const steered = yield* s.admit("Steered during compaction")
+    const steered = yield* s.sessionInbox.admit({
+      id: SessionMessage.ID.create(),
+      sessionID,
+      item: {
+        type: "user",
+        payload: {
+          text: "Steered during compaction",
+          selection: {
+            model: { providerID: Provider.ID.make(recoveryModel.provider), id: Model.ID.make(recoveryModel.id) },
+          },
+        },
+        delivery: "steer",
+      },
+    })
     const retry = yield* s.llm.gate
     yield* summary.release
     yield* retry.started
 
     expect(reads).toBe(2)
-    expect(resolutions).toBe(2)
+    expect(resolutions).toBe(1)
     expect(s.requests).toHaveLength(3)
-    expect(s.requests[2]?.model).toBe(replacementModel)
+    expect(s.requests[2]?.model).toBe(recoveryModel)
     expect(s.requests[2]?.system.map((part) => part.text)).toEqual([
       defaultSystem,
-      replacementIdentity,
+      identity(recoveryModel.provider, recoveryModel.id),
       "Initial context",
     ])
     expect(systemTexts(s.requests[2])).toContain("Changed during compaction")
@@ -7230,7 +8624,7 @@ describe("SessionRunnerLLM", () => {
   })
 
   scenario("reloads a model switch before a tool-driven continuation step", function* (s) {
-    yield* s.admit("Echo this")
+    const input = yield* s.admit("Echo this")
 
     yield* s.llm.push(TestLLM.tool("call-echo", "echo", { text: "hello" }), TestLLM.stop())
     const tools = yield* s.blockTools()
@@ -7239,6 +8633,8 @@ describe("SessionRunnerLLM", () => {
     yield* s.bus.publish(SessionEvent.ModelSelected, {
       sessionID,
       model: { id: ID.make("replacement"), providerID: Provider.ID.make("fake") },
+      apply: "current",
+      anchorInputID: input.id,
     })
     s.systemBaseline = "Replacement context"
     yield* tools.release
@@ -8006,8 +9402,16 @@ describe("SessionRunnerLLM", () => {
     yield* insertSession(otherSessionID)
     const inputID = SessionMessage.ID.create()
     const operationID = SessionTask.OperationID.create()
+    const target = yield* s.session.get(sessionID)
     const payload = SessionInbox.UserPayload.make({
       text: "Work requested by the source operation",
+      selection: {
+        model: target.model ?? {
+          providerID: Provider.ID.make(s.currentModel.provider),
+          id: Model.ID.make(s.currentModel.id),
+        },
+        selectionRevision: target.selectionRevision ?? 0,
+      },
       metadata: { operation: { sourceSessionID: "ses_forged", operationID: "top_forged" } },
     })
     yield* s.bus.publish(SessionTaskEvent.OperationReserved, {

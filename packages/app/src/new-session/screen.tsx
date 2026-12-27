@@ -92,12 +92,16 @@ export default function NewSessionPage(props: { draftId: string }) {
   useNewSessionCommands({
     restoreFocus: model.restoreFocus,
     project: {
-      empty: project.empty,
-      open: () => project.setOpen(true),
+      empty: () => !!draftTab()?.recovery || project.empty(),
+      open: () => {
+        if (!draftTab()?.recovery) project.setOpen(true)
+      },
     },
     workspace: {
-      enabled: workspace.bar.visible,
-      cycle: workspace.selection.cycle,
+      enabled: () => !draftTab()?.recovery && workspace.bar.visible(),
+      cycle: () => {
+        if (!draftTab()?.recovery) workspace.selection.cycle()
+      },
     },
   })
   // Focus once the draft loads. restoreFocus reads the stored cursor, so tracking it here would reapply
@@ -130,6 +134,7 @@ export default function NewSessionPage(props: { draftId: string }) {
       <div class="flex-1 min-h-0 flex flex-col gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
         <NewSessionView
           composer={model}
+          recovery={draftTab()?.recovery}
           target={target()}
           onAgentAdoption={setAgentAdoption}
           pendingAgent={draftTab()?.agent}
@@ -141,6 +146,7 @@ export default function NewSessionPage(props: { draftId: string }) {
           mode={{
             current: mode,
             select: (value) => {
+              if (draftTab()?.recovery) return
               if (search.draftId) {
                 tabs.updateDraft(search.draftId, {
                   mode: value,

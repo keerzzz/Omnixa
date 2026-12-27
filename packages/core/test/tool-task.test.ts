@@ -37,6 +37,7 @@ import { SessionExecution } from "@omnixa/core/session/execution"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionMessage } from "@omnixa/core/session/message"
+import { SessionModelSelection } from "@omnixa/core/session/model-selection"
 import { TaskOperation } from "@omnixa/core/session/task-operation"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { SessionInboxTable, SessionMessageTable, SessionTable, TaskTable } from "@omnixa/core/session/sql"
@@ -1211,71 +1212,92 @@ leafIt.live(
     }),
 )
 
-leafIt.live("MP02 recovery admits the saved prepared payload once without recreating its target", () =>
-  Effect.gen(function* () {
-    const f = yield* metaLeaf()
-    const tasks = yield* SessionTask.Service
-    const target = yield* createLegacySession({
-      location: f.root.location,
-      title: "Saved root target",
-      mode: "chat",
-      agent: Agent.ID.make("build"),
-      model: f.workerModel,
-    })
-    const inputID = SessionMessage.ID.create()
-    const operationID = SessionTask.OperationID.create()
-    const capability = yield* f.metas.assertCoordination(f.root.id, { agent: Agent.ID.make("meta"), tool: "task" })
-    const reserved = yield* tasks.reserveOperation({
-      sessionID: f.root.id,
-      request: new SessionTask.OperationRequest({
-        operationID,
-        inputID,
-        target: new OperationExistingRootTarget({ type: "existing_root", sessionID: target.id }),
-        prompt: "Raw request",
-        delivery: "queue",
-        resume: false,
-      }),
-      source: new SessionTask.OperationUserSource({
-        type: "user_coordination",
+for (const source of ["legacy", "captured", "changed"] as const) {
+  leafIt.live(`MP02 recovery preserves the ${source} prepared source without recreating its target`, () =>
+    Effect.gen(function* () {
+      const f = yield* metaLeaf()
+      const tasks = yield* SessionTask.Service
+      const target = yield* createLegacySession({
+        location: f.root.location,
+        title: "Saved root target",
+        mode: "chat",
+        agent: Agent.ID.make("build"),
+        model: f.workerModel,
+      })
+      const inputID = SessionMessage.ID.create()
+      const operationID = SessionTask.OperationID.create()
+      const capability = yield* f.metas.assertCoordination(f.root.id, { agent: Agent.ID.make("meta"), tool: "task" })
+      const reserved = yield* tasks.reserveOperation({
         sessionID: f.root.id,
-        agent: Agent.ID.make("meta"),
-      }),
-      selection: new SessionTask.OperationSelection({
-        agent: Agent.ID.make("meta"),
-        seq: capability.selection.event?.seq ?? Event.Seq.make(0),
-        eventID: capability.selection.event?.id,
-        compositionDigest: capability.selection.compositionDigest,
-      }),
-      sourceLocation: f.root.location,
-      sourceMode: f.root.mode ?? "coding",
-    })
-    yield* tasks.attachOperationTask({ sessionID: f.root.id, operationID })
-    const payload = SessionInbox.UserPayload.make({ text: "Frozen prepared body 🚀" })
-    yield* tasks.advanceOperation({
-      sessionID: f.root.id,
-      operationID,
-      change: new SessionTask.OperationChange({
-        phase: "prepared",
-        prepared: new SessionTask.OperationPrepared({
-          payload,
+        request: new SessionTask.OperationRequest({
+          operationID,
+          inputID,
+          target: new OperationExistingRootTarget({ type: "existing_root", sessionID: target.id }),
+          prompt: "Raw request",
           delivery: "queue",
-          digest: TaskOperation.payloadDigest(payload, "queue"),
+          resume: false,
         }),
-      }),
-    })
-    const before = (yield* f.sessions.list()).data.map((session) => session.id).toSorted()
-    yield* f.sessions.recoverTaskOperations
-    yield* f.sessions.recoverTaskOperations
-    expect((yield* f.sessions.list()).data.map((session) => session.id).toSorted()).toEqual(before)
-    const operation = yield* tasks.operation({ sessionID: f.root.id, operationID })
-    expect(operation).toMatchObject({ phase: "admitted", inputID, targetSessionID: reserved.operation.targetSessionID })
-    expect(operation?.admission).toBeDefined()
-    expect((yield* f.sessions.inbox(target.id)).filter((item) => item.id === inputID)).toMatchObject([
-      { type: "user", payload: { text: payload.text }, delivery: "queue" },
-    ])
-    expect(yield* TestLLM.Test.use((llm) => llm.requests())).toEqual([])
-  }),
-)
+        source: new SessionTask.OperationUserSource({
+          type: "user_coordination",
+          sessionID: f.root.id,
+          agent: Agent.ID.make("meta"),
+        }),
+        selection: new SessionTask.OperationSelection({
+          agent: Agent.ID.make("meta"),
+          seq: capability.selection.event?.seq ?? Event.Seq.make(0),
+          eventID: capability.selection.event?.id,
+          compositionDigest: capability.selection.compositionDigest,
+        }),
+        sourceLocation: f.root.location,
+        sourceMode: f.root.mode ?? "coding",
+      })
+      yield* tasks.attachOperationTask({ sessionID: f.root.id, operationID })
+      const payload = SessionInbox.UserPayload.make({
+        text: "Frozen prepared body 🚀",
+        ...(source === "legacy"
+          ? {}
+          : {
+              selection: yield* SessionModelSelection.capture(target, undefined, inputID).pipe(Effect.provide(f.local)),
+            }),
+      })
+      yield* tasks.advanceOperation({
+        sessionID: f.root.id,
+        operationID,
+        change: new SessionTask.OperationChange({
+          phase: "prepared",
+          prepared: new SessionTask.OperationPrepared({
+            payload,
+            delivery: "queue",
+            digest: TaskOperation.payloadDigest(payload, "queue"),
+          }),
+        }),
+      })
+      if (source === "changed") yield* f.sessions.switchModel({ sessionID: target.id, model: f.metaModel })
+      const before = (yield* f.sessions.list()).data.map((session) => session.id).toSorted()
+      yield* f.sessions.recoverTaskOperations
+      yield* f.sessions.recoverTaskOperations
+      expect((yield* f.sessions.list()).data.map((session) => session.id).toSorted()).toEqual(before)
+      const operation = yield* tasks.operation({ sessionID: f.root.id, operationID })
+      expect(operation).toMatchObject({
+        phase: source === "changed" ? "prepared" : "admitted",
+        inputID,
+        targetSessionID: reserved.operation.targetSessionID,
+      })
+      expect(operation?.prepared?.payload).toEqual(payload)
+      if (source === "changed") {
+        expect(operation?.admission).toBeUndefined()
+        expect(yield* f.sessions.inbox(target.id)).toEqual([])
+      }
+      if (source !== "changed") {
+        expect(operation?.admission).toBeDefined()
+        expect((yield* f.sessions.inbox(target.id)).filter((item) => item.id === inputID)).toMatchObject([
+          { type: "user", payload, delivery: "queue" },
+        ])
+      }
+      expect(yield* TestLLM.Test.use((llm) => llm.requests())).toEqual([])
+    }),
+  )
+}
 
 leafIt.live("MP02 cancellation of a shared root input preserves the other input and its complete result", () =>
   Effect.gen(function* () {
@@ -4057,7 +4079,16 @@ const setup = (effect: "allow" | "ask" = "allow") =>
     })
     const locations = yield* LocationServiceMap.Service
     const local = locations.get(parent.location)
-    yield* Plugin.awaitActivation.pipe(Effect.provide(local))
+    yield* useOfflineCatalog([
+      {
+        info: Provider.Info.make({
+          ...Provider.Info.empty(model.providerID),
+          activation: "enabled",
+          package: "@omnixa/ai/providers/openai",
+        }),
+        models: [Model.Info.default(model.providerID, model.id)],
+      },
+    ]).pipe(Effect.provide(local))
     const agents = yield* Agent.Service.pipe(Effect.provide(local))
     yield* agents.transform((editor) => {
       editor.update(toolIdentity.agent, (agent) => {

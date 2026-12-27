@@ -11,7 +11,7 @@ import {
   textPart,
   userMessage,
 } from "../utils/timeline"
-import { capturePromptMotion, markPrompt, promptMotionIssues, readPromptPositions } from "../utils/prompt-motion"
+import { capturePromptMotion, markPrompt, promptMotionIssues, readPromptMotion } from "../utils/prompt-motion"
 
 // Compositor prediction can add 20–25px to discrete CDP moves even in a plain
 // scrollport. Disable it so the visual assertion measures the supplied gesture.
@@ -925,9 +925,14 @@ test("painted motion rejects a prompt whose pixels disappear", async ({ page }) 
   frames.push((await page.screenshot({ type: "jpeg" })).toString("base64"))
   await prompt.evaluate((element) => element.style.removeProperty("transform"))
   frames.push((await page.screenshot({ type: "jpeg" })).toString("base64"))
-  const positions = await readPromptPositions(page, frames, view)
-  expect(positions.map((position) => position.top !== null)).toEqual([true, false, true])
-  expect(promptMotionIssues(positions)).toEqual([{ frame: 1, reason: "missing" }])
+  // Deliver the missing frame first. Its paint time still puts it between the two visible frames.
+  const painted = await readPromptMotion(
+    page,
+    [1, 0, 2].map((timestamp) => ({ timestamp, data: frames[timestamp] })),
+    view,
+  )
+  expect(painted.positions.map((position) => position.top !== null)).toEqual([true, false, true])
+  expect(promptMotionIssues(painted.positions)).toEqual([{ frame: 1, reason: "missing" }])
 })
 
 async function readFrom(page: Page, text: string) {

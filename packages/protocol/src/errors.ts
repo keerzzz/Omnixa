@@ -50,6 +50,7 @@ export class ConflictError extends Schema.TaggedError<ConflictError>()(
   {
     message: Schema.String,
     resource: Schema.optional(Schema.String),
+    kind: Schema.optional(Schema.String),
   },
   { httpApiStatus: 409 },
 ) {}

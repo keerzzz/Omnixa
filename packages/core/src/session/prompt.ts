@@ -17,6 +17,7 @@ import { Database } from "../database/database.js"
 import { Image } from "../image.js"
 import { Instance } from "../instance/service.js"
 import { Mime } from "../mime.js"
+import { Model } from "../model.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
@@ -31,11 +32,13 @@ export { decodeWorkWorkflow, workWorkflowComposition }
 
 export type Input = {
   text: string
+  context?: PromptInput.Prompt["context"]
   files?: PromptInput.Prompt["files"]
   agents?: PromptInput.Prompt["agents"]
   skills?: PromptInput.Prompt["skills"]
   workWorkflow?: PromptInput.Prompt["workWorkflow"]
   executionSource?: PromptInput.Prompt["executionSource"]
+  selection?: PromptInput.Prompt["selection"]
   metadata?: Record<string, unknown>
   delivery?: SessionInbox.Delivery
 }
@@ -66,6 +69,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       messageID: request.messageID,
       prompt: structuredClone({
         text: request.input.text,
+        context: request.input.context?.slice(),
         files: request.input.files?.slice(),
         agents: request.input.agents?.slice(),
         skills: request.input.skills?.slice(),
@@ -110,16 +114,35 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       (request.session.executionSource && request.session.executionSource.source !== ExecutionSource.BuiltinID
         ? request.session.executionSource
         : undefined)
+    const selection = request.input.selection?.model
+    const image = files?.find((file) => file.mime.startsWith("image/"))
+    if (
+      image &&
+      selection &&
+      !Model.Selection.isGroup(selection) &&
+      (!frozenExecutionSource || frozenExecutionSource.source === ExecutionSource.BuiltinID)
+    ) {
+      const models = yield* Model.Service
+      const model = yield* models.get(selection.providerID, selection.id, selection.connection)
+      if (model && !model.capabilities.input.some((item) => item.startsWith("image")))
+        return yield* new AttachmentError({
+          uri: image.name ?? "image attachment",
+          message:
+            "This model cannot read images on the current connection. Choose a model that supports images or remove the image.",
+        })
+    }
     return {
       type: "user",
       payload: SessionInbox.UserPayload.make({
         ...Prompt.make({
           text: input.text,
+          context: input.context,
           agents: input.agents,
           files,
           skills: selected?.length ? selected : undefined,
         }),
         ...(frozenExecutionSource !== undefined ? { executionSource: frozenExecutionSource } : {}),
+        ...(request.input.selection === undefined ? {} : { selection: request.input.selection }),
         metadata: persistedMetadata,
       }),
       delivery: SessionInbox.Delivery.make(event.delivery),

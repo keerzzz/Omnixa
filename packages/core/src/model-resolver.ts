@@ -13,6 +13,8 @@ import { Npm } from "@omnixa/util/npm"
 import { Provider } from "./provider.js"
 import { ModelSource } from "@omnixa/schema/model-source"
 import type { ModelGroup } from "./model-group.js"
+import { Variant } from "./variant.js"
+import { isDeepStrictEqual } from "node:util"
 
 export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailableError>()(
   "SessionRunnerModel.VariantUnavailableError",
@@ -123,6 +125,9 @@ export interface Resolved {
   readonly quoteOrigin?: ModelSource.Origin
   readonly quota?: ModelSource.Quota
   readonly connection?: ModelSource.ConnectionRef
+  readonly connectionAlias?: string
+  readonly sourceRevision?: string
+  readonly effortVariants?: readonly Model.VariantID[]
   /** Catalog token limits used by Core for context management. */
   readonly limit: Info["limit"]
   /** Model policy overrides the provider policy; omitted means summary compaction. */
@@ -146,6 +151,20 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/ModelResolver") {}
+
+/** Queued work and retries may use only the execution source confirmed by their input. */
+export const validateSource = Effect.fn("ModelResolver.validateSource")(function* (intent: Model.Intent | undefined) {
+  if (intent?.sourceRevision === undefined || Model.Selection.isGroup(intent.model)) return
+  const models = yield* Model.Service
+  const current = yield* models.get(intent.model.providerID, intent.model.id, intent.model.connection)
+  if (current?.enabled && current.sourceRevision === intent.sourceRevision) return
+  yield* new ModelConfigurationError({
+    providerID: intent.model.providerID,
+    modelID: intent.model.id,
+    package: current?.package ?? "unknown",
+    detail: "The confirmed model source changed or is unavailable. Review its connection before continuing",
+  })
+})
 
 // Variant resolution adds request-local overlays without changing the committed model snapshot.
 export const withVariant = (
@@ -397,6 +416,16 @@ export const layer = Layer.effect(
           detail: "The selected connection is unavailable for this integration",
         })
       const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
+      if (selected.sourceRevision !== undefined) {
+        const current = yield* models.get(selected.providerID, selected.id, requested)
+        if (current?.sourceRevision !== selected.sourceRevision)
+          return yield* new ModelConfigurationError({
+            providerID: selected.providerID,
+            modelID: selected.id,
+            package: selected.package ?? "unknown",
+            detail: "The model source changed while its connection was being resolved",
+          })
+      }
       if (requested && !credential)
         return yield* new ModelConfigurationError({
           providerID: selected.providerID,
@@ -451,6 +480,14 @@ export const layer = Layer.effect(
         quoteOrigin: selected.origins?.quote,
         quota: selected.metadata?.quota,
         connection: connectionRef,
+        connectionAlias: connection?.type === "credential" ? connection.label : connection?.name,
+        sourceRevision: selected.sourceRevision,
+        effortVariants:
+          Object.keys(runtimeInfo.body ?? {}).length > 0
+            ? []
+            : Variant.resolve(selected, [{ type: "effort", values: selected.variants.map((variant) => variant.id) }])
+                .filter((automatic) => selected.variants.some((variant) => isDeepStrictEqual(automatic, variant)))
+                .map((variant) => variant.id),
         limit: selected.limit,
         compaction: runtimeInfo.settings?.compaction,
         transport: provider?.settings?.transport,

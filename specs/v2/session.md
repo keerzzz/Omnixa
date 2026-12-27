@@ -6,7 +6,9 @@ Status: **Current semantic overview.** Protocol owns public operations, Schema o
 
 `Session.prompt(...)` publishes one durable `session.inbox.enqueued` fact whose projection inserts one `session_inbox` row before advisory execution begins. An inbox item remains outside model-visible Session History until delivery. The `session.inbox.delivered` projection consumes the row and inserts a visible user or synthetic message atomically; compaction and move control items are consumed without becoming transcript messages.
 
-Reusing a Session ID adopts the existing Session. Reusing a user or synthetic inbox item ID is idempotent when Session and type match: the first admission wins, and retried payload, metadata, and delivery are ignored. After delivery, retry reconciliation uses the projected message and does not require enqueue history. Cross-Session and cross-type reuse fail. Compaction and move controls retain operation-specific conflict behavior.
+Reusing a Session ID adopts the existing Session. Reusing a pending or delivered user or synthetic inbox item ID is idempotent when Session and type match. The first admission wins, and retried payload, metadata, and delivery are ignored. After delivery, retry reconciliation uses the projected message and does not require enqueue history. Cross-Session and cross-type reuse fail. Compaction and move controls retain operation-specific conflict behavior.
+
+Cancelling an ordinary user input records its ID and owning Session as a durable terminal fact in the same transaction that removes its unconsumed inbox row. Its ID cannot be admitted, prepared, or woken again, including after restart, compaction, revert, or disabling full event retention. Prompt retries return a cancellation conflict. Cancelling an already delivered input returns a delivered conflict, while repeated cancellation is idempotent at the HTTP boundary. Task and consultation lifecycle rules remain with their existing owners.
 
 `resume` controls scheduling, not durability:
 
@@ -49,6 +51,16 @@ Each instance constructs its `SessionRevert.Service` through `SessionRevert.make
 `SessionInbox.Service` is host-scoped. Its node depends on Database and Bus, and its layer uses `SessionInbox.make` to capture those services and construct admission and pending-input commands that take only domain inputs. Its `list` method supplies the normal pending-input read without exposing Database to Session. `Session.make` and the facade's move admission consume the registered service rather than constructing separate command objects. The service is not Session-ID scoped and does not own execution. Its commands retain the existing shared inbox serialization lock. Standalone query helpers, transaction-facing projectors, and runner delivery retain their explicit database/Bus inputs. The layer compiler is unchanged.
 
 Inbox commands own identity and type checks and return typed `SessionInbox.LifecycleConflict` errors. Session operations translate these into their public operation-specific errors and decide whether to wake execution. The Bus/projector boundary still uses defects to abort invalid projections; Inbox translates only lifecycle conflicts, not unrelated defects. Pending-input mutation does not schedule execution itself: steering wakes after a successful mutation, while queueing and cancellation do not.
+
+## Model Selection And Delivery
+
+An ordinary prompt carries its observed selection with the input. Admission reconciles the input ID before resolving a new source. Core captures the effective connection, checks the observed revisions, and admits the selection, content and any attached editor context together. Retrying a lost response reuses the input ID. An existing admission wins even if the selected account has since become unavailable.
+
+A Session can bind one connection per provider. An explicit binding applies to future work unless the caller explicitly targets eligible current work with its observed anchor. The first Step uses the admitted selection. Changes accepted during execution take effect at a permitted Step boundary. Retries and overflow rebuilds of a Step retain its source. The result anchor and the actual Physical Attempts record which input and account produced the answer.
+
+Delivery groups only compatible steers. An incompatible input retains its position until a separate result can begin. Recovery of older pending inputs requires evidence of their original source. An unprovable or stale source leaves the input pending for review or withdrawal. A later default does not establish that evidence.
+
+Manual compaction operates on the adopted work or the idle Session selection. A composer draft stays local. An independently configured summary model resolves its own source. Native compaction and opaque continuation data require compatible provenance. See [provider connections](./provider-connections.md) for source identity and replay.
 
 ## Execution Is Process-Local
 

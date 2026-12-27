@@ -120,7 +120,7 @@ export const layer = Layer.effect(
         ),
       drain: (sessionID, force, promotable) => drain(sessionID, force, undefined, promotable),
       // One terminal observation per busy period, covering every coalesced drain.
-      settled: (sessionID, exit, reason) =>
+      settled: (sessionID, exit, reason): Effect.Effect<void> =>
         reportLifecycle(
           sessionID,
           Effect.gen(function* () {
@@ -144,6 +144,8 @@ export const layer = Layer.effect(
               )
               return
             }
+            // Wakes recorded before this failure belong to the work that just stopped.
+            yield* coordinator.interrupt(sessionID)
             yield* bus.publish(
               SessionEvent.Execution.Failed,
               {

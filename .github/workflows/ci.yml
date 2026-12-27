@@ -46,8 +46,9 @@ jobs:
       - name: Check app E2E types
         run: bun --cwd packages/app typecheck:e2e
 
-      # Guard main's six semantic rules on newly added JavaScript and TypeScript lines.
-      # GUI anti-slop warnings remain visible in the full lint inventory.
+      # Guard main's semantic rules and the selected high-signal anti-slop/Effect
+      # subset on newly added JavaScript and TypeScript lines across GUI, core and server.
+      # Other anti-slop warnings remain visible in the full lint inventory.
       - name: Lint changed files
         if: github.event_name == 'pull_request'
         # Main's merge parent is the normal base. PR #142 uses its approved pre-integration V2 snapshot once.
@@ -87,6 +88,10 @@ jobs:
       - name: Test Effect simplification rules
         if: runner.os == 'Linux'
         run: bun run test:effect-simplification-rules
+
+      - name: Test lint rules
+        if: runner.os == 'Linux'
+        run: bun run test:lint-rules
 
       - name: Check Effect simplifications
         if: runner.os == 'Linux'

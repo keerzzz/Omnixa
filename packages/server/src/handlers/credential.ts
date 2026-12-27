@@ -23,8 +23,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
             message: `Credential already exists: ${ctx.payload.id}`,
           })
         const created = yield* credential.create(ctx.payload)
-        const entry = entries(yield* credential.list(created.integrationID)).find((item) => item.id === created.id)
-        return { data: entry ?? { ...created, active: false } }
+        return { data: entry(created, created.active === true) }
       }),
     )
     .handle(
@@ -53,14 +52,13 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
     ),
 )
 
-// Credential listings order each integration's selected credential last.
 function entries(credentials: Credential.Info[]) {
-  const selected = new Map(credentials.map((item) => [item.integrationID, item.id]))
-  return credentials.map((item) => ({
-    id: item.id,
-    integrationID: item.integrationID,
-    label: item.label,
-    active: selected.get(item.integrationID) === item.id,
-    value: item.value,
-  }))
+  const selected = new Set(
+    Array.from(Map.groupBy(credentials, (item) => item.integrationID).values(), Credential.selected),
+  )
+  return credentials.map((item) => entry(item, selected.has(item)))
+}
+
+function entry(item: Credential.Info, active: boolean) {
+  return { id: item.id, integrationID: item.integrationID, label: item.label, active, value: item.value }
 }

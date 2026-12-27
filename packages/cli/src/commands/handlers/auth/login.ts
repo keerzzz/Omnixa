@@ -155,10 +155,11 @@ const keyLogin = Effect.fn("cli.auth.login.key")(function* (
   answer?: FormAnswer,
 ) {
   const key = yield* secret(method.label ?? `Enter your ${integration.name} API key`)
+  const submissionID = crypto.randomUUID()
   const progress = spinner()
   progress.start("Saving credential...")
   yield* request((signal) =>
-    client.integration.connect.key({ integrationID: integration.id, key, answer, location }, { signal }),
+    client.integration.connect.key({ integrationID: integration.id, submissionID, key, answer, location }, { signal }),
   ).pipe(
     Effect.tap(() => Effect.sync(() => progress.stop(`Connected to ${integration.name}`))),
     Effect.tapCause(() => Effect.sync(() => progress.stop("Authentication failed", 1))),

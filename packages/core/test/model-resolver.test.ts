@@ -366,9 +366,11 @@ describe("ModelResolver", () => {
       headers: selected.headers,
     })
     const providers = Layer.mock(Provider.Service, {
+      revision: () => 0,
       get: () => Effect.succeed(provider),
     })
     const models = Layer.mock(Model.Service, {
+      revision: () => 0,
       get: () => Effect.succeed(selected),
     })
     const integrations = Layer.mock(Integration.Service, {
@@ -1621,9 +1623,11 @@ describe("ModelResolver", () => {
       settings: selected.settings,
     })
     const providers = Layer.mock(Provider.Service, {
+      revision: () => 0,
       get: () => Effect.succeed(provider),
     })
     const models = Layer.mock(Model.Service, {
+      revision: () => 0,
       get: () => Effect.succeed(selected),
     })
     const integrations = Layer.mock(Integration.Service, {

@@ -207,8 +207,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "يجب أن يبدأ بـ http:// أو https://",
   "provider.custom.error.required": "مطلوب",
   "provider.custom.error.duplicate": "مكرر",
-  "provider.disconnect.toast.disconnected.title": "تم فصل {{provider}}",
-  "provider.disconnect.toast.disconnected.description": "لم تعد نماذج {{provider}} متاحة.",
   "model.tag.free": "مجاني",
   "model.tag.latest": "الأحدث",
   "model.provider.anthropic": "Anthropic",
@@ -520,8 +518,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "موجه",
   "settings.providers.title": "الموفرون",
   "settings.providers.description": "ستكون إعدادات الموفر قابلة للتكوين هنا.",
-  "settings.providers.section.connected": "الموفرون المتصلون",
-  "settings.providers.connected.empty": "لا يوجد موفرون متصلون",
   "settings.providers.section.popular": "الموفرون الشائعون",
   "settings.providers.tag.environment": "البيئة",
   "settings.providers.tag.config": "التكوين",
@@ -671,9 +667,6 @@ export const dict = {
   "workspace.onboarding.title": "عزل الجلسات باستخدام مساحات العمل",
   "workspace.onboarding.description": "تحصل كل جلسة على نسخة عمل خاصة بها، فلا يتداخل شيء مع مستودعك المحلي",
   "session.summary.basedOn": "استنادًا إلى \u2068{{branch}}\u2069",
-  "provider.disconnect.toast.noCredentials.description":
-    "لم يتم العثور على بيانات اعتماد قابلة للإزالة لـ \u2068{{provider}}\u2069.",
-  "provider.disconnect.toast.failed.description": "فشل قطع الاتصال بـ \u2068{{provider}}\u2069.",
   "command.project.copyID": "نسخ معرّف المشروع",
   "command.session.copyID": "نسخ معرّف الجلسة",
   "server.row.incompatible":

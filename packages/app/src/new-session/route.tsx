@@ -72,7 +72,7 @@ function ResolvedDraftContent(props: { draft: DraftTab }) {
         </SessionRouteFrame>
       }
     >
-      <ModelsProvider directory={props.draft.directory}>
+      <ModelsProvider directory={props.draft.directory} bindings={() => liveDraft().modelBindings}>
         <LocationProvider directory={props.draft.directory} workspaceID={props.draft.location?.workspaceID}>
           <SessionUIProvider directory={props.draft.directory} server={props.draft.server} draft={liveDraft}>
             <DraftProviders>

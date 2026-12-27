@@ -33,7 +33,13 @@ const listResponse = Schema.Struct({ assets: Schema.Array(Summary), invalid: Sch
 const decodeInput = Schema.decodeUnknownSync(ProposeMCPAssetTool.Input)
 
 const setup = (files: readonly { relativePath: string; content: string }[] = []) =>
-  AssetHttpFixture.setup({ prefix: "omnixa-mcp-http-", assetDirectory: ".omnixa/mcps", model, files })
+  AssetHttpFixture.setup({
+    prefix: "omnixa-mcp-http-",
+    assetDirectory: ".omnixa/mcps",
+    model,
+    offlineModel: true,
+    files,
+  })
 
 it.live("persists MCP facts and round-trips the reviewed configuration without starting a process", () =>
   withEnv({ OMNIXA_EXPERIMENTAL_CHAT_ASSET: "true", OMNIXA_CUSTOM_MODE: "true" }, () =>

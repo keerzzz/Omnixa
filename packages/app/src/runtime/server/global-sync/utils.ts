@@ -79,6 +79,7 @@ export function normalizeProviderList(
     provider.models[model.id] = {
       id: model.id,
       providerID: model.providerID,
+      sourceRevision: model.sourceRevision,
       api: {
         id: model.modelID,
         url: "",

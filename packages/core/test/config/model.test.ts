@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { ConfigModel } from "@omnixa/schema/config/model"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/schema/provider"
+import { sameModel } from "../../src/session/error"
 import { Schema } from "effect"
 
 const decode = Schema.decodeUnknownSync(ConfigModel.Selection)
@@ -32,4 +33,26 @@ describe("ConfigModel.Selection", () => {
     expect(Model.fromConfig(decode({ type: "group", groupID: "fallback" }))).toEqual(group)
     expect(Model.fromConfig(decode("group:vendor/chat#high"))).toEqual(Model.Ref.parse("group:vendor/chat#high"))
   })
+})
+
+test("ordinary selection conversion and equality include its structured connection", () => {
+  const selection: Model.Selection = Model.fromConfig(
+    decode({ providerID: "openai", model: "shared", connection: { type: "env", name: "OPENAI_API_KEY" } }),
+  )
+  expect(selection).toEqual({
+    providerID: Provider.ID.make("openai"),
+    id: Model.ID.make("shared"),
+    connection: { type: "env", name: "OPENAI_API_KEY" },
+  })
+  expect(sameModel(Schema.decodeUnknownSync(Model.Selection)(selection), Model.Ref.parse("openai/shared"))).toBe(false)
+  expect(
+    sameModel(selection, {
+      ...Model.Ref.parse("openai/shared"),
+      variant: Model.VariantID.make("default"),
+      connection: { type: "env", name: "OPENAI_API_KEY" },
+    }),
+  ).toBe(true)
+  expect(
+    sameModel(selection, { ...Model.Ref.parse("openai/shared"), connection: { type: "env", name: "OTHER_KEY" } }),
+  ).toBe(false)
 })

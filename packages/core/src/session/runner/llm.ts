@@ -2,7 +2,7 @@ export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@omnixa/ai"
 import { and, desc, eq, sql } from "drizzle-orm"
-import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
+import { Cause, Effect, Exit, FiberMap, Layer, Schema } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
@@ -18,12 +18,13 @@ import { SessionInputResult } from "../input-result.js"
 import { SessionHistory } from "../history.js"
 import { SessionProviderContext } from "../provider-context.js"
 import { SessionModelRequest } from "../model-request.js"
+import { SessionModelSelection } from "../model-selection.js"
 import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { SessionMemoryAdmission } from "../memory-admission.js"
-import { SessionMessageTable } from "../sql.js"
+import { SessionMessageTable, SessionTable } from "../sql.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
 import { DrainResult, Service, type Interface } from "./index.js"
@@ -58,6 +59,13 @@ import { SessionExternalRunner } from "../../execution-source/external-runner.js
 const CONTINUE_AFTER_INCOMPLETE_STREAM =
   "The previous response was interrupted. Continue from where you left off without repeating completed content."
 
+type ExecutionState = {
+  binding?: SessionRunnerModel.Binding
+  intent?: Model.Intent
+  selectionRevision?: number
+  logicalStepID?: SessionMessage.ID
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -81,6 +89,7 @@ const layer = Layer.effect(
     const modelServices = yield* Effect.context<
       Model.Service | Provider.Service | ModelResolver.Service | Location.Service
     >()
+    const modelCatalog = yield* Model.Service.pipe(Effect.provideContext(modelServices))
     const goals = yield* SessionGoal.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
@@ -109,7 +118,30 @@ const layer = Layer.effect(
       let step = input.continuation?.step ?? 1
       let entering = true
       let memoryTrigger: SessionMessage.ID | undefined
-      const turn: { binding?: SessionRunnerModel.Binding } = {}
+      const turn: ExecutionState = {}
+      if (continuing && anchorInputID !== undefined) {
+        const original = (yield* store.message(anchorInputID))?.message
+        if (original?.type === "user") turn.intent = original.selection
+        const previous = (yield* store.messages({ sessionID, type: "assistant", order: "desc", limit: 1 }))[0]
+        const attempt = previous?.type === "assistant" ? previous.attempts?.at(-1) : undefined
+        if (
+          attempt?.resultAnchorInputID === anchorInputID &&
+          attempt.step !== undefined &&
+          attempt.selectionRevision !== undefined
+        ) {
+          turn.intent = {
+            model: Model.Selection.isGroup(attempt.selection)
+              ? attempt.selection
+              : { ...attempt.model, connection: attempt.connection },
+            sourceRevision: attempt.sourceRevision,
+          }
+          turn.selectionRevision = attempt.selectionRevision
+          const completed =
+            previous?.type === "assistant" && previous.completion !== undefined && previous.needsContinuation === true
+          step = attempt.step + (completed ? 1 : 0)
+          if (!completed) turn.logicalStepID = attempt.logicalStepID
+        }
+      }
       const promotable = input.promotable ?? "input"
       if (!force && !continuing) {
         const pending = yield* SessionInbox.nextPromotable(db, sessionID, "input")
@@ -172,6 +204,9 @@ const layer = Layer.effect(
                 entering = true
                 step = 1
                 turn.binding = undefined
+                turn.intent = undefined
+                turn.selectionRevision = undefined
+                turn.logicalStepID = undefined
               }
               if (pending?.type === "move")
                 return DrainResult.Moved({ continuation: continuing ? { step } : undefined })
@@ -188,7 +223,12 @@ const layer = Layer.effect(
               if (pending?.type === "compaction") {
                 const compacted = yield* restore(
                   Effect.gen(function* () {
-                    const selected = yield* context.select(sessionID)
+                    const current = yield* context.select(sessionID)
+                    const intent = (continuing ? turn.intent : undefined) ?? pending.payload.selection
+                    yield* ModelResolver.validateSource(intent).pipe(Effect.provideContext(modelServices))
+                    const selected = intent
+                      ? { ...current, session: { ...current.session, model: intent.model } }
+                      : current
                     const model = yield* context
                       .resolveModel(selected.session)
                       .pipe(PluginHooks.withSnapshot(selected.tools.hooks))
@@ -299,7 +339,11 @@ const layer = Layer.effect(
                 Effect.gen(function* () {
                   const selected = yield* prepareContext(sessionID)
                   yield* ProductModePolicy.assertRuntimeSupported(selected.session.mode)
-                  const promoted = yield* SessionInbox.promote(
+                  const promoted = yield* SessionInbox.promote<
+                    | CorrectionStore.InvalidEntryError
+                    | ModelResolver.ModelConfigurationError
+                    | SessionRunnerModel.ModelNotSelectedError
+                  >(
                     db,
                     bus,
                     sessionID,
@@ -312,20 +356,60 @@ const layer = Layer.effect(
                           })
                       : undefined,
                     { anchorInputID: continuing ? anchorInputID : undefined },
+                    (entry) =>
+                      Effect.gen(function* () {
+                        if (entry.payload.selection)
+                          return yield* ModelResolver.validateSource(entry.payload.selection).pipe(
+                            Effect.provideContext(modelServices),
+                          )
+                        if (!selected.session.model && !(yield* modelCatalog.selection()))
+                          return yield* new SessionRunnerModel.ModelNotSelectedError({ sessionID })
+                        return yield* SessionModelSelection.recoverLegacy(db, selected.session, entry.id).pipe(
+                          Effect.provideContext(modelServices),
+                        )
+                      }),
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
                   anchorInputID = (yield* SessionInputResult.current(db, sessionID))?.anchorInputID
+                  if (promoted > 0) {
+                    step = 1
+                    turn.binding = undefined
+                    turn.intent = undefined
+                    turn.selectionRevision = undefined
+                    turn.logicalStepID = undefined
+                  }
+                  if (turn.binding?.behavior.affinity === "off") turn.binding = undefined
+                  const row = yield* db
+                    .select({ model: SessionTable.execution_model })
+                    .from(SessionTable)
+                    .where(eq(SessionTable.id, sessionID))
+                    .get()
+                    .pipe(Effect.orDie)
+                  const requested =
+                    row?.model && (continuing || promoted > 0)
+                      ? Schema.decodeUnknownSync(Model.Intent)(row.model)
+                      : undefined
+                  const changed =
+                    turn.logicalStepID === undefined &&
+                    requested !== undefined &&
+                    turn.selectionRevision !== undefined &&
+                    (requested.selectionRevision ?? 0) > turn.selectionRevision
+                  if (changed) {
+                    turn.intent = requested
+                    turn.selectionRevision = undefined
+                    turn.binding = undefined
+                  }
+                  const intent = turn.intent ?? requested
+                  const effective = intent
+                    ? { ...selected, session: { ...selected.session, model: intent.model } }
+                    : selected
+                  if (intent) yield* ModelResolver.validateSource(intent).pipe(Effect.provideContext(modelServices))
+                  const loaded = yield* context.load(effective, turn.binding)
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
                     })
-                  if (promoted > 0) {
-                    step = 1
-                    turn.binding = undefined
-                  }
-                  if (turn.binding?.behavior.affinity === "off") turn.binding = undefined
-                  const loaded = yield* context.load(selected, turn.binding)
                   turn.binding = loaded.model.binding
                   const correctionAppended = yield* syncCorrections(sessionID, loaded.messages)
                   // Compaction may hide the user message from the model window while its durable ID remains valid.
@@ -361,7 +445,10 @@ const layer = Layer.effect(
         if (!continuing) {
           anchorInputID = undefined
           turn.binding = undefined
+          turn.intent = undefined
+          turn.selectionRevision = undefined
         }
+        turn.logicalStepID = undefined
         step++
         force = false
         entering = advanced?.state === "admitted"
@@ -422,23 +509,27 @@ const layer = Layer.effect(
       step: number,
       trigger: SessionMessage.ID | undefined,
       memoryBudget: SessionMemoryAdmission.Budget,
-      turn: { binding?: SessionRunnerModel.Binding },
+      turn: ExecutionState,
       resultAnchorInputID?: SessionMessage.ID,
     ) {
       const sessionID = first.session.id
       let assistantMessageID = SessionMessage.ID.create()
+      const logicalStepID = turn.logicalStepID ?? assistantMessageID
       const retry = yield* SessionRunnerRetry.make(bus, sessionID)
       let initial: SessionContext.Loaded | undefined = first
       let recoverOverflow = true
       let recoverContinuation = true
       let boundary: SessionStep.Boundary = {}
-      let transition: SessionAttempt.Started["transition"] = "initial"
+      let transition: SessionAttempt.Started["transition"] =
+        turn.logicalStepID === undefined ? "initial" : "continuation"
       let reason: SessionAttempt.Failure | undefined
       return yield* Effect.gen(function* () {
         while (true) {
           // Reuse boundary preparation once; retries refresh context without delivering more input.
           const selected = initial === undefined ? yield* prepareContext(sessionID) : undefined
-          const observed = selected ? yield* context.load(selected, turn.binding) : first
+          const observed = selected
+            ? yield* context.load(selected, turn.binding, first.model.binding === undefined ? first.model : undefined)
+            : first
           turn.binding = observed.model.binding
           const correctionAppended =
             initial === undefined ? yield* syncCorrections(sessionID, observed.messages) : false
@@ -488,12 +579,24 @@ const layer = Layer.effect(
               sessionMessages: loaded.messages,
             },
           })
+          yield* ModelResolver.validateSource({
+            model: { ...loaded.model.ref, ...(loaded.model.connection ? { connection: loaded.model.connection } : {}) },
+            sourceRevision: loaded.model.sourceRevision,
+          }).pipe(Effect.provideContext(modelServices))
+          turn.selectionRevision ??= (yield* store.get(sessionID))?.selectionRevision ?? 0
+          turn.intent = {
+            model: loaded.model.selection ?? { ...loaded.model.ref, connection: loaded.model.connection },
+            sourceRevision: loaded.model.sourceRevision,
+          }
           const outcome = yield* steps
             .attempt({
               isLocationClosed: lifecycle.isClosed,
               sessionID,
               assistantMessageID,
               resultAnchorInputID,
+              logicalStepID,
+              step,
+              selectionRevision: turn.selectionRevision,
               completeStep: corrections.enabled ? corrections.completeStep(sessionID) : undefined,
               agent: loaded.agent.id,
               model: loaded.model,

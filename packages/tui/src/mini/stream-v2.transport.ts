@@ -1,13 +1,15 @@
-import type {
-  EventSubscribeOutput,
-  FormInfo,
-  LocationRef,
-  OmnixaClient,
-  PermissionRequest,
-  SessionMessageAssistantTool,
-  SessionMessageInfo,
-  SessionMessageUser,
-  SessionInboxInfo,
+import {
+  ClientError,
+  type EventSubscribeOutput,
+  type FormInfo,
+  type LocationRef,
+  type OmnixaClient,
+  type PermissionRequest,
+  type SessionMessageAssistantTool,
+  type SessionMessageInfo,
+  type SessionMessageUser,
+  type SessionInboxInfo,
+  type ModelSelection,
 } from "@omnixa/client/promise"
 import { Event } from "@omnixa/schema/event"
 import { SessionMessage } from "@omnixa/schema/session-message"
@@ -27,6 +29,7 @@ import type {
   LocalReplayRow,
   MiniPermissionRequest,
   MiniFormRequest,
+  MiniSessionSelection,
   FooterQueuedPrompt,
   RunFilePart,
   RunInput,
@@ -56,7 +59,7 @@ type StreamInput = {
   onSessionTitle?: (title: string) => void
   trace?: Trace
   signal?: AbortSignal
-  onCatalogRefresh?: (signal?: AbortSignal) => unknown | Promise<unknown>
+  onCatalogRefresh?: (signal?: AbortSignal, sessionChanged?: boolean) => unknown | Promise<unknown>
   contextLimit?: (model: NonNullable<RunInput["model"]>) => number | undefined
 }
 
@@ -64,19 +67,20 @@ export type SessionTurnInput = {
   agent: string | undefined
   model: RunInput["model"]
   variant: string | undefined
-  selection?: Pick<Awaited<ReturnType<OmnixaClient["session"]["get"]>>, "controller" | "model" | "executorPreference">
+  selection?: MiniSessionSelection
+  sourceRevision?: string
   prompt: RunPrompt
   files: RunFilePart[]
   includeFiles: boolean
   signal?: AbortSignal
 }
 
-export type SessionResizeReplayInput = {
+type SessionResizeReplayInput = {
   localRows: () => LocalReplayRow[]
   reset: () => Promise<void>
 }
 
-export type SessionTransport = {
+type SessionTransport = {
   runPromptTurn(input: SessionTurnInput, admitted?: () => void): Promise<void>
   admitPromptTurn(input: SessionTurnInput, delivery: RunDelivery): Promise<void>
   waitForIdle(): Promise<void>
@@ -482,7 +486,7 @@ async function resolveSelectedModel(
     .then((response) => response.data.defaultSelection)
   if (!fallback) return
   if (isModelGroup(fallback)) throw new Error("Model groups use each member's configured variant")
-  return { providerID: fallback.providerID, id: fallback.id, variant: next.variant }
+  return { ...fallback, variant: next.variant }
 }
 
 export async function createSessionTransport(input: StreamInput): Promise<SessionTransport> {
@@ -547,7 +551,9 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
   const subagents = createSubagentTracker({
     sessionID: input.sessionID,
     thinking: input.thinking,
-    directory: input.location?.directory,
+    get directory() {
+      return input.location?.directory
+    },
     signal: controller.signal,
     emit: () => {
       if (state.closed || input.footer.isClosed) return
@@ -1037,6 +1043,16 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     }
     input.trace?.write("recv.event", event)
     subagents.main(client, event, attempt.signal)
+    if (
+      event.type === "session.agent.selected" ||
+      event.type === "session.model.selected" ||
+      event.type === "session.executor.selected" ||
+      event.type === "session.model.binding.selected" ||
+      event.type === "session.moved"
+    ) {
+      void refreshCatalog(attempt, true)
+      return
+    }
     if (event.type === "session.renamed") {
       input.onSessionTitle?.(event.data.title)
       return
@@ -1459,9 +1475,9 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
   }
 
   const catalogRefreshes = new Map<number, Set<Promise<void>>>()
-  const refreshCatalog = (attempt: Attempt) => {
+  const refreshCatalog = (attempt: Attempt, sessionChanged = false) => {
     if (!current(attempt)) return Promise.resolve()
-    const task = Promise.resolve(input.onCatalogRefresh?.(attempt.signal))
+    const task = Promise.resolve(input.onCatalogRefresh?.(attempt.signal, sessionChanged))
       .then(() => {})
       .catch(() => {})
     const refreshes = catalogRefreshes.get(attempt.generation) ?? new Set()
@@ -1512,13 +1528,14 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
             consume,
           ])
           if (!current(attempt)) throw new Error("Event stream disconnected")
+          const reconnect = !state.initial
           state.initial = false
           for (const event of buffered.splice(0)) apply(attempt, event)
           if (!current(attempt)) throw new Error("Event stream disconnected")
           booting = false
           state.connected = true
           readyResolve()
-          void refreshCatalog(attempt)
+          void refreshCatalog(attempt, reconnect)
           await consume
         } finally {
           connection.abort()
@@ -1731,7 +1748,12 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
   let queuedResizeReplay: SessionResizeReplayInput | undefined
   let closing: Promise<void> | undefined
 
-  const admitPrompt = async (next: SessionTurnInput, client: OmnixaClient, delivery: RunDelivery) => {
+  const admitPrompt = async (
+    next: SessionTurnInput,
+    client: OmnixaClient,
+    delivery: RunDelivery,
+    selected?: ModelSelection,
+  ) => {
     const messageID = next.prompt.messageID
     if (!messageID) throw new Error("Prompt message ID is required")
     const command = next.prompt.command
@@ -1740,18 +1762,37 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     const skills = promptSkills(next)
     if (!command) {
       input.trace?.write("send.prompt", { sessionID: input.sessionID, messageID, delivery })
-      return client.session.prompt(
-        {
-          sessionID: input.sessionID,
-          id: messageID,
-          text: [next.prompt.text, ...attachments.text].join("\n\n"),
-          files: attachments.files.length ? attachments.files : undefined,
-          agents: agents.length ? agents : undefined,
-          skills: skills.length ? skills : undefined,
-          delivery,
-        },
-        { signal: next.signal },
-      )
+      const request = structuredClone({
+        sessionID: input.sessionID,
+        id: messageID,
+        text: [next.prompt.text, ...attachments.text].join("\n\n"),
+        files: attachments.files.length ? attachments.files : undefined,
+        agents: agents.length ? agents : undefined,
+        skills: skills.length ? skills : undefined,
+        delivery,
+        ...(!next.selection?.controller && selected && !isModelGroup(selected)
+          ? {
+              selection: {
+                model: {
+                  ...selected,
+                  connection: selected.connection ?? next.selection?.modelBindings?.[selected.providerID],
+                },
+                selectionRevision: next.selection?.selectionRevision,
+                sourceRevision: next.sourceRevision,
+              },
+            }
+          : {}),
+      })
+      const send = () => client.session.prompt(request, { signal: next.signal })
+      return send().catch((error: unknown) => {
+        if (
+          next.signal?.aborted ||
+          !(error instanceof ClientError) ||
+          (error.reason !== "Transport" && error.reason !== "MalformedResponse")
+        )
+          throw error
+        return send()
+      })
     }
 
     input.trace?.write("send.command", { sessionID: input.sessionID, messageID, command: command.name, delivery })
@@ -1767,6 +1808,25 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       },
       { signal: next.signal },
     )
+  }
+
+  const prepareAgent = async (next: SessionTurnInput, client: OmnixaClient): Promise<SessionTurnInput> => {
+    if (next.prompt.command || !next.agent || next.selection?.controller || next.selection?.agent === next.agent)
+      return next
+    await client.session.switchAgent({ sessionID: input.sessionID, agent: next.agent }, { signal: next.signal })
+    const observed = await client.session.get({ sessionID: input.sessionID }, { signal: next.signal })
+    if (observed.id !== input.sessionID || observed.agent !== next.agent)
+      throw new Error("Could not confirm the Session agent")
+    return {
+      ...next,
+      selection: {
+        ...next.selection,
+        agent: observed.agent,
+        controller: observed.controller,
+        selectionRevision: observed.selectionRevision,
+        ...(observed.controller ? { model: observed.model, executorPreference: observed.executorPreference } : {}),
+      },
+    }
   }
 
   const replayOnResize = (next: SessionResizeReplayInput) => {
@@ -1799,17 +1859,18 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       if (next.prompt.mode === "shell") throw new Error("This prompt cannot be queued")
       await waitUntilConnected(next.signal)
       const client = sdk
-      if (!next.prompt.command && next.agent && !next.selection?.controller)
-        await client.session.switchAgent({ sessionID: input.sessionID, agent: next.agent }, { signal: next.signal })
-      if (!next.prompt.command) {
-        const selected = next.selection?.controller
+      next = await prepareAgent(next, client)
+      const selected = !next.prompt.command
+        ? next.selection?.controller
           ? next.selection.model
           : await resolveSelectedModel(input, client, next)
+        : undefined
+      if (!next.prompt.command) {
         if (next.variant && !selected) throw new Error("Cannot select a variant before selecting a model")
-        if (selected)
+        if (selected && (next.selection?.controller || isModelGroup(selected)))
           await client.session.switchModel({ sessionID: input.sessionID, model: selected }, { signal: next.signal })
       }
-      const admitted = await admitPrompt(next, client, delivery)
+      const admitted = await admitPrompt(next, client, delivery, selected)
       if (admitted) mergePending(admitted)
       settlementClient = client
     },
@@ -1836,21 +1897,19 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         return
       }
 
-      if (next.agent && !next.selection?.controller) {
-        await client.session.switchAgent({ sessionID: input.sessionID, agent: next.agent }, { signal: next.signal })
-      }
+      next = await prepareAgent(next, client)
       const selected = next.selection?.controller
         ? next.selection.model
         : await resolveSelectedModel(input, client, next)
       if (next.variant && !selected) throw new Error("Cannot select a variant before selecting a model")
-      if (selected)
+      if (selected && (next.selection?.controller || isModelGroup(selected)))
         await client.session.switchModel({ sessionID: input.sessionID, model: selected }, { signal: next.signal })
 
       await runTurnWait(
         next,
         messageID,
         client,
-        () => admitPrompt(next, client, next.prompt.delivery ?? "steer"),
+        () => admitPrompt(next, client, next.prompt.delivery ?? "steer", selected),
         admitted,
       )
     },

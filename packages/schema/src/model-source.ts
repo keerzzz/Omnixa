@@ -123,6 +123,8 @@ export interface Identity extends Schema.Schema.Type<typeof Identity> {}
 export const Identity = Schema.Struct({
   providerID: Provider.ID,
   connection: ConnectionRef.pipe(optional),
+  /** Opaque stored-instance/generation or process-local environment observation identity. */
+  connectionRevision: Schema.String.pipe(optional),
   listURL: Schema.String,
   protocol: Protocol,
   auth: Schema.Literals(["none", "bearer", "api-key"]),
@@ -167,6 +169,8 @@ export const Seed = Schema.Struct({
   inventoryDigest: Schema.String,
   observedAt: Schema.Finite,
   metadata: Metadata,
+  /** Random evidence handle. Its authority is checked by the discovery owner, never by clients. */
+  proofID: Schema.String.pipe(optional),
 }).annotate({ identifier: "ModelSource.Seed" })
 
 export const Origin = Schema.Literals(["user", "live", "public", "seed", "runtime-default", "unknown"]).annotate({

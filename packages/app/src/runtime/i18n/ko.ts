@@ -142,8 +142,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "http:// 또는 https://로 시작해야 합니다",
   "provider.custom.error.required": "필수",
   "provider.custom.error.duplicate": "중복",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} 연결 해제됨",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} 모델을 더 이상 사용할 수 없습니다.",
   "model.tag.free": "무료",
   "model.tag.latest": "최신",
   "model.provider.anthropic": "Anthropic",
@@ -391,8 +389,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "프롬프트",
   "settings.providers.title": "공급자",
   "settings.providers.description": "공급자 설정은 여기서 구성할 수 있습니다.",
-  "settings.providers.section.connected": "연결된 공급자",
-  "settings.providers.connected.empty": "연결된 공급자 없음",
   "settings.providers.section.popular": "인기 공급자",
   "settings.providers.tag.environment": "환경",
   "settings.providers.tag.config": "구성",
@@ -604,9 +600,6 @@ export const dict = {
   "desktop.picker.error.notSelected": "선택기에서 파일을 선택하지 않았습니다",
   "desktop.picker.error.sizeLimit": "선택한 첨부 파일이 {{limit}} MB 제한을 초과합니다",
 
-  "provider.disconnect.toast.noCredentials.description":
-    "{{provider}}에 대해 제거할 수 있는 자격 증명을 찾을 수 없습니다.",
-  "provider.disconnect.toast.failed.description": "{{provider}} 연결을 해제하지 못했습니다.",
   "toast.migration.failed.title": "데이터 마이그레이션 실패",
   "command.session.background": "백그라운드로 이동",
   "settings.tab.preferences": "환경 설정",

@@ -15,6 +15,7 @@ import { SkillFile } from "@omnixa/core/config/plugin/skill-file"
 import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import { Image } from "@omnixa/core/image"
 import { Location } from "@omnixa/core/location"
+import { Model } from "@omnixa/core/model"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import type { LocationServices } from "@omnixa/core/location-services"
 import { Project } from "@omnixa/core/project"
@@ -75,11 +76,15 @@ const locations = makeGlobalNode({
                     Skill.node,
                     Config.node,
                     ManagedPolicy.node,
+                    Model.node,
                   ]),
                   {
                     replacements: [
                       Config.node.replace(Config.testLayer()),
                       ManagedPolicy.node.replace(Layer.succeed(ManagedPolicy.Service, managed)),
+                      Model.node.replace(
+                        Layer.mock(Model.Service, { revision: () => 0, selection: () => Effect.succeed(undefined) }),
+                      ),
                     ],
                   },
                 ),

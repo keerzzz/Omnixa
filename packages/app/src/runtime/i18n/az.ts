@@ -205,8 +205,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "http:// və ya https:// ilə başlamalıdır",
   "provider.custom.error.required": "Tələb olunur",
   "provider.custom.error.duplicate": "Təkrar",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} ayrıldı",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} modelləri artıq mövcud deyil.",
   "model.tag.free": "Pulsuz",
   "model.tag.latest": "Ən son",
   "model.provider.anthropic": "Anthropic",
@@ -545,8 +543,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Prompt",
   "settings.providers.title": "Provayderlər",
   "settings.providers.description": "Provayder tənzimləmələri burada konfiqurasiya edilə biləcək.",
-  "settings.providers.section.connected": "Qoşulmuş provayderlər",
-  "settings.providers.connected.empty": "Qoşulmuş provayder yoxdur",
   "settings.providers.connected.environmentDescription": "Mühit dəyişənlərinizdən qoşulub",
   "settings.providers.section.popular": "Populyar provayderlər",
   "settings.providers.tag.environment": "Mühit",
@@ -651,8 +647,6 @@ export const dict = {
   "workspace.onboarding.description":
     "Hər birinin öz checkout-u var, buna görə heç nə yerli repozitoriyanıza müdaxilə etmir",
   "session.summary.basedOn": "{{branch}} əsasında",
-  "provider.disconnect.toast.noCredentials.description": "{{provider}} üçün silinə bilən giriş məlumatı tapılmadı.",
-  "provider.disconnect.toast.failed.description": "{{provider}} bağlantısını kəsmək mümkün olmadı.",
   "desktop.menu.installCli": "CLI quraşdır...",
   "desktop.cli.installed.title": "CLI quraşdırıldı",
   "desktop.cli.installed.message":

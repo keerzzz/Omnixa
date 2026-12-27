@@ -21,7 +21,7 @@ export type QueueInput = {
   footer: FooterApi
   initialInput?: string
   trace?: Trace
-  onSend?: (prompt: RunPrompt, emittedUser: boolean) => void
+  onSend?: (prompt: RunPrompt) => void
   onAdmissionError?: (prompt: RunPrompt, error: unknown) => void | Promise<void>
   onNewSession?: () => void | Promise<void>
   onCompact?: () => void | Promise<void>
@@ -167,13 +167,8 @@ export async function runPromptQueue(input: QueueInput): Promise<void> {
           state.admission = admission.promise
 
           try {
+            input.onSend?.(sent)
             await input.footer.idle()
-            if (state.closed) {
-              break
-            }
-
-            input.onSend?.(sent, false)
-
             if (state.closed) {
               break
             }
@@ -267,7 +262,7 @@ export async function runPromptQueue(input: QueueInput): Promise<void> {
       const admission = state.admission
       admissionVersion += 1
       const delivery = prompt.delivery ?? "queue"
-      input.onSend?.(sent, false)
+      input.onSend?.(sent)
       admissions = admissions
         .then(() => admission)
         .then(() => input.admit(sent, delivery, admissionController.signal))

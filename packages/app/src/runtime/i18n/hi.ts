@@ -209,8 +209,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "http:// या https:// से प्रारंभ होना चाहिए",
   "provider.custom.error.required": "आवश्यक",
   "provider.custom.error.duplicate": "डुप्लिकेट",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} डिस्कनेक्ट हो गया",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} मॉडल अब उपलब्ध नहीं हैं।",
   "model.tag.free": "निःशुल्क",
   "model.tag.latest": "नवीनतम",
   "model.provider.anthropic": "Anthropic",
@@ -546,8 +544,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "प्रॉम्प्ट",
   "settings.providers.title": "प्रोवाइडर",
   "settings.providers.description": "प्रोवाइडर सेटिंग्स यहां कॉन्फ़िगर करने योग्य होंगी।",
-  "settings.providers.section.connected": "कनेक्टेड प्रोवाइडर",
-  "settings.providers.connected.empty": "कोई कनेक्टेड प्रोवाइडर नहीं",
   "settings.providers.connected.environmentDescription": "आपके एनवायरनमेंट वेरिएबल से कनेक्ट किया गया",
   "settings.providers.section.popular": "लोकप्रिय प्रोवाइडर",
   "settings.providers.tag.environment": "एनवायरनमेंट",
@@ -650,8 +646,6 @@ export const dict = {
   "workspace.onboarding.description":
     "हर सेशन को अपना चेकआउट मिलता है, इसलिए आपकी स्थानीय रिपॉजिटरी में कोई हस्तक्षेप नहीं होता",
   "session.summary.basedOn": "{{branch}} पर आधारित",
-  "provider.disconnect.toast.noCredentials.description": "{{provider}} के लिए हटाने योग्य कोई क्रेडेंशियल नहीं मिला।",
-  "provider.disconnect.toast.failed.description": "{{provider}} से डिस्कनेक्ट करने में विफल।",
   "desktop.menu.installCli": "CLI इंस्टॉल करें...",
   "desktop.cli.installed.title": "CLI इंस्टॉल हो गया",
   "desktop.cli.installed.message":

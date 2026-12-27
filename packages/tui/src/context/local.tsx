@@ -53,7 +53,27 @@ const context = createSimpleContext({
     const permission = usePermission()
     const location = useLocation()
 
-    const models = () => data.location.model.list(location.ref)
+    const modelBindings = () =>
+      route.data.type === "session" ? data.session.get(route.data.sessionID)?.modelBindings : undefined
+    createEffect(() => {
+      if (client.connection.status() !== "connected") return
+      const ref = location.ref
+      Object.entries(modelBindings() ?? {}).forEach(([providerID, connection]) => {
+        void data.location.model.catalog.sync(providerID, connection, ref).catch(() => undefined)
+      })
+    })
+    const models = createMemo(() => {
+      const available = data.location.model.list(location.ref)
+      if (!available) return undefined
+      const bound = Object.entries(modelBindings() ?? {})
+      if (!bound.length) return available
+      return [
+        ...available.filter((item) => !bound.some(([providerID]) => providerID === item.providerID)),
+        ...bound.flatMap(
+          ([providerID, connection]) => data.location.model.catalog.get(providerID, connection, location.ref) ?? [],
+        ),
+      ]
+    })
     const groups = () => data.location.model.group.definition.list(location.ref)
     const providers = () => data.location.provider.list(location.ref)
 
@@ -225,7 +245,12 @@ const context = createSimpleContext({
         if (!configured) return undefined
         if (typeof configured === "string") return parse(configured)
         if ("type" in configured) return { type: "group" as const, groupID: configured.groupID }
-        return { providerID: configured.providerID, modelID: configured.model, variant: configured.variant }
+        return {
+          providerID: configured.providerID,
+          modelID: configured.model,
+          variant: configured.variant,
+          ...(configured.connection ? { connection: configured.connection } : {}),
+        }
       })
 
       const fallbackModel = createMemo(() => {
@@ -320,8 +345,7 @@ const context = createSimpleContext({
         if (!model) return
         if (isModelGroup(model)) return toModelPreference(model)
         return {
-          providerID: model.providerID,
-          modelID: model.id,
+          ...toModelPreference(model),
           variant: data.session.get(sessionID)?.agent === "meta" ? model.variant : normalizeModelVariant(model.variant),
         }
       }
@@ -406,6 +430,7 @@ const context = createSimpleContext({
       }
 
       onCleanup(event.on("session.model.selected", (evt) => reconcileSessionSelection(evt.data.sessionID)))
+      onCleanup(event.on("session.model.binding.selected", (evt) => reconcileSessionSelection(evt.data.sessionID)))
       onCleanup(event.on("session.agent.selected", (evt) => reconcileSessionSelection(evt.data.sessionID)))
 
       onCleanup(
@@ -416,6 +441,7 @@ const context = createSimpleContext({
       )
 
       const legacy = {
+        list: models,
         current: currentModel,
         selection: currentSelection,
         remember() {
@@ -448,7 +474,14 @@ const context = createSimpleContext({
           return preferences.ready
         },
         get catalogReady() {
-          return models() !== undefined && groups() !== undefined
+          return (
+            models() !== undefined &&
+            groups() !== undefined &&
+            Object.entries(modelBindings() ?? {}).every(
+              ([providerID, connection]) =>
+                data.location.model.catalog.get(providerID, connection, location.ref) !== undefined,
+            )
+          )
         },
         recent() {
           return preferences.recent
@@ -583,16 +616,15 @@ const context = createSimpleContext({
 
       const slot = (domain: "session" | "executor", id: string) => JSON.stringify(["canonical", domain, id])
       const refKey = (value: ModelSelection | undefined) =>
-        JSON.stringify(
-          value
-            ? isModelGroup(value)
-              ? ["group", value.groupID]
-              : [value.providerID, value.id, value.variant ?? null]
-            : null,
-        )
+        JSON.stringify([modelSelectionKey(value), value && !isModelGroup(value) ? (value.variant ?? null) : null])
       const preferenceKey = (value: SessionExecutorPreference | undefined) =>
         JSON.stringify(value ? [value.agent, refKey(value.model)] : null)
-      const selectionRef = (value: ModelPreferenceSelection) => toModelSelection(value, value.variant)
+      const selectionRef = (value: ModelPreferenceSelection) => {
+        const selected = toModelSelection(value, value.variant)
+        if (isModelGroup(selected)) return selected
+        const connection = selected.connection ?? controlledSession()?.modelBindings?.[selected.providerID]
+        return { ...selected, ...(connection ? { connection } : {}) }
+      }
       const adaptedRef = toModelPreference
 
       function executorPreference() {

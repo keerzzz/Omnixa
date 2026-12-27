@@ -3,6 +3,7 @@ import type {
   IntegrationInfo,
   IntegrationMethod,
   IntegrationOauthConnectOutput,
+  ModelSourceConnectionRef,
 } from "@omnixa/client/promise"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -11,6 +12,10 @@ import { formatServerError } from "@/runtime/server/errors"
 import { useData } from "@/runtime/server/current"
 import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce } from "solid-js/store"
+import { Schema } from "effect"
+import { ModelSource } from "@omnixa/schema/model-source"
+import { Persist, persisted } from "@/runtime/persistence/storage"
+import { Persistence } from "@/runtime/persistence/schema"
 
 export type ProviderConnectMethod = Extract<IntegrationMethod, { type: "key" | "oauth" | "external" }>
 
@@ -47,18 +52,26 @@ export function providerFormDefaults(fields: ProviderConnectMethod["form"]) {
 export function createProviderConnectionController(options: {
   provider: () => string
   directory: () => string | undefined
-  onComplete: () => void
+  onComplete: () => void | Promise<void>
 }) {
   const language = useLanguage()
   const platform = usePlatform()
   const serverSDK = useServerSDK()
   const data = useData()
+  const providerID = options.provider()
+  const directory = options.directory()
+  const api = serverSDK.api
+  const [keySubmission, setKeySubmission, , keyReady, flushKeySubmission] = persisted(
+    Persist.serverScoped(serverSDK.scope, directory ?? "", undefined, "provider-key-" + providerID + ".v1"),
+    Persistence.struct({
+      submissionID: Persistence.optional(Schema.String),
+      connection: Persistence.optional(Schema.toEncoded(ModelSource.ConnectionRef)),
+      label: Persistence.optional(Schema.String),
+    }),
+    {},
+  )
 
-  const location = () => {
-    const directory = options.directory()
-
-    return directory ? { directory } : undefined
-  }
+  const location = () => (directory ? { directory } : undefined)
 
   // Not createResource: the dialog is owned by whichever page opened it, so reading a pending
   // resource here would suspend that page's <Suspense> and blank the screen behind the dialog.
@@ -70,13 +83,14 @@ export function createProviderConnectionController(options: {
     on(
       () => ({ provider: options.provider(), directory: options.directory() }),
       (input) => {
+        if (input.provider !== providerID || input.directory !== directory || api !== serverSDK.api) return
         setIntegration({ loading: true, latest: undefined })
-        serverSDK.api.integration
+        api.integration
           .get({ integrationID: input.provider, location: location() })
           .then((result) => result.data)
           .catch(() => undefined)
           .then((latest) => {
-            if (polling.disposed) return
+            if (!current()) return
 
             if (input.provider !== options.provider() || input.directory !== options.directory()) return
             setIntegration({ loading: false, latest })
@@ -108,6 +122,7 @@ export function createProviderConnectionController(options: {
     connected: boolean
     browserFailed: boolean
     statusFailed: boolean
+    connection?: ModelSourceConnectionRef
   }>({
     auto: false,
     // The credential is stored; a retry only needs to reload the catalogs.
@@ -121,6 +136,8 @@ export function createProviderConnectionController(options: {
     generation: 0,
     disposed: false,
   }
+  const current = () =>
+    !polling.disposed && api === serverSDK.api && providerID === options.provider() && directory === options.directory()
 
   const currentMethod = createMemo(() =>
     store.methodIndex === undefined ? undefined : methods().at(store.methodIndex),
@@ -201,8 +218,8 @@ export function createProviderConnectionController(options: {
     polling.attempt = undefined
 
     if (!attempt) return
-    void serverSDK.api.integration.oauth
-      .cancel({ integrationID: options.provider(), attemptID: attempt.attemptID, location: location() })
+    void api.integration.oauth
+      .cancel({ integrationID: providerID, attemptID: attempt.attemptID, location: location() })
       .catch(() => undefined)
   }
 
@@ -215,10 +232,11 @@ export function createProviderConnectionController(options: {
   }
 
   const finish = async () => {
+    if (!current()) return
     cancelPolling()
     polling.attempt = undefined
     const generation = polling.generation
-    const active = () => !polling.disposed && generation === polling.generation
+    const active = () => current() && generation === polling.generation
     setStore({ connected: true, state: "refreshing", error: undefined })
     const ref = location()
     data.location.integration.invalidate(ref)
@@ -230,6 +248,18 @@ export function createProviderConnectionController(options: {
       data.location.provider.sync(ref),
       data.location.model.sync(ref),
     ])
+      .then(async () => {
+        if (!active() || !store.connection) return
+        const connection = store.connection
+        await Promise.all(
+          (data.location.provider.list(ref) ?? [])
+            .filter((provider) => provider.id === providerID || provider.integrationID === providerID)
+            .map((provider) => {
+              data.location.model.catalog.invalidate(provider.id, connection, ref)
+              return data.location.model.catalog.sync(provider.id, connection, ref)
+            }),
+        )
+      })
       .then(() => ({ ok: true as const }))
       .catch((error) => ({ ok: false as const, error }))
 
@@ -241,21 +271,39 @@ export function createProviderConnectionController(options: {
       return
     }
 
+    const previous = {
+      submissionID: keySubmission.submissionID,
+      connection: keySubmission.connection && { ...keySubmission.connection },
+      label: keySubmission.label,
+    }
+    setKeySubmission({ submissionID: undefined, connection: undefined, label: undefined })
+    const saved = await flushKeySubmission()
+      .then(() => ({ ok: true as const }))
+      .catch((error) => ({ ok: false as const, error }))
+    if (!saved.ok) {
+      setKeySubmission(previous)
+      await flushKeySubmission().catch(() => undefined)
+    }
+    if (!active()) return
+    if (!saved.ok) {
+      dispatch({ type: "auth.error", error: formatServerError(saved.error, language.t) })
+      return
+    }
     setStore("state", "ready")
-    options.onComplete()
+    await options.onComplete()
   }
 
   const poll = async (authorization: Authorization, generation: number) => {
-    const result = await serverSDK.api.integration.oauth
+    const result = await api.integration.oauth
       .status({
-        integrationID: options.provider(),
+        integrationID: providerID,
         attemptID: authorization.attemptID,
         location: location(),
       })
       .then((response) => ({ ok: true as const, status: response.data }))
       .catch((error) => ({ ok: false as const, error }))
 
-    if (polling.disposed || generation !== polling.generation) return
+    if (!current() || generation !== polling.generation) return
 
     if (!result.ok) {
       setStore("statusFailed", true)
@@ -311,11 +359,13 @@ export function createProviderConnectionController(options: {
       })
       .catch(() => false)
 
-    if (polling.disposed || generation !== polling.generation) return
+    if (!current() || generation !== polling.generation) return
     setStore("browserFailed", !opened)
   }
 
   const select = async (index: number, answer?: FormAnswer) => {
+    // Initial receipt recovery must not replace a method the user has already chosen.
+    setStore("auto", true)
     cancelPolling()
     cancelAttempt()
     const generation = polling.generation
@@ -346,9 +396,9 @@ export function createProviderConnectionController(options: {
     dispatch({ type: "auth.pending" })
 
     if (selected.type === "external") {
-      const saved = await serverSDK.api.integration.connect
+      const saved = await api.integration.connect
         .external({
-          integrationID: options.provider(),
+          integrationID: providerID,
           methodID: selected.id,
           answer: Object.keys(merged).length ? merged : undefined,
           location: location(),
@@ -356,7 +406,7 @@ export function createProviderConnectionController(options: {
         .then(() => ({ ok: true as const }))
         .catch((error) => ({ ok: false as const, error }))
 
-      if (polling.disposed || generation !== polling.generation) return
+      if (!current() || generation !== polling.generation) return
 
       if (!saved.ok) {
         dispatch({ type: "auth.error", error: formatServerError(saved.error, language.t) })
@@ -369,9 +419,9 @@ export function createProviderConnectionController(options: {
       return
     }
 
-    const result = await serverSDK.api.integration.oauth
+    const result = await api.integration.oauth
       .connect({
-        integrationID: options.provider(),
+        integrationID: providerID,
         methodID: selected.id,
         answer: Object.keys(merged).length ? merged : undefined,
         location: location(),
@@ -379,11 +429,11 @@ export function createProviderConnectionController(options: {
       .then((response) => ({ ok: true as const, authorization: response.data }))
       .catch((error) => ({ ok: false as const, error }))
 
-    if (polling.disposed || generation !== polling.generation) {
+    if (!current() || generation !== polling.generation) {
       if (result.ok)
-        void serverSDK.api.integration.oauth
+        void api.integration.oauth
           .cancel({
-            integrationID: options.provider(),
+            integrationID: providerID,
             attemptID: result.authorization.attemptID,
             location: location(),
           })
@@ -434,42 +484,102 @@ export function createProviderConnectionController(options: {
     dispatch({ type: "method.reset" })
   }
 
-  const connectKey = async (key: string) => {
-    if (polling.disposed || store.state === "pending" || store.connected) return
+  const restartKey = async () => {
+    const index = store.methodIndex
+    if (
+      !current() ||
+      store.state !== "error" ||
+      store.connected ||
+      index === undefined ||
+      currentMethod()?.type !== "key"
+    )
+      return
     const generation = polling.generation
+    const previous = { submissionID: keySubmission.submissionID, label: keySubmission.label }
     dispatch({ type: "auth.pending" })
-    const result = await serverSDK.api.integration.connect
-      .key({
-        integrationID: options.provider(),
-        location: location(),
-        key,
-        answer: store.formAnswer,
+    const result = await api.integration
+      .get({ integrationID: providerID, location: location() })
+      .then(async (response) => {
+        if (!current() || generation !== polling.generation) return
+        setIntegration("latest", response.data)
+        setKeySubmission({ submissionID: undefined, connection: undefined, label: undefined })
+        await flushKeySubmission()
       })
       .then(() => ({ ok: true as const }))
       .catch((error) => ({ ok: false as const, error }))
-
-    if (polling.disposed || generation !== polling.generation) return
-
+    if (!result.ok) {
+      setKeySubmission(previous)
+      await flushKeySubmission().catch(() => undefined)
+    }
+    if (!current() || generation !== polling.generation) return
     if (!result.ok) {
       dispatch({ type: "auth.error", error: formatServerError(result.error, language.t) })
+      return
+    }
+    await select(index)
+  }
 
+  const defaultKeyLabel = () => {
+    const labels = new Set(
+      (integration.latest?.connections ?? []).flatMap((connection) =>
+        connection.type === "credential" ? [connection.label] : [],
+      ),
+    )
+    const index = Array.from({ length: labels.size + 1 }, (_, index) => index + 1).find(
+      (index) => !labels.has(language.t("provider.custom.credential.defaultLabel", { index })),
+    )!
+    return language.t("provider.custom.credential.defaultLabel", { index })
+  }
+
+  const connectKey = async (key: string, label?: string) => {
+    if (!current() || store.state === "pending" || store.connected) return
+    const generation = polling.generation
+    const ref = location()
+    const answer = store.formAnswer
+    dispatch({ type: "auth.pending" })
+    const result = await (async () => {
+      await keyReady.promise
+      if (keySubmission.connection) return keySubmission.connection
+      if (!keySubmission.submissionID)
+        setKeySubmission({ submissionID: crypto.randomUUID(), label: label?.trim() || defaultKeyLabel() })
+      await flushKeySubmission()
+      const response = await api.integration.connect.key({
+        integrationID: providerID,
+        location: ref,
+        submissionID: keySubmission.submissionID!,
+        key,
+        answer,
+        label: keySubmission.label,
+      })
+      setKeySubmission("connection", response.data.connection)
+      await flushKeySubmission()
+      return response.data.connection
+    })()
+      .then((connection) => ({ ok: true as const, connection }))
+      .catch((error) => ({ ok: false as const, error }))
+
+    if (!current() || generation !== polling.generation) return
+    if (!result.ok) {
+      if (keySubmission.connection) setStore({ connected: true, connection: keySubmission.connection })
+      dispatch({ type: "auth.error", error: formatServerError(result.error, language.t) })
       return
     }
 
+    setStore("connection", result.connection)
     await finish()
   }
 
   const completeCode = async (code: string) => {
-    if (polling.disposed || store.state === "pending" || store.connected) return undefined
+    if (!current() || store.state === "pending" || store.connected) return undefined
     const authorization = store.authorization
 
     if (!authorization) return language.t("provider.connect.oauth.code.invalid")
     const generation = polling.generation
     dispatch({ type: "auth.pending" })
 
-    const result = await serverSDK.api.integration.oauth
+    const result = await api.integration.oauth
       .complete({
-        integrationID: options.provider(),
+        integrationID: providerID,
         attemptID: authorization.attemptID,
         location: location(),
         code,
@@ -477,7 +587,7 @@ export function createProviderConnectionController(options: {
       .then(() => ({ ok: true as const }))
       .catch((error) => ({ ok: false as const, error }))
 
-    if (polling.disposed || generation !== polling.generation) return undefined
+    if (!current() || generation !== polling.generation) return undefined
 
     if (!result.ok) {
       setStore("state", "waiting")
@@ -491,9 +601,18 @@ export function createProviderConnectionController(options: {
   }
 
   createEffect(() => {
+    if (integration.loading || !keyReady() || store.auto) return
+    if (keySubmission.connection) {
+      const index = methods().findIndex((method) => method.type === "key")
+      if (index >= 0) {
+        setStore({ auto: true, methodIndex: index, connection: keySubmission.connection, connected: true })
+        void finish()
+        return
+      }
+    }
     const index = autoIndex()
 
-    if (store.auto || index === undefined) return
+    if (index === undefined) return
     setStore("auto", true)
     void select(index)
   })
@@ -523,9 +642,13 @@ export function createProviderConnectionController(options: {
       state: () => store.state,
       error: () => store.error,
       connected: () => store.connected,
+      connection: () => store.connection,
+      keyLabel: () => keySubmission.label,
+      defaultKeyLabel,
       select,
       reset,
       retry,
+      restartKey,
       open,
       refresh: finish,
       connectKey,

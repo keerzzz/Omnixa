@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { fileURLToPath } from "node:url"
+import { Schema } from "effect"
+import { unwrap } from "solid-js/store"
 import type { ModelSelection } from "@/providers/models/selection"
-import type { SessionMessageUser } from "@omnixa/client/promise"
+import { ClientError, type SessionMessageUser } from "@omnixa/client/promise"
 import { Skill } from "@omnixa/schema/skill"
 import type { ActiveComposerAdapter, ComposerControls, ComposerSession, NewSessionComposerAdapter } from "./adapter"
 import { createMemoryComposerState, type Prompt } from "./state"
+import { ComposerStore } from "./schema"
 import { createComposerSubmit } from "./submit"
 import type { ComposerStateTarget } from "./submission-state"
 
@@ -78,12 +81,14 @@ function submitInput(
   commands: () => readonly { name: string }[] | undefined = () => [],
   history: string[] = [],
   clientCommand?: (text: string) => (() => void | Promise<void>) | undefined,
+  delivery?: Parameters<typeof createComposerSubmit>[0]["delivery"],
 ) {
   return createComposerSubmit({
     adapter,
     mode: () => mode,
     commands,
     clientCommand,
+    delivery,
     editor: () => undefined,
     queueScroll() {},
     addToHistory: (prompt) =>
@@ -109,6 +114,7 @@ function session(input: {
   command?: ComposerSession["api"]["command"]
   switchAgent?: ComposerSession["api"]["switchAgent"]
   switchModel?: ComposerSession["api"]["switchModel"]
+  readback?: NonNullable<ComposerSession["data"]["session"]["readback"]>
 }): ComposerSession {
   return {
     id: "session-1",
@@ -143,6 +149,23 @@ function session(input: {
       location: { command: { list: () => [] } },
       session: {
         setStatus: (_sessionID, status) => input.statuses?.push(status),
+        readback:
+          input.readback ??
+          (async () => {
+            input.calls.push("readback")
+
+            return {
+              id: "session-1",
+              projectID: "project-1",
+              location: { directory: "C:/repo" },
+              time: { created: 1, updated: 2 },
+              cost: 0,
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              ...input.current?.(),
+              agent: "build",
+              selectionRevision: (input.current?.()?.selectionRevision ?? 0) + 1,
+            }
+          }),
         prompt: async (value) => {
           input.calls.push("prompt")
           await input.prompt?.(value)
@@ -229,29 +252,98 @@ describe("Composer submission", () => {
   })
 
   test.each([
-    { current: { agent: "plan", model: { id: "old", providerID: "old" } }, calls: ["switch-agent", "switch-model"] },
-    // The model still commits: cached session state may lag behind an earlier switch.
     {
-      current: { agent: "build", model: { providerID: "provider-1", id: "model-1", variant: "balanced" } },
-      calls: ["switch-model"],
+      current: { agent: "plan", model: { id: "old", providerID: "old" }, selectionRevision: 4 },
+      delivery: "steer",
+      revision: 5,
+      calls: ["switch-agent", "readback"],
     },
-    // A prompt commits a staged revert, which would delete the model switch made after its boundary.
     {
-      current: { agent: "plan", model: { id: "old", providerID: "old" }, revert: { messageID: "msg_reverted" } },
-      calls: ["switch-agent", "revert-commit", "switch-model"],
+      current: {
+        agent: "build",
+        model: { providerID: "provider-1", id: "model-1", variant: "balanced" },
+        selectionRevision: 7,
+      },
+      delivery: "steer",
+      revision: 7,
+      calls: [],
     },
-  ])("applies the selection before sending one captured value: $calls", async (row) => {
+    {
+      current: {
+        agent: "plan",
+        model: { id: "old", providerID: "old" },
+        revert: { messageID: "msg_reverted" },
+        selectionRevision: 9,
+      },
+      delivery: "steer",
+      revision: 10,
+      calls: ["switch-agent", "revert-commit", "readback"],
+    },
+    {
+      current: { agent: "plan", model: { id: "old", providerID: "old" }, selectionRevision: 12 },
+      delivery: "queue",
+      revision: 12,
+      calls: [],
+    },
+  ] as const)("admits the frozen selection with $delivery delivery and calls $calls", async (row) => {
     const state = createMemoryComposerState({ prompt: "ship it" }).capture()
     state.context.add({ type: "file", path: "notes.md", description: "the failing version" })
     const calls: string[] = []
     const admitted = Promise.withResolvers<Parameters<ComposerSession["data"]["session"]["prompt"]>[0]>()
-    const target = session({ calls, current: () => row.current, prompt: async (value) => admitted.resolve(value) })
+    const binding = { type: "credential" as const, id: "account-b" }
+    const model = { ...selectedModel, sourceRevision: "source-b" }
+    const selected = controls()
+    selected.model.selection = { ...selection, current: () => model }
+    let observedRevision: number = row.current.selectionRevision
+    const target = session({
+      calls,
+      current: () => ({
+        ...row.current,
+        selectionRevision: observedRevision,
+        modelBindings: { "provider-1": binding },
+      }),
+      handoff: {
+        set() {
+          if (row.current.agent !== "build") return
+          observedRevision += 100
+          binding.id = "account-a"
+          model.sourceRevision = "source-a"
+        },
+        clear() {},
+      },
+      switchAgent: async (value) => {
+        calls.push("switch-agent")
+        expect(value).toEqual({ sessionID: "session-1", agent: "build" })
+        binding.id = "account-a"
+        model.sourceRevision = "source-a"
+      },
+      prompt: async (value) => admitted.resolve(value),
+    })
 
-    await submitInput(active(state, target)).submit(new Event("submit"))
+    const submit = submitInput(
+      active(state, target, () => selected),
+      { missingSelection() {}, unqueueable() {}, failed: (_kind, error) => admitted.reject(error) },
+      "normal",
+      () => [],
+      [],
+      undefined,
+      () => row.delivery,
+    )
+    await submit.submit(new Event("submit"))
     const request = await admitted.promise
 
     expect(calls).toEqual([...row.calls, "prompt"])
-    expect(request.delivery).toBe("steer")
+    expect(request.delivery).toBe(row.delivery)
+    expect(request.selection).toEqual({
+      model: {
+        providerID: "provider-1",
+        id: "model-1",
+        variant: "balanced",
+        connection: { type: "credential", id: "account-b" },
+      },
+      selectionRevision: row.revision,
+      sourceRevision: "source-b",
+    })
     expect(request.text).toBe("ship it")
     expect(request.id).toMatch(/^msg_/)
     expect(request.metadata).toMatchObject({
@@ -264,6 +356,21 @@ describe("Composer submission", () => {
     expect(request.files?.[0]?.mention).toBeUndefined()
     expect(state.current()).toEqual([{ type: "text", content: "", start: 0, end: 0 }])
     expect(state.context.items()).toEqual([])
+  })
+
+  test("omits an unobserved selection revision from a captured ordinary prompt", async () => {
+    const state = createMemoryComposerState({ prompt: "keep the observed facts" }).capture()
+    const admitted = Promise.withResolvers<Parameters<ComposerSession["data"]["session"]["prompt"]>[0]>()
+    const target = session({
+      calls: [],
+      current: () => ({ agent: "build" }),
+      prompt: async (value) => admitted.resolve(value),
+    })
+
+    await submitInput(active(state, target)).submit(new Event("submit"))
+    const request = await admitted.promise
+    expect(request.selection?.model).toEqual({ providerID: "provider-1", id: "model-1", variant: "balanced" })
+    expect(request.selection).not.toHaveProperty("selectionRevision")
   })
 
   test("applies the captured agent and model before a custom command without passing over its overrides", async () => {
@@ -366,7 +473,7 @@ describe("Composer submission", () => {
     expect(state.current()[0]).toMatchObject({ content: "/review changes" })
   })
 
-  test("restores and retries an unacknowledged admission", async () => {
+  test.each([false, true])("restores an unacknowledged admission with changed session defaults %s", async (changed) => {
     const state = createMemoryComposerState().capture()
 
     const prompt: Prompt = [
@@ -384,16 +491,26 @@ describe("Composer submission", () => {
     state.set(prompt)
     state.context.add({ type: "file", path: "notes.md", description: "the failing version" })
     const attempts: string[] = []
+    const requests: Parameters<ComposerSession["data"]["session"]["prompt"]>[0][] = []
+    const calls: string[] = []
+    let current: NonNullable<ReturnType<ComposerSession["current"]>> = {
+      agent: "build",
+      selectionRevision: 4,
+      modelBindings: { "provider-1": { type: "credential", id: "account-a" } },
+    }
+    let delivery: "steer" | "queue" = "steer"
     const statuses: ("idle" | "running")[] = []
     const first = Promise.withResolvers<void>()
     const second = Promise.withResolvers<void>()
 
     const target = session({
-      calls: [],
+      calls,
       statuses,
+      current: () => current,
       prompt: async (value) => {
+        requests.push(structuredClone(value))
         attempts.push(value.id ?? "")
-        throw new Error("network unavailable")
+        throw new ClientError("Transport", { detail: "network unavailable" })
       },
     })
 
@@ -404,15 +521,41 @@ describe("Composer submission", () => {
     }
 
     const history: string[] = []
-    const submission = submitInput(active(state, target), notify, "normal", () => [], history)
+    const submission = submitInput(
+      active(state, target),
+      notify,
+      "normal",
+      () => [],
+      history,
+      undefined,
+      () => delivery,
+    )
 
     await submission.submit(new Event("submit"))
     await first.promise
+    const persisted = Schema.decodeUnknownSync(ComposerStore)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(ComposerStore)(unwrap(state.store[0]())))),
+    )
+    state.store[1](persisted)
+    if (changed) {
+      current = {
+        agent: "plan",
+        selectionRevision: 9,
+        modelBindings: { "provider-1": { type: "credential", id: "account-b" } },
+      }
+      delivery = "queue"
+    }
     await submission.submit(new Event("submit"))
     await second.promise
 
     expect(attempts).toHaveLength(4)
     expect(new Set(attempts).size).toBe(1)
+    expect(requests).toEqual(Array.from({ length: 4 }, () => requests[0]))
+    expect(requests[0].selection).toMatchObject({
+      model: { connection: { type: "credential", id: "account-a" } },
+      selectionRevision: 4,
+    })
+    expect(calls).toEqual(["prompt", "prompt", "prompt", "prompt"])
     expect(statuses).toEqual(["running", "idle", "running", "idle"])
     expect(state.current()).toEqual(prompt)
     expect(state.context.items()).toMatchObject([
@@ -423,6 +566,41 @@ describe("Composer submission", () => {
     // The restored prompt is the draft again, so history does not also keep it (and its attachments).
     const entry = "retry @src/app.tsimage"
     expect(history).toEqual([`add:${entry}`, `remove:${entry}`, `add:${entry}`, `remove:${entry}`])
+  })
+
+  test.each([
+    { label: "cancelled admission", error: { _tag: "ConflictError", kind: "cancelled", message: "Input cancelled" } },
+    { label: "selection conflict", error: { _tag: "ConflictError", message: "Selection changed" } },
+    { label: "invalid input", error: { _tag: "BadRequestError", message: "Invalid input" } },
+  ])("does not retry a $label and gives an explicit resend a new identity", async ({ error }) => {
+    const state = createMemoryComposerState({ prompt: "keep this question" }).capture()
+    const attempts: string[] = []
+    const first = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<void>()
+    const notifications = [first, second]
+    const target = session({
+      calls: [],
+      prompt: async (value) => {
+        attempts.push(value.id ?? "")
+        throw error
+      },
+    })
+    const submission = submitInput(active(state, target), {
+      missingSelection() {},
+      unqueueable() {},
+      failed: () => notifications.shift()?.resolve(),
+    })
+
+    await submission.submit(new Event("submit"))
+    await first.promise
+    expect(attempts).toHaveLength(1)
+    expect(state.current()).toMatchObject([{ content: "keep this question" }])
+    expect(state.retry.current()).toBeUndefined()
+
+    await submission.submit(new Event("submit"))
+    await second.promise
+    expect(attempts).toHaveLength(2)
+    expect(new Set(attempts).size).toBe(2)
   })
 
   test("restores first-prompt comments into the promoted Session", async () => {
@@ -473,7 +651,7 @@ describe("Composer submission", () => {
       },
       prompt: async (value) => {
         attempts.push(value.id ?? "")
-        throw new Error("response lost")
+        throw new ClientError("Transport", { detail: "response lost" })
       },
     })
 

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { InputRenderable, TextareaRenderable } from "@opentui/core"
-import type { FormFields, LocationRef } from "@omnixa/client"
+import type { FormFields, IntegrationConnectKeyInput, LocationRef } from "@omnixa/client"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { onMount } from "solid-js"
@@ -12,7 +12,7 @@ import { Keymap } from "../../../src/context/keymap"
 import { LocationProvider, useLocation } from "../../../src/context/location"
 import { ThemeProvider } from "../../../src/context/theme"
 import { DialogProvider, useDialog } from "../../../src/ui/dialog"
-import { ToastProvider } from "../../../src/ui/toast"
+import { Toast, ToastProvider } from "../../../src/ui/toast"
 import { emptyThemeSource } from "../../fixture/fixture"
 import { createApi, createEventStream, createFetch, json } from "../../fixture/tui-client"
 import { TestTuiContexts } from "../../fixture/tui-environment"
@@ -66,9 +66,32 @@ test("skips hidden authentication fields and sends their defaults", async () => 
       {
         method: "POST",
         path: "/api/integration/openai/connect/key",
-        body: { key: "test-key", answer: { server: "https://example.com/console" } },
+        body: { submissionID: expect.any(String), key: "test-key", answer: { server: "https://example.com/console" } },
       },
     ])
+  } finally {
+    fixture.app.renderer.destroy()
+  }
+})
+
+test("reuses a Key submission identity after an unconfirmed response", async () => {
+  const submitted: Array<Omit<IntegrationConnectKeyInput, "integrationID" | "location">> = []
+  const fixture = await renderIntegration(undefined, undefined, (body) => {
+    submitted.push(body)
+    if (submitted.length !== 1) return undefined
+    return new Response("{", { headers: { "content-type": "application/json" } })
+  })
+  try {
+    fixture.app.mockInput.pressEnter()
+    await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof TextareaRenderable)
+    await fixture.app.mockInput.typeText("test-key")
+    fixture.app.mockInput.pressEnter()
+    await fixture.app.waitForFrame((frame) => frame.includes("MalformedResponse"))
+    fixture.app.mockInput.pressEnter()
+    await fixture.app.waitForFrame((frame) => frame.includes("Connected"))
+    expect(submitted).toHaveLength(2)
+    expect(submitted[0].submissionID).toBeTruthy()
+    expect(submitted[1]).toEqual(submitted[0])
   } finally {
     fixture.app.renderer.destroy()
   }
@@ -247,7 +270,11 @@ test("uses the active location for integration data without scoping credential r
   }
 })
 
-async function renderIntegration(activeLocation?: LocationRef, form?: FormFields) {
+async function renderIntegration(
+  activeLocation?: LocationRef,
+  form?: FormFields,
+  keyResponse?: (input: Omit<IntegrationConnectKeyInput, "integrationID" | "location">) => Response | undefined,
+) {
   const events = createEventStream()
   const requests: Array<{ method: string; path: string; body?: unknown }> = []
   const locations: LocationRef[] = []
@@ -285,8 +312,19 @@ async function renderIntegration(activeLocation?: LocationRef, form?: FormFields
     }
 
     if (request.method === "POST" && url.pathname === "/api/integration/openai/connect/key") {
-      requests.push({ method: request.method, path: url.pathname, body: await request.json() })
-      return new Response(null, { status: 204 })
+      const body: Omit<IntegrationConnectKeyInput, "integrationID" | "location"> = await request.json()
+      requests.push({ method: request.method, path: url.pathname, body })
+      return (
+        keyResponse?.(body) ??
+        json({
+          location,
+          data: {
+            submissionID: body.submissionID,
+            connection: { type: "credential", id: "cred_added" },
+            stage: "complete",
+          },
+        })
+      )
     }
 
     if (url.pathname === "/api/model") {
@@ -366,6 +404,7 @@ async function renderIntegration(activeLocation?: LocationRef, form?: FormFields
                 <DataProvider directory={process.cwd()}>
                   <LocationProvider>
                     <ThemeProvider mode="dark" source={emptyThemeSource}>
+                      <Toast />
                       <DialogProvider>
                         <Probe />
                       </DialogProvider>

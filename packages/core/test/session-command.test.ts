@@ -11,6 +11,7 @@ import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import type { FileSystem } from "@omnixa/core/filesystem"
 import { Image } from "@omnixa/core/image"
 import { Location } from "@omnixa/core/location"
+import { Model } from "@omnixa/core/model"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import type { LocationServices } from "@omnixa/core/location-services"
 import { Plugin } from "@omnixa/core/plugin"
@@ -45,9 +46,17 @@ const locations = makeGlobalNode({
           Layer.mergeAll(
             Layer.succeed(Command.Service, commands),
             Layer.mock(Plugin.Service, { awaitActivation: Effect.void }),
-            LayerNode.compile(LayerNode.group([Agent.node, PluginHooks.node, Image.node, Skill.node, Config.node]), {
-              replacements: [Config.node.replace(Config.testLayer())],
-            }),
+            LayerNode.compile(
+              LayerNode.group([Agent.node, PluginHooks.node, Image.node, Skill.node, Config.node, Model.node]),
+              {
+                replacements: [
+                  Config.node.replace(Config.testLayer()),
+                  Model.node.replace(
+                    Layer.mock(Model.Service, { revision: () => 0, selection: () => Effect.succeed(undefined) }),
+                  ),
+                ],
+              },
+            ),
           ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
       )
     }),

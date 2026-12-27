@@ -356,8 +356,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "Muss mit http:// oder https:// beginnen",
   "provider.custom.error.required": "Erforderlich",
   "provider.custom.error.duplicate": "Duplikat",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} getrennt",
-  "provider.disconnect.toast.disconnected.description": "Die {{provider}}-Modelle sind nicht mehr verfügbar.",
   "model.tag.free": "Kostenlos",
   "model.tag.latest": "Neueste",
   "model.provider.anthropic": "Anthropic",
@@ -663,8 +661,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Prompt",
   "settings.providers.title": "Anbieter",
   "settings.providers.description": "Anbietereinstellungen können hier konfiguriert werden.",
-  "settings.providers.section.connected": "Verbundene Anbieter",
-  "settings.providers.connected.empty": "Keine verbundenen Anbieter",
   "settings.providers.section.popular": "Beliebte Anbieter",
   "settings.providers.tag.environment": "Umgebung",
   "settings.providers.tag.config": "Konfiguration",
@@ -816,9 +812,6 @@ export const dict = {
   "desktop.picker.error.sizeLimit": "Die ausgewählten Anhänge überschreiten das Limit von {{limit}} MB",
   "command.logs.export": "Protokolle exportieren",
 
-  "provider.disconnect.toast.noCredentials.description":
-    "Für {{provider}} wurden keine entfernbaren Anmeldeinformationen gefunden.",
-  "provider.disconnect.toast.failed.description": "{{provider}} konnte nicht getrennt werden.",
   "toast.migration.failed.title": "Die Datenmigration ist fehlgeschlagen",
   "command.session.background": "In den Hintergrund wechseln",
   "settings.tab.preferences": "Präferenzen",

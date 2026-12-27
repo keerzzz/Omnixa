@@ -405,6 +405,7 @@ export default Plugin.define({
         await ctx.storage.set(storageKey, accounts)
         await ctx.integration.connect.key({
           integrationID,
+          submissionID: crypto.randomUUID(),
           key: "plugin-managed",
           answer: { accountId: id, location: ctx.location.directory },
           label: input.label,

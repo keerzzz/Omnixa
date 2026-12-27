@@ -1,5 +1,6 @@
 import { type Accessor, createMemo } from "solid-js"
 import { Predicate } from "effect"
+import type { SessionInfo } from "@omnixa/client/promise"
 import { filter, firstBy, flat, groupBy, mapValues, pipe, uniqueBy, values } from "remeda"
 import { createSimpleContext } from "@omnixa/ui/context"
 import { useProviders } from "@/providers/catalog/providers"
@@ -19,8 +20,11 @@ function modelKey(model: ModelKey) {
   return selectionKey(model)
 }
 
-const createModelsController = (directory: Accessor<string | undefined>) => {
-  const providers = useProviders(() => directory())
+const createModelsController = (
+  directory: Accessor<string | undefined>,
+  bindings: Accessor<SessionInfo["modelBindings"]>,
+) => {
+  const providers = useProviders(() => directory(), bindings)
   const models = useGlobal().models
   const store = models.store
   const setStore = models.set
@@ -168,7 +172,15 @@ const createModelsController = (directory: Accessor<string | undefined>) => {
 export const { use: useModels, provider: ModelsProvider } = createSimpleContext({
   name: "Models",
   gate: false,
-  init: (props: { directory?: string | Accessor<string | undefined> } = {}) => {
-    return createModelsController(() => (Predicate.isFunction(props.directory) ? props.directory() : props.directory))
+  init: (
+    props: {
+      directory?: string | Accessor<string | undefined>
+      bindings?: Accessor<SessionInfo["modelBindings"]>
+    } = {},
+  ) => {
+    return createModelsController(
+      () => (Predicate.isFunction(props.directory) ? props.directory() : props.directory),
+      () => props.bindings?.(),
+    )
   },
 })

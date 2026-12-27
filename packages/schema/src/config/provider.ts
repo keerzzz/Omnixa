@@ -103,6 +103,7 @@ export const Adoption = Schema.Struct({
   stage: Schema.Literals(["credential", "connection", "catalog", "complete"]),
   credentialAction: Schema.Literals(["keep", "use", "create"]),
   credentialID: Credential.ID.pipe(optional),
+  credentialInstanceID: Schema.String.pipe(optional),
   credentialLabel: Schema.String.pipe(optional),
   activate: Schema.Boolean,
   addedModelIDs: Schema.Array(ID),
@@ -116,6 +117,16 @@ export const DelegatedModel = Schema.Struct({
 }).annotate({ identifier: "Config.DelegatedModel" })
 export type DelegatedModel = typeof DelegatedModel.Type
 
+/** Authored differences for one access choice. Missing members retain the legacy catalog. */
+export interface Connection extends Schema.Schema.Type<typeof Connection> {}
+export const Connection = Schema.Struct({
+  modelsMode: Schema.Literals(["inherit", "explicit"]).pipe(optional),
+  models: Schema.Record(Schema.String, Model).pipe(optional),
+  disabled: Schema.Boolean.pipe(optional),
+  discovery: ModelSource.Discovery.pipe(optional),
+  adoption: Adoption.pipe(optional),
+}).annotate({ identifier: "Config.Provider.Connection" })
+
 export class Info extends Schema.Class<Info>("Config.Provider")({
   canonical: Provider.ID.pipe(optional),
   name: Schema.String.pipe(optional),
@@ -126,6 +137,8 @@ export class Info extends Schema.Class<Info>("Config.Provider")({
   discovery: ModelSource.Discovery.pipe(optional),
   ...Overlays,
   models: Schema.Record(Schema.String, Model).pipe(optional),
+  /** Keys use credential:<id> or env:<name>, matching the existing connection identity. */
+  connections: Schema.Record(Schema.String, Connection).pipe(optional),
 }) {}
 
 /** Claude appends /v1/messages; Omnixa appends /messages to the authored base URL. */

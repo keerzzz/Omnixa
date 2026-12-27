@@ -31,7 +31,7 @@ import { AbsolutePath } from "@omnixa/schema/schema"
 import { Context, DateTime, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { withEnv } from "../../core/test/fixture/env"
-import { createLegacySession } from "../../core/test/fixture/models"
+import { createLegacySession, useTestModels } from "../../core/test/fixture/models"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { awaitWithTimeout, it } from "../../core/test/lib/effect"
 import type { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -549,6 +549,7 @@ it.live(
         if (!parent) return yield* Effect.die(new Error("Parent missing"))
         const locations = Context.get(test.context, LocationServiceMap.Service)
         yield* Plugin.awaitActivation.pipe(Effect.provide(locations.get(parent.location)))
+        yield* useTestModels(model.id).pipe(Effect.provide(locations.get(parent.location)))
         const worker = Agent.ID.make("general")
         yield* Agent.Service.use((agents) =>
           agents.transform((editor) =>

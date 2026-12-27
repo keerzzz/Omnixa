@@ -885,6 +885,262 @@ test("shows thinking on hover or a non-default selection while preserving keyboa
   await expect(control).toHaveCSS("opacity", "0")
 })
 
+test("an inline image draft stays intact when its connection loses vision while another connection can send", async ({
+  page,
+}) => {
+  const accountA = { type: "credential", id: "vision-a" } as const
+  const accountB = { type: "credential", id: "vision-b" } as const
+  const state = { vision: true }
+  const prompts: { sessionID: string; body: unknown }[] = []
+  const catalog = (vision: boolean) =>
+    provider({
+      id: "shared",
+      name: vision ? "Vision" : "Text only",
+      capabilities: { input: vision ? ["text", "image"] : ["text"], output: ["text"], tools: true },
+    })
+  const workspace = await openSession(page, {
+    name: "ImageConnection",
+    sessions: [accountA, accountB].map((connection) => ({
+      id: "ses_" + connection.id,
+      title: connection.id,
+      model: { id: "shared", providerID: "omnixa", connection },
+      modelBindings: { omnixa: connection },
+      selectionRevision: 1,
+    })),
+    provider: catalog(true),
+    modelCatalog: (scope) =>
+      catalog(state.vision || (scope.connection.type === "credential" && scope.connection.id === accountB.id)),
+    onPrompt: (input) => void prompts.push(input),
+  })
+  const composer = page.locator('[data-component="composer"]')
+  const model = composer.locator('[data-action="composer-model"]')
+  const picture = composer.getByRole("img", { name: "draft.png" })
+  const attach = async () => {
+    await expect(model).toHaveText("Vision")
+    await workspace.editor.fill("Inspect this picture")
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "draft.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    })
+    await expect(picture).toBeVisible()
+  }
+  await attach()
+  state.vision = false
+  await workspace.push([
+    {
+      id: "evt_vision_removed",
+      type: "model.updated",
+      created: T0 + 1,
+      location: { directory: workspace.directory },
+      data: {},
+    },
+  ])
+  await expect(model).toHaveText("Text only")
+  await workspace.editor.press("Enter")
+  await expect(
+    page.getByText(
+      "This model cannot read images on the current connection. Choose a model that supports images or remove the image.",
+    ),
+  ).toBeVisible()
+  await expect(workspace.editor).toHaveText("Inspect this picture")
+  await expect(picture).toBeVisible()
+  expect(prompts).toEqual([])
+  await page.goto(sessionHref("ses_vision-b"))
+  await expectSessionTitle(page, accountB.id)
+  await attach()
+  await workspace.editor.press("Enter")
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(prompts[0]).toMatchObject({
+    sessionID: "ses_vision-b",
+    body: {
+      selection: { model: { id: "shared", providerID: "omnixa", connection: accountB } },
+      files: [{ name: "draft.png", uri: expect.stringMatching(/^data:image\/png;base64,/) }],
+    },
+  })
+  await page.goto(sessionHref("ses_vision-a"))
+  await expectSessionTitle(page, accountA.id)
+  await expect(workspace.editor).toHaveText("Inspect this picture")
+  await expect(picture).toBeVisible()
+  expect(prompts).toHaveLength(1)
+})
+
+test("a deleted final thinking level offers automatic recovery without changing the draft or account", async ({
+  page,
+}) => {
+  const accountA = { type: "credential", id: "thinking-account-a" } as const
+  const accountB = { type: "credential", id: "thinking-account-b" } as const
+  const state: { levels: Record<string, unknown> } = { levels: { high: {} } }
+  const prompts: { sessionID: string; body: unknown }[] = []
+  const modelWrites: string[] = []
+  const uploads: string[] = []
+  const discoveryReads: unknown[] = []
+  const target = {
+    scope: "project",
+    path: "/home/deleted-thinking/omnixa.jsonc",
+    digest: "thinking-revision",
+    preferred: true,
+    writable: true,
+  } as const
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/model")) modelWrites.push(request.url())
+  })
+  const workspace = await openSession(page, {
+    name: "DeletedThinkingLevel",
+    provider: provider({
+      id: "thinking-model",
+      name: "Thinking Model",
+      variants: { high: {} },
+      capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+    }),
+    modelCatalog: (scope) =>
+      provider({
+        id: "thinking-model",
+        name: "Thinking Model",
+        variants:
+          scope.connection.type === "credential" && scope.connection.id === accountA.id ? state.levels : { high: {} },
+        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+      }),
+    providerDefinitions: {
+      targets: [target],
+      definitions: [
+        {
+          providerID: "omnixa",
+          source: { scope: "project", path: target.path },
+          target,
+          definition: {
+            models: { "thinking-model": { name: "Unrelated shared model" } },
+            connections: {
+              "credential:thinking-account-a": {
+                modelsMode: "explicit",
+                models: { "thinking-model": { name: "Account A thinking", variants: [], variantsMode: "replace" } },
+              },
+              "credential:thinking-account-b": {
+                modelsMode: "explicit",
+                models: { "thinking-model": { name: "Account B thinking", variants: [{ id: "high", settings: {} }] } },
+              },
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [
+            { ...accountA, label: "Thinking account A", method: "key", active: false },
+            { ...accountB, label: "Thinking account B", method: "key", active: true },
+          ],
+          activeConnection: { ...accountB, label: "Thinking account B", method: "key", active: true },
+        },
+      ],
+    },
+    providerDiscovery: (input) => {
+      discoveryReads.push(input.connection)
+      return {
+        status: { providerID: "omnixa", phase: "idle", cachePersisted: false, generation: 0 },
+        candidates: [],
+        managed: [],
+      }
+    },
+    sessions: [
+      {
+        id: "ses_deleted_thinking_a",
+        title: "Thinking account A",
+        model: { id: "thinking-model", providerID: "omnixa", variant: "high", connection: accountA },
+        modelBindings: { omnixa: accountA },
+        selectionRevision: 2,
+      },
+      {
+        id: "ses_deleted_thinking_b",
+        title: "Thinking account B",
+        model: { id: "thinking-model", providerID: "omnixa", variant: "high", connection: accountB },
+        modelBindings: { omnixa: accountB },
+        selectionRevision: 2,
+      },
+    ],
+    onPrompt: (prompt) => void prompts.push(prompt),
+    onFileWrite: ({ path }) => void uploads.push(path),
+  })
+  const composer = page.locator('[data-component="composer"]')
+  const editor = workspace.editor
+  await expect(composer.getByRole("button", { name: "Choose model variant", exact: true })).toHaveText("high")
+  await editor.fill("Keep this unfinished question")
+  await expect(editor).toHaveText("Keep this unfinished question")
+  await page.locator('input[type="file"]').setInputFiles([
+    {
+      name: "level.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE/QAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    },
+    { name: "level.txt", mimeType: "text/plain", buffer: Buffer.from("preserve this file") },
+  ])
+  const attachments = composer.locator('[data-component="composer-attachments"]')
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect.poll(() => uploads.length).toBe(1)
+  state.levels = {}
+  await workspace.push([
+    {
+      id: "evt_deleted_thinking_level",
+      type: "model.updated",
+      created: T0 + 1,
+      location: { directory: workspace.directory },
+      data: {},
+    },
+  ])
+  const warning = page
+    .getByRole("alert")
+    .filter({ hasText: "The selected thinking level “high” is no longer available." })
+  await expect(warning).toBeVisible()
+  await expect(composer.getByRole("button", { name: "Choose model variant", exact: true })).toHaveCount(0)
+  await expect(composer.locator('[data-action="composer-submit"]')).toBeDisabled()
+  await editor.press("Enter")
+  await expect(editor).toHaveText("Keep this unfinished question")
+  expect(prompts).toEqual([])
+  await warning.getByRole("button", { name: "Manage model", exact: true }).click()
+  const management = page.getByRole("dialog", { name: "Edit Thinking Model", exact: true })
+  await expect(management.getByLabel("Name", { exact: true })).toHaveValue("Account A thinking")
+  await expect(management).toContainText("Thinking account A")
+  await expect.poll(() => discoveryReads).toContainEqual(accountA)
+  await management.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(editor).toHaveText("Keep this unfinished question")
+  await warning.getByRole("button", { name: "Use automatic", exact: true }).click()
+  await expect(warning).toHaveCount(0)
+  await expect(editor).toHaveText("Keep this unfinished question")
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(composer.getByRole("img", { name: "level.png" })).toBeVisible()
+  await expect(attachments).toContainText("level.txt")
+  expect(prompts).toEqual([])
+  expect(modelWrites).toEqual([])
+  await page.goto(sessionHref("ses_deleted_thinking_b"))
+  await expectSessionTitle(page, "Thinking account B")
+  await expect(composer.getByRole("button", { name: "Choose model variant", exact: true })).toHaveText("high")
+  await page.goto(sessionHref("ses_deleted_thinking_a"))
+  await expectSessionTitle(page, "Thinking account A")
+  await expect(editor).toHaveText("Keep this unfinished question")
+  await expect(warning).toHaveCount(0)
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(composer.locator('[data-action="composer-submit"]')).toBeEnabled()
+  await editor.press("Enter")
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(prompts[0]).toEqual({
+    sessionID: "ses_deleted_thinking_a",
+    body: expect.objectContaining({
+      selection: expect.objectContaining({
+        model: { id: "thinking-model", providerID: "omnixa", connection: accountA },
+      }),
+      files: [expect.objectContaining({ name: "level.png" })],
+      metadata: expect.objectContaining({
+        displayText: "Keep this unfinished question",
+        attachments: [expect.objectContaining({ name: "level.txt" })],
+      }),
+    }),
+  })
+  expect(modelWrites).toEqual([])
+})
+
 /**
  * A side chat selects its own model through the host's real chooser. The main session and the side chat start on
  * different models, so a control that reached a window-level command, or a chooser bound to the wrong selection,

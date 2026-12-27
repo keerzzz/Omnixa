@@ -65,6 +65,9 @@ export interface Input {
   readonly sessionID: SessionSchema.ID
   readonly assistantMessageID: SessionMessage.ID
   readonly resultAnchorInputID?: SessionMessage.ID
+  readonly logicalStepID?: SessionMessage.ID
+  readonly step?: number
+  readonly selectionRevision?: number
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
   readonly selection?: Model.Selection
@@ -158,8 +161,19 @@ export const make = Effect.gen(function* () {
         model: input.model.ref,
         apiModelID: input.prepared.request.model.id,
         connection: input.model.connection,
+        connectionAlias: input.model.connectionAlias,
+        sourceRevision: input.model.sourceRevision,
+        selectionRevision: input.selectionRevision,
+        step: input.step,
+        logicalStepID: input.logicalStepID,
+        resultAnchorInputID: input.resultAnchorInputID,
         preparedDeployment: SessionProviderContext.provenance(
-          { model: input.prepared.request.model, ref: input.model.ref, connection: input.model.connection },
+          {
+            model: input.prepared.request.model,
+            ref: input.model.ref,
+            connection: input.model.connection,
+            sourceRevision: input.model.sourceRevision,
+          },
           undefined,
           input.prepared.request,
         ),

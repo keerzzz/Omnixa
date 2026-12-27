@@ -20,6 +20,7 @@ import { createStore, unwrap } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
+import { connectionRefKey } from "@/providers/models/key"
 import { useModels } from "@/providers/models/models"
 import { matchesModelSearch } from "@/providers/models/search"
 import { useIntegrations } from "@/providers/catalog/integrations"
@@ -30,7 +31,6 @@ import {
   activeConnectionRef,
   clampWeightSlider,
   computeWeightShares,
-  connectionRefKey,
   effectiveDefaultGroup,
   hasMissingQuotaObservations,
   isQuotaStrategy,
@@ -710,12 +710,12 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
               )
 
               const choices = () => {
-                const selected = member.connections?.map((connection) => connectionKey(connection.ref)) ?? []
+                const selected = member.connections?.map((connection) => connectionRefKey(connection.ref)) ?? []
 
                 return [
                   ...selected,
                   ...connections(member)
-                    .map(connectionKey)
+                    .map(connectionRefKey)
                     .filter((key) => !selected.includes(key)),
                 ]
               }
@@ -949,10 +949,10 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                       <For each={choices()}>
                         {(key) => {
                           const configured = () =>
-                            member.connections?.find((connection) => connectionKey(connection.ref) === key)
+                            member.connections?.find((connection) => connectionRefKey(connection.ref) === key)
 
                           const known = () =>
-                            connections(member).find((connection) => connectionKey(connection) === key)
+                            connections(member).find((connection) => connectionRefKey(connection) === key)
 
                           const label = () => {
                             const connection = known() ?? configured()?.ref
@@ -968,7 +968,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                                 onChange={(checked) => {
                                   if (!checked) {
                                     setState("members", index(), "connections", (selected) =>
-                                      selected?.filter((connection) => connectionKey(connection.ref) !== key),
+                                      selected?.filter((connection) => connectionRefKey(connection.ref) !== key),
                                     )
                                     setState({ saved: false, result: undefined, error: "" })
 
@@ -1009,7 +1009,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                                   const connectionShare = () => {
                                     const position =
                                       member.connections?.findIndex(
-                                        (connection) => connectionKey(connection.ref) === key,
+                                        (connection) => connectionRefKey(connection.ref) === key,
                                       ) ?? -1
                                     return position >= 0 ? connectionWeightShares()[position] : undefined
                                   }
@@ -1046,7 +1046,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                                               "members",
                                               index(),
                                               "connections",
-                                              (connection) => connectionKey(connection.ref) === key,
+                                              (connection) => connectionRefKey(connection.ref) === key,
                                               "weight",
                                               weight,
                                             )
@@ -1072,7 +1072,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                                             "members",
                                             index(),
                                             "connections",
-                                            (connection) => connectionKey(connection.ref) === key,
+                                            (connection) => connectionRefKey(connection.ref) === key,
                                             "weight",
                                             event.currentTarget.valueAsNumber,
                                           )
@@ -1108,18 +1108,18 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                         each={
                           member.connections === undefined
                             ? ["active"]
-                            : member.connections.map((connection) => connectionKey(connection.ref))
+                            : member.connections.map((connection) => connectionRefKey(connection.ref))
                         }
                       >
                         {(key) => {
                           const ref = () =>
-                            member.connections?.find((connection) => connectionKey(connection.ref) === key)?.ref
+                            member.connections?.find((connection) => connectionRefKey(connection.ref) === key)?.ref
 
                           const label = () => {
                             if (key === "active") return language.t("model.group.connection.current")
 
                             const connection =
-                              connections(member).find((connection) => connectionKey(connection) === key) ?? ref()
+                              connections(member).find((connection) => connectionRefKey(connection) === key) ?? ref()
 
                             return connection ? connectionLabel(connection) : key
                           }
@@ -1375,10 +1375,6 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
       </div>
     </form>
   )
-}
-
-function connectionKey(connection: ModelSourceConnectionRef) {
-  return connectionRefKey(connection)
 }
 
 function connectionLabel(connection: ConnectionInfo | ModelSourceConnectionRef) {

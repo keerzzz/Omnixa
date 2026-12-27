@@ -207,13 +207,7 @@ const assistant = (
   target?: SessionProviderContext.Provenance,
 ) => {
   const sameProvider = String(message.model.providerID) === String(model.providerID)
-  const attempt =
-    message.origin?.kind === "step"
-      ? message.attempts?.findLast(
-          (attempt) =>
-            attempt.terminal?.outputStarted || attempt.observations.some((observation) => observation.outputStarted),
-        )
-      : undefined
+  const attempt = adoptedAttempt(message)
   const source = attempt?.observations.findLast((observation) => observation.deployment !== undefined)?.deployment
   const replayable = source !== undefined && SessionProviderContext.compatible(source, target)
   const reuseProviderMetadata = replayable && message.error === undefined
@@ -299,17 +293,21 @@ const variantEffort = (variant: Model.VariantID | undefined) => {
   return EFFORT_VARIANTS.has(variant) ? { effort: variant } : undefined
 }
 
-const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref): Message[] => {
-  const previous = message.previous
-  if (previous === undefined) return []
-  if (Model.Selection.isGroup(message.model) || Model.Selection.isGroup(previous)) return []
-  const same = (ref: Model.Ref) => ref.providerID === model.providerID && ref.id === model.id
-  if (!same(message.model) || !same(previous)) return []
-  const to = variantEffort(message.model.variant)
+const effortChanged = (previous: Model.Ref, model: Model.Ref): Message[] => {
+  const to = variantEffort(model.variant)
   const from = variantEffort(previous.variant)
   if (to === undefined || from === undefined) return []
+  if (to.effort === from.effort) return []
   return [Message.effort({ effort: to.effort, previous: from.effort })]
 }
+
+const adoptedAttempt = (message: SessionMessage.Assistant) =>
+  message.origin?.kind === "step"
+    ? message.attempts?.findLast(
+        (attempt) =>
+          attempt.terminal?.outputStarted || attempt.observations.some((observation) => observation.outputStarted),
+      )
+    : undefined
 
 function toLLMMessage(
   message: SessionMessage.Info,
@@ -322,7 +320,7 @@ function toLLMMessage(
     case "idle":
       return []
     case "model-switched":
-      return modelSwitched(message, model)
+      return []
     case "location-switched":
       return [
         Message.make({
@@ -335,6 +333,7 @@ function toLLMMessage(
     case "user":
       const content = [
         ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [Message.text(skill.text)])),
+        ...(message.context ?? []).map(Message.text),
         ...(message.text === "" ? [] : [Message.text(message.text)]),
         ...renderWorkWorkflowRequest(message.metadata),
         ...userAttachmentContent(message.files ?? []),
@@ -411,4 +410,40 @@ export const toLLMMessages = (
   model: Model.Ref,
   providerMetadataKey: string = model.providerID,
   target?: SessionProviderContext.Provenance,
-) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey, target))
+  effortVariants: readonly Model.VariantID[] = [],
+) => {
+  const adopted = messages.flatMap((message) =>
+    message.type === "assistant" && message.content.length > 0
+      ? [{ id: message.id, attempt: adoptedAttempt(message) }]
+      : [],
+  )
+  const compatible =
+    target?.sourceRevision !== undefined &&
+    model.variant !== undefined &&
+    effortVariants.includes(model.variant) &&
+    adopted.length > 0 &&
+    adopted.every(({ attempt }) => {
+      if (!attempt) return false
+      const observed = attempt.observations.findLast((observation) => observation.deployment !== undefined)?.deployment
+      return (
+        attempt.sourceRevision === target.sourceRevision &&
+        attempt.model.variant !== undefined &&
+        effortVariants.includes(attempt.model.variant) &&
+        observed !== undefined &&
+        !attempt.observations.some((observation) => observation.requestBodyModified) &&
+        SessionProviderContext.compatible(observed, target)
+      )
+    })
+  const initial = adopted[0]?.attempt?.model
+  if (!compatible || !initial)
+    return messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey, target))
+  const refs = new Map(adopted.flatMap(({ id, attempt }) => (attempt ? [[id, attempt.model] as const] : [])))
+  const state = { previous: initial }
+  const result = messages.flatMap((message) => {
+    const current = refs.get(message.id)
+    const updates = current ? effortChanged(state.previous, current) : []
+    if (current) state.previous = current
+    return [...updates, ...toLLMMessage(message, model, providerMetadataKey, target)]
+  })
+  return [...result, ...effortChanged(state.previous, model)]
+}

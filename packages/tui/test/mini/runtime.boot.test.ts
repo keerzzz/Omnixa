@@ -115,4 +115,33 @@ describe("run runtime boot", () => {
       },
     })
   })
+
+  test.each([false, true])(
+    "keeps a bound model catalog separate from the default account (failure %s)",
+    async (failure) => {
+      const sdk = Omnixa.make({ baseUrl: "https://omnixa.test" })
+      const location = { directory: "/workspace", project: { id: "proj_1", directory: "/workspace" } }
+      const connection = { type: "credential" as const, id: "cred_b" }
+      spyOn(sdk.provider, "list").mockResolvedValue({ location, data: [catalogProvider("openai", "OpenAI")] })
+      const listed = spyOn(sdk.model, "list").mockImplementation(async (input) => {
+        if (input?.scope && failure) throw new Error("B is unavailable")
+        return {
+          location,
+          data: [
+            catalogModel({
+              id: input?.scope ? "b-only" : "a-only",
+              providerID: "openai",
+              variants: input?.scope ? ["low", "high"] : ["low"],
+            }),
+          ],
+        }
+      })
+      const result = await resolveModelInfo(sdk, { directory: "/workspace" }, undefined, { openai: connection })
+      expect(result.providers.flatMap((provider) => Object.keys(provider.models))).toEqual(failure ? [] : ["b-only"])
+      expect(listed.mock.calls.map(([input]) => input)).toContainEqual({
+        location: { directory: "/workspace" },
+        scope: { providerID: "openai", connection },
+      })
+    },
+  )
 })

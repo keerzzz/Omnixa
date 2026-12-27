@@ -1,6 +1,7 @@
 export * as SessionErrors from "./error.js"
 
 import { Schema } from "effect"
+import { isDeepStrictEqual } from "node:util"
 import { Agent } from "@omnixa/schema/agent"
 import { Skill } from "@omnixa/schema/skill"
 import { SessionMessage } from "./message.js"
@@ -21,7 +22,8 @@ export function sameModel(left: Model.Selection | undefined, right: Model.Select
   return (
     left.id === right.id &&
     left.providerID === right.providerID &&
-    (left.variant ?? "default") === (right.variant ?? "default")
+    (left.variant ?? "default") === (right.variant ?? "default") &&
+    isDeepStrictEqual(left.connection, right.connection)
   )
 }
 
@@ -100,6 +102,7 @@ export class StepFailedError extends Schema.TaggedError<StepFailedError>()("Sess
 export class PromptConflictError extends Schema.TaggedError<PromptConflictError>()("Session.PromptConflictError", {
   sessionID: SessionSchema.ID,
   messageID: SessionMessage.ID,
+  reason: Schema.optional(Schema.Literals(["cancelled", "selection_changed", "source_changed", "steer_incompatible"])),
 }) {}
 
 export class SyntheticConflictError extends Schema.TaggedError<SyntheticConflictError>()(
@@ -130,6 +133,9 @@ export class BusyError extends Schema.TaggedError<BusyError>()("Session.BusyErro
 export class InboxConflictError extends Schema.TaggedError<InboxConflictError>()("Session.InboxConflictError", {
   sessionID: SessionSchema.ID,
   inboxID: SessionMessage.ID,
+  reason: Schema.optional(
+    Schema.Literals(["cancelled", "delivered", "selection_changed", "source_changed", "steer_incompatible"]),
+  ),
 }) {}
 
 export class SkillNotFoundError extends Schema.TaggedError<SkillNotFoundError>()("Session.SkillNotFoundError", {

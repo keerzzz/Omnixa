@@ -70,6 +70,7 @@ const setup = (
     prefix: "omnixa-prompt-http-",
     assetDirectory: ".omnixa/prompts",
     model,
+    offlineModel: true,
     files,
     prepare,
   }).pipe(
@@ -87,6 +88,7 @@ it.live(
       Effect.gen(function* () {
         const fixture = yield* setup([], prepareProject)
         const directory = path.join(fixture.directory, "packages/first")
+        yield* fixture.registerOfflineModelAt(directory)
         const body = decodeInput({
           name: " Ｒｅｖｉｅｗ ",
           description: "Keep the literal Prompt in the current Project.",
@@ -566,6 +568,7 @@ it.live(
       Effect.gen(function* () {
         const fixture = yield* setup([], prepareProject)
         const directory = path.join(fixture.directory, "packages/first")
+        yield* fixture.registerOfflineModelAt(directory)
         const session = yield* fixture.sessions.create({
           title: "Selected Prompt owners",
           mode: "chat",
@@ -1197,6 +1200,7 @@ it.live(
           prepareProject,
         )
         const directory = path.join(fixture.directory, "packages/first")
+        yield* fixture.registerOfflineModelAt(directory)
         const locationFile = path.join(directory, ".omnixa/prompts/empty.md")
         const globalFile = path.join(fixture.global.config, "prompts/shared/broken.md")
         yield* Effect.promise(async () => {

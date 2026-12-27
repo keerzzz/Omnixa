@@ -26,7 +26,7 @@ import { SessionTask } from "@omnixa/schema/session-task"
 import { Shell } from "@omnixa/schema/shell"
 import { Hash } from "@omnixa/util/hash"
 import { eq } from "drizzle-orm"
-import { Context, Deferred, Effect, Fiber, Schema, Stream } from "effect"
+import { Context, Deferred, Effect, Fiber, Schema, Stream, Struct } from "effect"
 import { isolatedEnv } from "../../cli/test/fixture/environment"
 import { withEnv } from "../../core/test/fixture/env"
 import { useOfflineCatalog } from "../../core/test/fixture/models"
@@ -145,7 +145,12 @@ const saveProfile = Effect.fnUntraced(function* (
             ),
           ),
         )
-        expect(failed).toEqual(failure.operation)
+        // The coordinator can consume the settled result between the two reads.
+        expect(Struct.omit(failed, ["consumers", "updatedAt"])).toEqual(
+          Struct.omit(failure.operation, ["consumers", "updatedAt"]),
+        )
+        expect(failed.updatedAt).toBeGreaterThanOrEqual(failure.operation.updatedAt)
+        expect(failed.consumers ?? []).toEqual(expect.arrayContaining(failure.operation.consumers ?? []))
         expect(failed.result?.verification?.status).toBe("failed")
         expect(failed.result?.verification?.claims).toHaveLength(1)
         const claim = failed.result?.verification?.claims[0]

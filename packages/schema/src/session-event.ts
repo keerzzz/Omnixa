@@ -36,6 +36,8 @@ import { AssistantContract } from "./assistant-contract.js"
 import { WorkContract } from "./work-contract.js"
 import { WorkPreset } from "./work-preset.js"
 import { ExecutionSource } from "./execution-source.js"
+import { Provider } from "./provider.js"
+import { ModelSource } from "./model-source.js"
 
 export const Source = Schema.Struct({
   start: NonNegativeInt,
@@ -81,6 +83,7 @@ export const Created = Event.durable({
     title: Schema.String.pipe(optional),
     agent: Agent.ID.pipe(optional),
     model: Model.Selection.pipe(optional),
+    modelBindings: Schema.Record(Provider.ID, ModelSource.ConnectionRef).pipe(optional),
     executionSource: ExecutionSource.Selection.pipe(optional),
     /** Server-captured behavior for a frozen composition when it is not carried by the controller. */
     groupBehavior: ModelGroup.BehaviorSnapshot.pipe(optional),
@@ -119,11 +122,21 @@ export const ModelSelected = Event.durable({
     ...Base,
     model: Model.Selection,
     previous: Model.Selection.pipe(optional),
+    apply: Schema.Literals(["future", "current"]).pipe(optional),
+    anchorInputID: SessionMessage.ID.pipe(optional),
+    sourceRevision: Schema.String.pipe(optional),
     /** Server-captured behavior when adopting a Group into a frozen root. */
     groupBehavior: ModelGroup.BehaviorSnapshot.pipe(optional),
   },
 })
 export type ModelSelected = typeof ModelSelected.Type
+
+export const ModelBindingSelected = Event.durable({
+  type: "session.model.binding.selected",
+  ...options,
+  schema: { ...Base, providerID: Provider.ID, connection: ModelSource.ConnectionRef },
+})
+export type ModelBindingSelected = typeof ModelBindingSelected.Type
 
 export const ExecutorSelected = Event.durable({
   type: "session.executor.selected",
@@ -349,6 +362,8 @@ export const InboxDelivered = Event.durable({
   ...options,
   schema: {
     ...InboxRef,
+    /** Actual source adopted for an older input without an admission selection. */
+    selection: Model.Intent.pipe(optional),
     membership: InputMembership.pipe(optional),
     /** New correction observation protocol; absent deliveries retain historical treatment. */
     correctionSourceVersion: Schema.Literal(1).pipe(optional),
@@ -897,6 +912,7 @@ export const Definitions = Event.inventory(
   Created,
   AgentSelected,
   ModelSelected,
+  ModelBindingSelected,
   ExecutorSelected,
   ExecutionSourceSelected,
   NativeBindingRecorded,

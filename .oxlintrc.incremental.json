@@ -1,0 +1,60 @@
+{
+  "extends": ["./.oxlintrc.json"],
+  "ignorePatterns": [
+    "**/node_modules",
+    "**/dist",
+    "**/.build",
+    "**/.sst",
+    "**/*.d.ts",
+    "**/sdk.gen.ts",
+    "packages/sdk/js/src/**/gen/**",
+    "packages/client/src/promise/generated/**",
+    "packages/client/src/effect/generated/**",
+    "packages/client/src/effect/api/**",
+    "docs/review/evidence/**",
+    ".agent/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".continue/**",
+    ".cursor/**",
+    ".gemini/**",
+    ".omnixa/**",
+    ".pi/**",
+    ".roo/**",
+    ".windsurf/**",
+    "script/oxlint/anti-slop/**"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "packages/app/**",
+        "packages/desktop/**",
+        "packages/gui-extensions/**",
+        "packages/ui/**",
+        "packages/session-ui/**",
+        "packages/core/**",
+        "packages/server/**"
+      ],
+      "rules": {
+        "anti-slop/no-chained-type-assertions": "warn",
+        "anti-slop/no-unknown-type-aliases": "warn",
+        "anti-slop/no-widen-then-assert": "warn"
+      }
+    },
+    {
+      "files": [
+        "packages/app/**",
+        "packages/desktop/**",
+        "packages/gui-extensions/**",
+        "packages/session-ui/**",
+        "packages/core/**",
+        "packages/server/**"
+      ],
+      "rules": {
+        "anti-slop-effect/no-manual-effect-error-tag": "warn",
+        "anti-slop-effect/no-service-constructor-imports": "warn"
+      }
+    }
+  ]
+}

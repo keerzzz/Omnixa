@@ -435,7 +435,7 @@ function ResolvedSessionTarget(props: {
   )
 
   return (
-    <ModelsProvider directory={() => current()?.location.directory}>
+    <ModelsProvider directory={() => current()?.location.directory} bindings={() => current()?.modelBindings}>
       <Show when={current()?.location} fallback={<SessionIdentityHeader sessionID={props.target.id} />}>
         {(location) => (
           <LocationProvider directory={location().directory}>

@@ -224,6 +224,7 @@ it.live("uses environment tokens rather than the account identifier and bypasses
         expect(yield* test.integrations.connection.active(integrationID)).toEqual({
           type: "env",
           name: "SNOWFLAKE_CORTEX_TOKEN",
+          identityRevision: expect.any(String),
         })
         expect((yield* test.providers.get(providerID))?.package).toBe("@omnixa/ai/providers/openai-compatible")
         expect(yield* test.hooks.has("aisdk", "sdk", providerID)).toBe(false)

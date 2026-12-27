@@ -30,7 +30,9 @@ function sessionInfo(record: SessionInput) {
   }
 }
 
-async function launch(options: { failCreates?: number; state?: string; log?: TuiInput["log"] } = {}) {
+async function launch(
+  options: { failCreates?: number; pauseFailure?: Promise<void>; state?: string; log?: TuiInput["log"] } = {},
+) {
   const attempts: (string | undefined)[] = []
   const created: SessionInput[] = []
   const prompts: string[] = []
@@ -39,7 +41,7 @@ async function launch(options: { failCreates?: number; state?: string; log?: Tui
     args: { newSessionID: "ses_chosen" },
     state: options.state,
     log: options.log,
-    config: { animations: false, keybinds: { "session.new": "f6" } },
+    config: { animations: false, keybinds: { "session.new": "f6", "prompt.stash.pop": "f7" } },
     fetch: async (url, request) => {
       if (url.pathname === "/api/agent")
         return json({ location, data: [{ id: "build", mode: "all", hidden: false, permissions: [] }] })
@@ -51,6 +53,7 @@ async function launch(options: { failCreates?: number; state?: string; log?: Tui
         attempts.push(record.id)
         if (failures > 0) {
           failures--
+          await options.pauseFailure
           return json({ message: "create failed" }, { status: 500 })
         }
         const canonical = {
@@ -116,6 +119,37 @@ test("a failed first create keeps the launch session ID for the retry", async ()
   setup.mockInput.pressEnter()
   await setup.waitForFrame(() => run.created.length === 1)
   expect(run.attempts).toEqual(["ses_chosen", "ses_chosen"])
+})
+
+test("a failed new Session preserves the original question and a newer draft through remount", async () => {
+  const release = Promise.withResolvers<void>()
+  const run = await launch({ failCreates: 1, pauseFailure: release.promise })
+  await using setup = run.setup
+  try {
+    await setup.ready
+    await setup.waitForFrame((frame) => frame.includes("Demo Model"))
+    await setup.mockInput.typeText("Original failed creation question")
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame(() => run.attempts.length === 1 && setup.renderer.currentFocusedEditor?.plainText === "")
+    await setup.mockInput.typeText("Keep this newer creation draft")
+    release.resolve()
+    await setup.waitForFrame(
+      (frame) =>
+        frame.includes("Creating a session failed") &&
+        setup.renderer.currentFocusedEditor?.plainText === "Keep this newer creation draft",
+    )
+    expect(run.prompts).toEqual([])
+    setup.mockInput.pressKey("F7")
+    await setup.waitForFrame(
+      () => setup.renderer.currentFocusedEditor?.plainText === "Original failed creation question",
+    )
+    setup.mockInput.pressKey("F7")
+    await setup.waitForFrame(() => setup.renderer.currentFocusedEditor?.plainText === "Keep this newer creation draft")
+    expect(run.prompts).toEqual([])
+    expect(run.attempts).toEqual(["ses_chosen"])
+  } finally {
+    release.resolve()
+  }
 })
 
 test("ordinary TUI creates Meta sessions with delegation preferences and consumes the launch ID once", async () => {

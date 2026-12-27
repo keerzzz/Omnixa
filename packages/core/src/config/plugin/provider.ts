@@ -12,6 +12,8 @@ import { Variant } from "../../variant.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 import { ProviderDiscovery } from "../../provider/discovery.js"
 import { Integration } from "../../integration.js"
+import { IntegrationConnection } from "../../integration/connection.js"
+import { ConfigProviderView } from "../provider-view.js"
 
 type SourceDefinition = {
   readonly providerID: string
@@ -53,10 +55,30 @@ export const Plugin = define({
     const sources = {
       defaultModel: undefined as Document["info"]["model"],
       models: new Map<string, Map<ConfigProvider.Info, SourceDefinition>>(),
+      members: new Map<string, Map<string, ReadonlySet<string>>>(),
     }
     yield* ctx.provider.transform((providers) => {
       const next = new Map<ConfigProvider.Info, SourceDefinition>()
-      const configured = configuredProviders(loaded.entries)
+      const shared = configuredProviders(loaded.entries)
+      const merged = new Map<string, ConfigProvider.Info>()
+      for (const [id, item] of shared) merged.set(id, ConfigProviderView.merge(merged.get(id), item))
+      const members = new Map<string, ReadonlySet<string>>()
+      const local = Array.from(merged).flatMap(([id, item]) => {
+        const connection = providers.connection(
+          providers.get(Provider.ID.make(id))?.provider.integrationID ?? Integration.ID.make(id),
+        )
+        const key = IntegrationConnection.key(connection)
+        const definition = key === undefined ? undefined : item.connections?.[key]
+        if (!definition) return []
+        const value = ConfigProviderView.connection(item, connection)
+        if (
+          definition.modelsMode === "explicit" ||
+          (definition.modelsMode !== "inherit" && definition.models !== undefined)
+        )
+          members.set(id, new Set(Object.keys(value.models ?? {})))
+        return [[id, value] as const]
+      })
+      const configured = [...shared, ...local]
       discovery?.setDefaults(
         providers.list().map((record) => record.provider),
         providers.scope,
@@ -64,7 +86,18 @@ export const Plugin = define({
       // An unfinished lower layer also suspends the instance while its credential
       // is changing; a higher layer must not expose that credential prematurely.
       const pending = new Set(
-        configured.filter(([, item]) => item.adoption && item.adoption.phase !== "ready").map(([id]) => id),
+        configured
+          .filter(([id, item]) => {
+            if (item.adoption && item.adoption.phase !== "ready") return true
+            const key = IntegrationConnection.key(
+              providers.connection(
+                providers.get(Provider.ID.make(id))?.provider.integrationID ?? Integration.ID.make(id),
+              ),
+            )
+            const adoption = key === undefined ? undefined : item.connections?.[key]?.adoption
+            return adoption !== undefined && adoption.phase !== "ready"
+          })
+          .map(([id]) => id),
       )
       const disabled = new Map(
         configured.flatMap(([id, item]) => (item.disabled === undefined ? [] : [[id, item.disabled] as const])),
@@ -114,8 +147,12 @@ export const Plugin = define({
         }
         next.set(item, { providerID, models: definitions })
       }
+      for (const [id, allowed] of members)
+        for (const model of providers.get(Provider.ID.make(id))?.models.keys() ?? [])
+          if (!allowed.has(model)) providers.models.remove(Provider.ID.make(id), model)
       sources.defaultModel = Config.latest(loaded.entries, "model")
       sources.models.set(Provider.connectionKey(providers.scope), next)
+      sources.members.set(Provider.connectionKey(providers.scope), members)
     })
 
     // Keep explicit model overrides in their late registration position, after external
@@ -225,6 +262,9 @@ export const Plugin = define({
           }
         }
       }
+      for (const [id, allowed] of sources.members.get(Provider.connectionKey(models.scope)) ?? [])
+        for (const model of models.list(Provider.ID.make(id)))
+          if (!allowed.has(model.id)) models.remove(Provider.ID.make(id), model.id)
     })
   }),
 })

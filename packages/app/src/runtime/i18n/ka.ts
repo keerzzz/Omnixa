@@ -203,8 +203,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "უნდა დაიწყოს http:// ან https://",
   "provider.custom.error.required": "საჭირო",
   "provider.custom.error.duplicate": "დუბლიკატი",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} გათიშულია",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} მოდელები აღარ არის ხელმისაწვდომი.",
   "model.tag.free": "უფასო",
   "model.tag.latest": "უახლესი",
   "model.provider.anthropic": "Anthropic",
@@ -540,8 +538,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "მოთხოვნა",
   "settings.providers.title": "პროვაიდერები",
   "settings.providers.description": "პროვაიდერის პარამეტრების კონფიგურაცია იქნება აქ.",
-  "settings.providers.section.connected": "დაკავშირებული პროვაიდერები",
-  "settings.providers.connected.empty": "დაკავშირებული პროვაიდერები არ არის",
   "settings.providers.connected.environmentDescription": "დაკავშირებულია თქვენი გარემოს ცვლადებიდან",
   "settings.providers.section.popular": "პოპულარული პროვაიდერები",
   "settings.providers.tag.environment": "გარემო",
@@ -645,9 +641,6 @@ export const dict = {
   "workspace.onboarding.title": "სესიების იზოლირება სამუშაო სივრცეებით",
   "workspace.onboarding.description": "თითოეულს საკუთარი checkout აქვს, ამიტომ არაფერი ერევა თქვენს ადგილობრივ საცავში",
   "session.summary.basedOn": "დაფუძნებულია {{branch}} ბრენჩზე",
-  "provider.disconnect.toast.noCredentials.description":
-    "{{provider}}-ისთვის წასაშლელი ავტორიზაციის მონაცემები ვერ მოიძებნა.",
-  "provider.disconnect.toast.failed.description": "{{provider}}-ის გათიშვა ვერ მოხერხდა.",
   "desktop.menu.installCli": "CLI-ის დაყენება...",
   "desktop.cli.installed.title": "CLI დაყენებულია",
   "desktop.cli.installed.message":

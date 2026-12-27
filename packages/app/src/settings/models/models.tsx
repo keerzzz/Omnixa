@@ -4,13 +4,18 @@ import { Button } from "@omnixa/ui/button"
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { Switch } from "@omnixa/ui/switch"
 import { Tooltip } from "@omnixa/ui/tooltip"
-import { type Component, createEffect, For, onCleanup, Show, untrack } from "solid-js"
+import { type Component, createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 
 import { Schema } from "effect"
+import type { ModelSourceConnectionRef } from "@omnixa/client/promise"
 import { Persistence } from "@/runtime/persistence/schema"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useModels } from "@/providers/models/models"
+import { useIntegrations } from "@/providers/catalog/integrations"
+import { connectionRefKey } from "@/providers/models/key"
+import { connectionDefinition } from "@/providers/credentials/definition"
+import { normalizeProviderList } from "@/runtime/server/global-sync/utils"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
 import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
@@ -26,7 +31,10 @@ import { SettingsModelGroups } from "./groups"
 
 import "@/settings/settings.css"
 
-type ModelItem = ReturnType<ReturnType<typeof useModels>["list"]>[number]
+type ModelItem = ReturnType<ReturnType<typeof useModels>["list"]>[number] & {
+  connection?: ModelSourceConnectionRef
+  connectionName?: string
+}
 
 export const ModelProvidersSchema = Schema.Struct({
   collapsed: Persistence.record(Persistence.fallback(Schema.Boolean, () => false)),
@@ -34,12 +42,11 @@ export const ModelProvidersSchema = Schema.Struct({
 
 export const SettingsModels: Component<{
   active?: boolean
-  provider?: string
-  onReveal?: () => void
   onOpenRouting?: () => void
 }> = (props) => {
   const language = useLanguage()
   const models = useModels()
+  const integrations = useIntegrations(() => undefined)
   const serverSdk = useServerSDK()
   const data = useData()
   const dialog = useDialog()
@@ -72,7 +79,7 @@ export const SettingsModels: Component<{
         (definition) =>
           definition.providerID === item.provider.id &&
           definition.target?.writable &&
-          definition.definition.models?.[item.id],
+          connectionDefinition(definition, item.connection ?? definition.activeConnection).definition.models?.[item.id],
       )
 
   const edit = (item: ModelItem) => {
@@ -86,6 +93,7 @@ export const SettingsModels: Component<{
         modelID={item.id}
         modelName={item.name}
         targetPath={definition.target?.path}
+        connection={item.connection ?? definition.activeConnection}
         runtimePackage={item.api.npm}
         defaultLocation
       />
@@ -98,12 +106,59 @@ export const SettingsModels: Component<{
     { collapsed: {} },
   )
 
-  const sections = new Map<string, HTMLElement>()
+  const scopes = createMemo(() =>
+    (data.location.provider.list() ?? []).flatMap((provider) =>
+      (
+        integrations.list().find((item) => item.id === (provider.integrationID ?? provider.id))?.connections ??
+        definitions.list()?.definitions.find((item) => item.providerID === provider.id)?.connections ??
+        []
+      ).map((connection) => ({
+        providerID: provider.id,
+        connection:
+          connection.type === "credential"
+            ? { type: "credential" as const, id: connection.id }
+            : { type: "env" as const, name: connection.name },
+        name: connection.type === "credential" ? connection.label : connection.name,
+      })),
+    ),
+  )
+
+  createEffect(() => {
+    const api = serverSdk.api
+    const selected = scopes()
+    if (serverSdk.connection.status() !== "connected") return
+    untrack(() => {
+      void Promise.all(
+        selected.map((scope) => data.location.model.catalog.sync(scope.providerID, scope.connection)),
+      ).catch((error: unknown) => {
+        if (lifetime.active && api === serverSdk.api)
+          setRead("error", error instanceof Error ? error.message : String(error))
+      })
+    })
+  })
 
   const list = useFilteredList<ModelItem>({
-    items: (_filter) => models.list(),
-    key: (x) => `${x.provider.id}:${x.id}`,
-    filterKeys: ["provider.name", "name", "id"],
+    items: () => [
+      ...models.list().filter((item) => !scopes().some((scope) => scope.providerID === item.provider.id)),
+      ...scopes().flatMap((scope) => {
+        const provider = normalizeProviderList(
+          data.location.provider.list() ?? [],
+          data.location.model.catalog.get(scope.providerID, scope.connection) ?? [],
+        ).all.get(scope.providerID)
+        return provider
+          ? Object.values(provider.models).map((model) => ({
+              ...model,
+              provider,
+              connection: scope.connection,
+              connectionName: scope.name,
+              name: model.name.replace("(latest)", "").trim(),
+              latest: model.name.includes("(latest)"),
+            }))
+          : []
+      }),
+    ],
+    key: (x) => JSON.stringify([x.provider.id, x.id, x.connection && connectionRefKey(x.connection)]),
+    filterKeys: ["provider.name", "name", "id", "connectionName"],
     sortBy: (a, b) => a.name.localeCompare(b.name),
     groupBy: (x) => x.provider.id,
     sortGroupsBy: sortProviderGroups,
@@ -126,7 +181,7 @@ export const SettingsModels: Component<{
                     <span tabIndex={0}>{item.name}</span>
                   </Tooltip>
                 }
-                description={item.api.id}
+                description={[item.api.id, item.connectionName].filter(Boolean).join(" · ")}
               >
                 <div class="flex items-center gap-3">
                   <Show
@@ -163,40 +218,6 @@ export const SettingsModels: Component<{
       </SettingsList>
     )
   }
-
-  createEffect(() => {
-    if (!props.active || !props.provider) return
-    const provider = props.provider
-
-    if (list.filter()) {
-      list.clear()
-
-      return
-    }
-
-    if (!list.grouped.latest.some((group) => group.category === provider)) return
-    const section = sections.get(provider)
-
-    if (!section?.isConnected) return
-
-    // Expand only the path to the target so the saved layout of other providers is kept.
-    setStore("collapsed", provider, false)
-    requestAnimationFrame(() => {
-      const panel = section.closest<HTMLElement>(".settings-panel")
-      const header = panel?.querySelector<HTMLElement>(".settings-tab-header")
-
-      if (panel && header) {
-        panel.scrollTo({
-          top: panel.scrollTop + section.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 24,
-        })
-      } else {
-        section.scrollIntoView({ block: "start" })
-      }
-
-      section.querySelector<HTMLElement>(".settings-models-group-trigger")?.focus({ preventScroll: true })
-      props.onReveal?.()
-    })
-  })
 
   return (
     <>
@@ -249,7 +270,6 @@ export const SettingsModels: Component<{
               expanded={expanded}
               disabled={searching()}
               onExpandedChange={(key, value) => setStore("collapsed", key, !value)}
-              ref={(providerID, element) => sections.set(providerID, element)}
               rows={(items) => <ModelRows items={items} />}
             />
           </Show>

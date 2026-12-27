@@ -2,6 +2,8 @@ import { describe, expect } from "bun:test"
 import { LanguageModel } from "@omnixa/ai"
 import { OpenAIChat } from "@omnixa/ai/protocols"
 import { Composition } from "@omnixa/schema/composition"
+import { Credential } from "@omnixa/schema/credential"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import { Provider } from "@omnixa/schema/provider"
 import { Global } from "@omnixa/util/global"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -96,17 +98,19 @@ const frozenWriter = Agent.Info.make({
 })
 const ownCoder = new Composition.Instruction({ source: `agent:${coderID}`, content: frozenCoder.system ?? "" })
 
-const resolved = (info: Model.Info, variant?: Model.VariantID) =>
+const resolved = (info: Model.Info, variant?: Model.VariantID, connection?: ModelSource.ConnectionRef) =>
   SessionRunnerModel.resolved(LanguageModel.make({ id: info.id, provider: info.providerID, route: OpenAIChat.route }), {
     capabilities: info.capabilities,
     cost: info.cost,
     limit: info.limit,
     variant,
+    connection,
   })
 
 const makeFixture = () => ({
   facts: new Array<McpConnection.Fact>(),
   available: [frozenModel, liveModel, defaultModel],
+  scoped: new Map<string, Model.Info[]>(),
   mcpLoads: 0,
   mcpPermissions: new Array<Permission.Ruleset>(),
   flushes: 0,
@@ -182,17 +186,24 @@ const contextLayer = Layer.unwrap(
           ),
           Model.node.replace(
             Layer.mock(Model.Service, {
+              revision: () => 0,
               selection: () => Effect.undefined,
-              available: () => Effect.sync(() => fixture.available),
-              get: (providerID, id) =>
-                Effect.sync(() => fixture.available.find((info) => info.providerID === providerID && info.id === id)),
+              available: (scope) =>
+                Effect.sync(() => (scope ? (fixture.scoped.get(JSON.stringify(scope)) ?? []) : fixture.available)),
+              get: (providerID, id, connection) =>
+                Effect.sync(() =>
+                  (connection
+                    ? (fixture.scoped.get(JSON.stringify({ providerID, connection })) ?? [])
+                    : fixture.available
+                  ).find((info) => info.providerID === providerID && info.id === id),
+                ),
               small: () => Effect.succeed(undefined),
             }),
           ),
           ModelResolver.node.replace(
             Layer.mock(ModelResolver.Service, {
               resolve: () => Effect.succeed(resolved(defaultModel)),
-              resolveModel: (info, variant) => Effect.succeed(resolved(info, variant)),
+              resolveModel: (info, variant, connection) => Effect.succeed(resolved(info, variant, connection)),
             }),
           ),
           SessionModelTransport.node.replace(
@@ -1287,6 +1298,146 @@ describe("SessionContext custom snapshots", () => {
           Permission.BlockedError,
         )
       }),
+  )
+
+  for (const scopedSDK of [true, false])
+    it.effect(
+      `checks an adopted SDK against its explicit account when that account ${scopedSDK ? "uses" : "does not use"} an SDK`,
+      () =>
+        Effect.gen(function* () {
+          const catalog = yield* setup
+          const fixture = yield* Fixture
+          const context = yield* SessionContext.Service
+          const database = yield* Database.Service
+          const connection = { type: "credential" as const, id: Credential.ID.make("cred_sdk_b") }
+          fixture.available = [
+            {
+              ...frozenModel,
+              package: scopedSDK ? "@omnixa/ai/providers/openai" : "aisdk:file:///fixture-unadopted-sdk.mjs",
+            },
+          ]
+          fixture.scoped.set(JSON.stringify({ providerID: frozenModel.providerID, connection }), [
+            {
+              ...frozenModel,
+              package: scopedSDK ? "aisdk:file:///fixture-unadopted-sdk.mjs" : "@omnixa/ai/providers/openai",
+            },
+          ])
+          yield* attach(
+            new Composition.SnapshotDataV2({
+              ...snapshotData(catalog),
+              adoptionReceipt: {
+                sessionID: rootID,
+                confirmationDigest: CompositionDigest.computeDigest("scoped-sdk-adoption"),
+              },
+            }),
+          )
+          yield* database.db
+            .update(SessionTable)
+            .set({
+              model: {
+                ...frozenCoder.model,
+                ...Model.Ref.make({ providerID: frozenModel.providerID, id: frozenModel.id }),
+                connection,
+              },
+            })
+            .where(eq(SessionTable.id, coderSessionID))
+            .run()
+          const selected = yield* context.select(coderSessionID)
+          if (scopedSDK) {
+            expect(yield* context.resolveModel(selected.session).pipe(Effect.flip)).toMatchObject({
+              reason: "provider_sdk_source_missing",
+            })
+            return
+          }
+          expect((yield* context.resolveModel(selected.session)).ref.id).toBe(frozenModel.id)
+        }),
+    )
+
+  it.effect("rejects an adopted SDK source changed only in the explicitly selected account", () =>
+    Effect.gen(function* () {
+      const catalog = yield* setup
+      const fixture = yield* Fixture
+      const context = yield* SessionContext.Service
+      const database = yield* Database.Service
+      const connection = { type: "credential" as const, id: Credential.ID.make("cred_sdk_b") }
+      fixture.available = [{ ...frozenModel, package: "aisdk:file:///fixture-adopted-sdk.mjs" }]
+      fixture.scoped.set(JSON.stringify({ providerID: frozenModel.providerID, connection }), [
+        { ...frozenModel, package: "aisdk:file:///fixture-changed-sdk.mjs" },
+      ])
+      const digest = CompositionDigest.computeDigest("scoped-sdk-source")
+      yield* attach(
+        new Composition.SnapshotDataV2({
+          ...snapshotData(catalog),
+          adoptionReceipt: { sessionID: rootID, confirmationDigest: digest },
+          sdkSources: [
+            new Composition.SnapshotProviderSDKSource({
+              model: Model.Ref.make({ providerID: frozenModel.providerID, id: frozenModel.id }),
+              package: "file:///fixture-adopted-sdk.mjs",
+              extension: ".mjs",
+              contentDigest: digest,
+              generation: digest,
+            }),
+          ],
+        }),
+      )
+      yield* database.db
+        .update(SessionTable)
+        .set({ model: { providerID: frozenModel.providerID, id: frozenModel.id, connection } })
+        .where(eq(SessionTable.id, coderSessionID))
+        .run()
+      const selected = yield* context.select(coderSessionID)
+      expect(yield* context.resolveModel(selected.session).pipe(Effect.flip)).toMatchObject({
+        reason: "provider_sdk_source_changed",
+      })
+    }),
+  )
+
+  it.effect("keeps an adopted attempt SDK check on its fixed account after the future selection changes", () =>
+    Effect.gen(function* () {
+      const catalog = yield* setup
+      const fixture = yield* Fixture
+      const context = yield* SessionContext.Service
+      const database = yield* Database.Service
+      const a = { type: "credential" as const, id: Credential.ID.make("cred_sdk_attempt_a") }
+      const b = { type: "credential" as const, id: Credential.ID.make("cred_sdk_future_b") }
+      fixture.scoped.set(JSON.stringify({ providerID: frozenModel.providerID, connection: a }), [
+        { ...frozenModel, package: "@omnixa/ai/providers/openai" },
+      ])
+      fixture.scoped.set(JSON.stringify({ providerID: frozenModel.providerID, connection: b }), [
+        { ...frozenModel, package: "aisdk:file:///fixture-unadopted-sdk.mjs" },
+      ])
+      yield* attach(
+        new Composition.SnapshotDataV2({
+          ...snapshotData(catalog),
+          adoptionReceipt: {
+            sessionID: rootID,
+            confirmationDigest: CompositionDigest.computeDigest("fixed-attempt-sdk-adoption"),
+          },
+        }),
+      )
+      yield* database.db
+        .update(SessionTable)
+        .set({ model: { providerID: frozenModel.providerID, id: frozenModel.id, connection: a } })
+        .where(eq(SessionTable.id, coderSessionID))
+        .run()
+      const initial = yield* context.select(coderSessionID)
+      yield* initialize(initial)
+      const first = yield* context.load(initial)
+      expect(first.model.connection).toEqual(a)
+      yield* database.db
+        .update(SessionTable)
+        .set({ model: { providerID: frozenModel.providerID, id: frozenModel.id, connection: b } })
+        .where(eq(SessionTable.id, coderSessionID))
+        .run()
+      const future = yield* context.select(coderSessionID)
+      expect(yield* context.load(future).pipe(Effect.flip)).toMatchObject({
+        reason: "provider_sdk_source_missing",
+      })
+      const retry = yield* context.load(future, undefined, first.model)
+      expect(retry.model.connection).toEqual(a)
+      expect(retry.model.ref).toEqual(first.model.ref)
+      expect(retry.session.model).toEqual(future.session.model)
+    }),
   )
 
   it.effect(

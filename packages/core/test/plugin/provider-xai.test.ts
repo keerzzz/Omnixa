@@ -56,6 +56,7 @@ describe("XAIPlugin", () => {
 
       expect(yield* credentials.get(original.id)).toEqual({
         ...original,
+        generation: 1,
         value: Credential.OAuth.make({
           type: "oauth",
           methodID: Integration.MethodID.make("device"),

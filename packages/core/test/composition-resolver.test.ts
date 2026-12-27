@@ -89,6 +89,7 @@ function fullLayer(
         options.runtimeAgentLayer ?? runtimeAgentLayer,
         ModelGroup.layer.pipe(Layer.provide(Config.testLayer([]))),
         Layer.mock(Model.Service, {
+          revision: () => 0,
           selection: () => Effect.succeed(undefined),
           get: () => Effect.succeed(undefined),
         }),

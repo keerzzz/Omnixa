@@ -4663,6 +4663,115 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
   await page.screenshot({ path: testInfo.outputPath("context-stats-desktop.png"), animations: "disabled" })
 })
 
+test("uses the actual attempt account for context capacity while the session default uses another account", async ({
+  page,
+}) => {
+  const sessionID = "ses_context_account_scope"
+  const accountA = { type: "credential" as const, id: "cred_context_a" }
+  const accountB = { type: "credential" as const, id: "cred_context_b" }
+  const model = { providerID: "context-provider", id: "shared" }
+  const scoped: string[] = []
+  const source = { revision: "context-b-v1" }
+  const catalog = (limit: number, sourceRevision = "context-a-v1") => ({
+    all: [
+      {
+        id: model.providerID,
+        name: "Context Provider",
+        models: {
+          shared: { id: model.id, name: "Shared model", sourceRevision, limit: { context: limit, output: 500 } },
+        },
+      },
+    ],
+    connected: [model.providerID],
+    default: { providerID: model.providerID, modelID: model.id },
+  })
+  const workspace = await openSession(page, {
+    name: "Context account scope",
+    sessions: [{ id: sessionID, title: "Context account scope", model: { ...model, connection: accountA } }],
+    provider: catalog(1000),
+    modelCatalog: (scope) => {
+      scoped.push(JSON.stringify(scope))
+      return scope.connection.type === "credential" && scope.connection.id === accountB.id
+        ? catalog(10000, source.revision)
+        : catalog(1000)
+    },
+    pageMessages: () => ({
+      items: [
+        {
+          id: "msg_context_account_b",
+          type: "assistant",
+          agent: "build",
+          model,
+          content: [{ type: "text", text: "Account B completed this request" }],
+          time: { created: 1000, completed: 1500 },
+          attempts: [
+            {
+              ordinal: 0,
+              attemptID: "attempt_context_account_b",
+              agent: "build",
+              selection: { ...model, connection: accountB },
+              model,
+              connection: accountB,
+              sourceRevision: "context-b-v1",
+              apiModelID: model.id,
+              quote: { status: "unknown" },
+              goalRefs: [],
+              transition: "initial",
+              started: 1000,
+              observations: [],
+              terminal: {
+                status: "completed",
+                ended: 1500,
+                outputStarted: true,
+                usage: { input: 700, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+                window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  })
+  await expect(page.getByText("Account B completed this request", { exact: true })).toBeVisible()
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await expect(context).toContainText("800 / 10,000 (8%)")
+  await expect(context).not.toContainText("800 / 1,000 (80%)")
+  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
+  expect(scoped).toContain(JSON.stringify({ providerID: model.providerID, connection: accountB }))
+
+  source.revision = "context-b-v2"
+  const refreshed = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.pathname === "/api/model" && url.searchParams.get("scope[connection][id]") === accountB.id
+  })
+  await workspace.push([
+    {
+      id: "evt_context_source_changed",
+      type: "model.updated",
+      created: 2000,
+      location: { directory: workspace.directory },
+      data: {},
+    },
+  ])
+  expect((await (await refreshed).json()).data[0].sourceRevision).toBe("context-b-v2")
+  await expect(context).not.toContainText("800 / 10,000 (8%)")
+  await expect(context).not.toContainText("800 / 1,000 (80%)")
+  await expect(context).toContainText("Context Limit—")
+  await expect(context).toContainText("Usage—")
+  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
+
+  const history = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === `/api/session/${sessionID}/message`,
+  )
+  await page.reload()
+  const recorded: { data: SessionMessageInfo[] } = await (await history).json()
+  expect(recorded.data.find((message) => message.id === "msg_context_account_b")).toMatchObject({
+    attempts: [{ connection: accountB, sourceRevision: "context-b-v1" }],
+  })
+  await expect(page.getByText("Account B completed this request", { exact: true })).toBeVisible()
+})
+
 test("revokes 80% compact button when a newer unmeasured attempt starts after an 80% request", async ({ page }) => {
   const sessionID = "ses_stale_window_guard"
   const compactRequests: string[] = []

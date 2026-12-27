@@ -1,7 +1,14 @@
 import type { ModelSourceSeed, ProviderDefinitionInfo, ProviderDefinitionSaveInput } from "@omnixa/client/promise"
 import { ConfigProvider } from "@omnixa/schema/config/provider"
 import { Option, Schema } from "effect"
-import { type ModelOverrides, type ProviderProtocol, buildProtocolVariants, validateCustomProvider } from "./form"
+import {
+  type ModelOverrides,
+  type ProviderProtocol,
+  buildProtocolVariants,
+  thinkingLevelsByProtocol,
+  validThinkingLevelID,
+  validateCustomProvider,
+} from "./form"
 
 export const commonModalities = ["text", "image", "audio", "video", "pdf"] as const
 
@@ -11,7 +18,7 @@ export const maxTokensFieldOptions = ["auto", "max_completion_tokens", "max_toke
 
 export type TriState = "auto" | "true" | "false"
 
-export type CompatibilityBoolKey =
+type CompatibilityBoolKey =
   | "requireReasoning"
   | "requireFinishReason"
   | "requireAssistantAfterTool"
@@ -28,7 +35,7 @@ export const compatibilityBoolKeys: readonly CompatibilityBoolKey[] = [
   "supportsEffortUpdates",
 ]
 
-export type StructuredCompatibility = {
+type StructuredCompatibility = {
   reasoningFieldMode: "auto" | (typeof reasoningFieldPresets)[number] | "custom"
   reasoningFieldCustom: string
   maxTokensField: (typeof maxTokensFieldOptions)[number]
@@ -40,7 +47,7 @@ export type StructuredCompatibility = {
   supportsEffortUpdates: TriState
 }
 
-export type PriceTierRow = {
+type PriceTierRow = {
   id: string
   tierSize: string
   input: string
@@ -57,7 +64,7 @@ export type PriceTierError = {
   cacheWrite?: string
 }
 
-export type StructuredPriceDraft = {
+type StructuredPriceDraft = {
   tiers: PriceTierRow[]
   explicitEmpty: boolean
   asArray: boolean
@@ -79,6 +86,8 @@ export type ModelOverrideDraft = {
   quoteReset: boolean
   thinkingMode: "auto" | "preserve" | "custom" | "hidden"
   thinkingLevels: string[]
+  thinkingValues: Record<string, string>
+  customLevelProtocols: Record<string, ProviderProtocol>
   preservedVariantCount: number
 }
 
@@ -95,7 +104,7 @@ export const createPriceTierRow = (initial?: Partial<Omit<PriceTierRow, "id">>):
   cacheWrite: initial?.cacheWrite ?? "",
 })
 
-export function emptyCompatibility(): StructuredCompatibility {
+function emptyCompatibility(): StructuredCompatibility {
   return {
     reasoningFieldMode: "auto",
     reasoningFieldCustom: "",
@@ -119,7 +128,7 @@ const fromTriState = (value: TriState): boolean | undefined => {
   return value === "true"
 }
 
-export function parseCompatibility(json: string | undefined): StructuredCompatibility {
+function parseCompatibility(json: string | undefined): StructuredCompatibility {
   const base = emptyCompatibility()
   if (!json?.trim()) return base
   const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(ConfigProvider.Model.fields.compatibility), {
@@ -142,7 +151,7 @@ export function parseCompatibility(json: string | undefined): StructuredCompatib
   }
 }
 
-export function serializeCompatibility(draft: StructuredCompatibility): string {
+function serializeCompatibility(draft: StructuredCompatibility): string {
   const result: Record<string, string | boolean> = {}
   const reasoning =
     draft.reasoningFieldMode === "auto"
@@ -160,7 +169,7 @@ export function serializeCompatibility(draft: StructuredCompatibility): string {
   return JSON.stringify(result, null, 2)
 }
 
-export function parseCostTiers(json: string | undefined): StructuredPriceDraft {
+function parseCostTiers(json: string | undefined): StructuredPriceDraft {
   if (!json?.trim()) return { tiers: [], explicitEmpty: false, asArray: false }
   const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(ConfigProvider.Model.fields.cost), {
     onExcessProperty: "error",
@@ -230,7 +239,7 @@ export function validatePriceTiers(
   return { valid, errors }
 }
 
-export function serializeCostTiers(pricing: StructuredPriceDraft): string {
+function serializeCostTiers(pricing: StructuredPriceDraft): string {
   if (!pricing.tiers.length) return pricing.explicitEmpty ? "[]" : ""
   const items = pricing.tiers.map((tier) => {
     const input = Number(tier.input.trim())
@@ -275,9 +284,24 @@ const matchesProtocolTemplate = (
   variants: readonly NonNullable<DefinitionModel["variants"]>[number][],
 ): readonly string[] | undefined => {
   if (!protocol || variants.length === 0) return undefined
+
+  if (
+    variants.some((variant) => !validThinkingLevelID(variant.id)) ||
+    new Set(variants.map((variant) => variant.id)).size !== variants.length
+  )
+    return undefined
   const ordered = buildProtocolVariants(
     protocol,
     variants.map((variant) => variant.id),
+    protocol === "chat"
+      ? Object.fromEntries(
+          variants.flatMap((variant) =>
+            typeof variant.settings?.reasoningEffort === "string" && variant.settings.reasoningEffort.trim()
+              ? [[variant.id, variant.settings.reasoningEffort]]
+              : [],
+          ),
+        )
+      : undefined,
   )
   if (ordered.length !== variants.length) return undefined
   const byID = new Map(ordered.map((item) => [item.id, item]))
@@ -302,10 +326,24 @@ export function modelOverridesFromDefinition(
     if (model.variantsMode === "replace" && model.variants !== undefined) {
       if (model.variants.length === 0) return { thinkingMode: "hidden" as const }
       const levels = matchesProtocolTemplate(protocol, model.variants)
-      if (levels)
+
+      if (levels && protocol)
         return {
           thinkingMode: "custom" as const,
           thinkingLevels: [...levels],
+          customLevelProtocols: Object.fromEntries(
+            levels.filter((id) => !thinkingLevelsByProtocol[protocol].includes(id)).map((id) => [id, protocol]),
+          ),
+          thinkingValues:
+            protocol === "chat"
+              ? Object.fromEntries(
+                  model.variants.flatMap((variant) =>
+                    typeof variant.settings?.reasoningEffort === "string"
+                      ? [[variant.id, variant.settings.reasoningEffort]]
+                      : [],
+                  ),
+                )
+              : {},
           preservedVariantCount: model.variants.length,
         }
       return { thinkingMode: "preserve" as const, preservedVariantCount: model.variants.length }
@@ -356,11 +394,13 @@ export function createModelOverrideDraft(name: string, overrides?: ModelOverride
     quoteReset: overrides?.quoteReset ?? false,
     thinkingMode: overrides?.thinkingMode ?? "auto",
     thinkingLevels: [...(overrides?.thinkingLevels ?? [])],
+    thinkingValues: { ...overrides?.thinkingValues },
+    customLevelProtocols: { ...overrides?.customLevelProtocols },
     preservedVariantCount: overrides?.preservedVariantCount ?? 0,
   }
 }
 
-export function toModelOverrides(draft: ModelOverrideDraft): { name: string; overrides: ModelOverrides } {
+export function toModelOverrides(draft: ModelOverrideDraft) {
   return {
     name: draft.name,
     overrides: {
@@ -377,9 +417,11 @@ export function toModelOverrides(draft: ModelOverrideDraft): { name: string; ove
       quoteValidUntil: draft.quoteValidUntil,
       quoteReset: draft.quoteReset,
       thinkingMode: draft.thinkingMode,
-      thinkingLevels: draft.thinkingLevels,
+      thinkingLevels: [...draft.thinkingLevels],
+      thinkingValues: { ...draft.thinkingValues },
+      customLevelProtocols: { ...draft.customLevelProtocols },
       preservedVariantCount: draft.preservedVariantCount,
-    },
+    } satisfies ModelOverrides,
   }
 }
 
@@ -400,6 +442,8 @@ export function emptyModelOverrideDraft(): ModelOverrideDraft {
     quoteReset: true,
     thinkingMode: "auto",
     thinkingLevels: [],
+    thinkingValues: {},
+    customLevelProtocols: {},
     preservedVariantCount: 0,
   }
 }
@@ -429,6 +473,7 @@ export type ModelOverrideFieldErrors = {
   outputLimit?: string
   quoteValidFrom?: string
   quoteValidUntil?: string
+  thinking?: string
 }
 
 /** Validates a model override draft using validateCustomProvider so draft and persisted flows share one quote/override owner. */
@@ -488,6 +533,7 @@ export function validateModelOverrideDraft(input: {
     outputLimit: modelErr.outputLimit,
     quoteValidFrom: modelErr.quoteValidFrom,
     quoteValidUntil: modelErr.quoteValidUntil,
+    thinking: modelErr.thinking,
   }
   return {
     valid: pricing.valid && Boolean(output.result),
@@ -551,6 +597,7 @@ export function buildSingleModelOverridePatch(input: {
     outputLimit: modelErr.outputLimit,
     quoteValidFrom: modelErr.quoteValidFrom,
     quoteValidUntil: modelErr.quoteValidUntil,
+    thinking: modelErr.thinking,
   }
   if (!pricing.valid || !output.result) return { fieldErrors, priceErrors: pricing.errors }
   const modelSet = output.result.definition.models?.[input.modelID]

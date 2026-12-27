@@ -134,6 +134,66 @@ const setup = (config = "{}") =>
     }
   })
 
+it.live("keeps cancelled user input terminal through HTTP and reports a delivered cancellation conflict", () =>
+  Effect.gen(function* () {
+    const test = yield* setup()
+    const source = yield* test.seed({ agent: Agent.ID.make("build"), model: test.model })
+    const cancel = (inboxID: string) =>
+      Effect.promise(() =>
+        test.handler(
+          new Request(`http://omnixa.local/api/session/${source.id}/inbox/${inboxID}`, { method: "DELETE" }),
+        ),
+      )
+    const inputID = SessionMessage.ID.create()
+    const unavailable = yield* cancel(SessionMessage.ID.create())
+    expect(unavailable.status).toBe(409)
+    expect(yield* Effect.promise(() => unavailable.json())).toMatchObject({
+      _tag: "ConflictError",
+      kind: "unavailable",
+    })
+    const prompt = (id: string, text: string) =>
+      Effect.promise(() =>
+        test.handler(
+          new Request(`http://omnixa.local/api/session/${source.id}/prompt`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ id, text, resume: false }),
+          }),
+        ),
+      )
+    expect((yield* prompt(inputID, "Cancel before delivery")).status).toBe(200)
+    expect((yield* cancel(inputID)).status).toBe(204)
+    expect((yield* cancel(inputID)).status).toBe(204)
+    const beforeRetry = yield* test.snapshot
+    const cancelled = yield* prompt(inputID, "Late retry must stay cancelled")
+    expect(cancelled.status).toBe(409)
+    expect(yield* Effect.promise(() => cancelled.json())).toMatchObject({
+      _tag: "ConflictError",
+      resource: inputID,
+      kind: "cancelled",
+    })
+    expect(yield* test.snapshot).toEqual(beforeRetry)
+    expect(yield* test.db.select().from(SessionInboxTable).all().pipe(Effect.orDie)).toEqual([])
+    const deliveredID = SessionMessage.ID.create()
+    expect((yield* prompt(deliveredID, "Keep delivered input")).status).toBe(200)
+    yield* SessionInbox.promote(test.db, test.bus, Session.ID.make(source.id), "steer")
+    const beforeCancel = yield* test.snapshot
+    const delivered = yield* cancel(deliveredID)
+    expect(delivered.status).toBe(409)
+    expect(yield* Effect.promise(() => delivered.json())).toMatchObject({
+      _tag: "ConflictError",
+      resource: deliveredID,
+      kind: "delivered",
+    })
+    expect(yield* test.snapshot).toEqual(beforeCancel)
+    const retried = yield* prompt(deliveredID, "Ignored different payload")
+    expect(retried.status).toBe(200)
+    expect(yield* Effect.promise(() => retried.json())).toMatchObject({
+      data: { id: deliveredID, payload: { text: "Keep delivered input" } },
+    })
+  }).pipe(Effect.scoped),
+)
+
 it.live("forks through a selected HTTP boundary and rejects combined boundaries without admitting work", () =>
   Effect.gen(function* () {
     const test = yield* setup()

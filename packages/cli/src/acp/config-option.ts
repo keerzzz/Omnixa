@@ -18,6 +18,8 @@ export type Selection = {
   readonly modeID?: Agent.ID
   readonly controller?: Session.Controller
   readonly executorPreference?: Session.ExecutorPreference
+  readonly modelBindings?: Session.Info["modelBindings"]
+  readonly selectionRevision?: Session.Info["selectionRevision"]
 }
 
 export type Change =
@@ -26,7 +28,10 @@ export type Change =
   | { readonly executorPreference: Session.ExecutorPreference }
 
 export function selectionFromSession(
-  session: Pick<Session.Info, "mode" | "agent" | "model" | "controller" | "executorPreference">,
+  session: Pick<
+    Session.Info,
+    "mode" | "agent" | "model" | "controller" | "executorPreference" | "modelBindings" | "selectionRevision"
+  >,
 ): Selection {
   return {
     mode: session.mode,
@@ -34,6 +39,8 @@ export function selectionFromSession(
     modeID: session.agent,
     controller: session.controller,
     executorPreference: session.executorPreference,
+    modelBindings: session.modelBindings,
+    selectionRevision: session.selectionRevision,
   }
 }
 
@@ -216,7 +223,7 @@ export const resolveChange = Effect.fnUntraced(function* (
   const current = child?.model ?? currentModel(catalog, selection)
   switch (configId) {
     case "model":
-      return { model: yield* requireModel(catalog, value, current, true) }
+      return { model: yield* requireModel(catalog, value, current, true, selection.modelBindings) }
     case "executor-model": {
       if (!root) return yield* new ACPError.InvalidConfigOptionError({ configId })
       if (!preference)
@@ -229,7 +236,7 @@ export const resolveChange = Effect.fnUntraced(function* (
           agent: preference.agent,
           ...(value === INHERITED_MODEL_VALUE
             ? {}
-            : { model: yield* requireModel(catalog, value, preference.model, true) }),
+            : { model: yield* requireModel(catalog, value, preference.model, true, selection.modelBindings) }),
         }),
       }
     }
@@ -318,6 +325,7 @@ const requireModel = Effect.fnUntraced(function* (
   value: string,
   current?: Model.Selection,
   canonical = false,
+  bindings?: Session.Info["modelBindings"],
 ) {
   if (
     canonical &&
@@ -347,7 +355,17 @@ const requireModel = Effect.fnUntraced(function* (
     (current.variant === DEFAULT_VARIANT_VALUE || model.variants.some((variant) => variant.id === current.variant))
       ? current.variant
       : undefined)
-  return { providerID: model.providerID, id: model.id, variant } satisfies Model.Ref
+  const connection =
+    bindings?.[model.providerID] ??
+    (current && !Model.Selection.isGroup(current) && current.providerID === model.providerID
+      ? current.connection
+      : undefined)
+  return {
+    providerID: model.providerID,
+    id: model.id,
+    variant,
+    ...(connection ? { connection } : {}),
+  } satisfies Model.DirectSelection
 })
 
 function advertisedModel(model: Model.Selection) {

@@ -6,6 +6,7 @@ import { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { Location } from "@omnixa/schema/location"
 import { WorkPreset } from "@omnixa/schema/work-preset"
+import { ModelSource } from "@omnixa/schema/model-source"
 import { ServerKey } from "@/runtime/server/persistence"
 import { Persistence } from "@/runtime/persistence/schema"
 
@@ -102,6 +103,16 @@ export const Draft = Persistence.struct({
   directory: Schema.String,
   // An explicit capture keeps its saved placement until the user chooses another project or workspace.
   location: Persistence.optional(Schema.toEncoded(Location.Ref)),
+  modelBindings: Persistence.optional(Schema.Record(Schema.String, Schema.toEncoded(ModelSource.ConnectionRef))),
+  recovery: Persistence.optional(
+    Persistence.struct({
+      sessionID: Schema.String,
+      inboxID: Schema.String,
+      confirmed: Schema.Boolean,
+      title: Persistence.optional(Schema.String),
+      context: Persistence.optional(Schema.Array(Schema.String)),
+    }),
+  ),
   // Preserve unsupported stored modes so only an omitted field can default to Coding.
   mode: Schema.optional(Schema.Unknown),
   worktree: Persistence.optional(Schema.String),

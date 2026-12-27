@@ -1,4 +1,7 @@
 import { DelegatedModelSetting } from "./delegated-model"
+import { AccountDialog } from "./account-dialog"
+import { connectionOptions, connectionRef, connectionRefKey } from "@/providers/models/key"
+import { SessionProviderConnection } from "./session-binding"
 import { Button } from "@omnixa/ui/button"
 import { Badge } from "@omnixa/ui/badge"
 import { useDialog } from "@omnixa/ui/context/dialog"
@@ -7,13 +10,17 @@ import { Menu } from "@omnixa/ui/menu"
 import { Select } from "@omnixa/ui/select"
 import { Switch } from "@omnixa/ui/switch"
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@omnixa/ui/dialog"
-import type { ModelSourceConnectionRef, ProviderDefinitionInfo } from "@omnixa/client/promise"
+import type {
+  ModelSourceConnectionRef,
+  ProviderDefinitionInfo,
+  ProviderDefinitionSaveInput,
+} from "@omnixa/client/promise"
 import { showToast } from "@/shell/notifications/toast"
 import { useProviders } from "@/providers/catalog/providers"
 import { partitionProvidersByCategory, providerCategory, type ProviderCategory } from "@/providers/catalog/order"
 import { useIntegrations } from "@/providers/catalog/integrations"
 import { createEffect, createMemo, type Component, For, onCleanup, Show, untrack } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, unwrap } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
@@ -31,7 +38,6 @@ type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[num
 type ProviderCatalogTab = "featured" | ProviderCategory | "all"
 
 type ProviderSettingsState = {
-  disconnecting: Record<string, "removing" | "removed" | "absent" | undefined>
   connecting: boolean
   credentialID?: string
   definitionLoading: boolean
@@ -60,7 +66,6 @@ const PROVIDER_NOTES = [
 
 export const SettingsProviders: Component<{
   directory: string | undefined
-  onSelectProvider?: (providerID: string) => void
 }> = (props) => {
   const dialog = useDialog()
   const language = useLanguage()
@@ -80,7 +85,6 @@ export const SettingsProviders: Component<{
   }
 
   const [state, setState] = createStore<ProviderSettingsState>({
-    disconnecting: {},
     connecting: false,
     credentialID: undefined,
     definitionLoading: false,
@@ -117,7 +121,9 @@ export const SettingsProviders: Component<{
     }
   }
 
-  const savedDefinitions = () => definition.list(location())?.definitions ?? []
+  const savedDefinitions = createMemo(() => [
+    ...new Map((definition.list(location())?.definitions ?? []).map((item) => [item.providerID, item])).values(),
+  ])
   const definitionKey = (item: ProviderDefinitionInfo) =>
     item.providerID + "\n" + (item.target?.path ?? item.source.path ?? item.source.scope)
 
@@ -156,7 +162,11 @@ export const SettingsProviders: Component<{
     )
   }
 
-  const editDefinition = (item?: ProviderDefinitionInfo) => {
+  const editDefinition = (
+    item: ProviderDefinitionInfo,
+    addConnection = false,
+    connection?: ModelSourceConnectionRef,
+  ) => {
     void dialog.show(
       () => (
         <Dialog size="large" preventBackdropDismiss>
@@ -167,8 +177,10 @@ export const SettingsProviders: Component<{
             <CustomProviderForm
               directory={props.directory}
               defaultLocation={props.directory === undefined}
-              providerID={item?.providerID}
-              targetPath={item?.target?.path}
+              providerID={item.providerID}
+              targetPath={item.target?.path}
+              connection={connection}
+              addConnection={addConnection}
               onSaved={() => {
                 definition.invalidate(location())
                 void loadDefinitions()
@@ -186,12 +198,17 @@ export const SettingsProviders: Component<{
 
   async function changeDefinition(
     item: ProviderDefinitionInfo,
-    action: "toggle" | "remove" | "source" | "sync",
-    value?: boolean,
+    action:
+      | "toggle"
+      | "remove"
+      | {
+          connection?: ModelSourceConnectionRef
+          set: NonNullable<ProviderDefinitionSaveInput["connectionPatch"]>["set"]
+        },
   ) {
     const target = item.target
 
-    if (!target?.writable || state.definitionAction) return
+    if (!target?.writable || state.definitionAction) throw new Error(language.t("common.requestFailed"))
     const client = serverSdk.api
     const ref = location()
     const generation = lifetime.generation
@@ -228,39 +245,89 @@ export const SettingsProviders: Component<{
           target: { scope: target.scope, path: target.path },
           expectedDigest: target.digest,
           submissionID: crypto.randomUUID(),
-          patch: {
-            set:
-              action === "toggle"
-                ? { disabled: !item.definition.disabled }
-                : { discovery: action === "source" ? { enabled: value } : { autoSync: value } },
-          },
+          ...(action === "toggle"
+            ? { patch: { set: { disabled: !item.definition.disabled } } }
+            : action.connection
+              ? { patch: {}, connection: action.connection, connectionPatch: { set: action.set } }
+              : { patch: { set: { discovery: action.set?.discovery } } }),
           credential: { type: "keep" },
           location: ref,
         })
 
         if (!lifetime.active || client !== serverSdk.api || generation !== lifetime.generation) return
 
-        if (response.data.definition.status === "conflict" || response.data.definition.status === "failed")
-          throw new Error(response.data.definition.message ?? language.t("provider.custom.status.failed"))
+        if (
+          response.data.definition.status === "conflict" ||
+          response.data.definition.status === "failed" ||
+          response.data.catalog.status === "failed" ||
+          response.data.catalog.status === "pending"
+        )
+          throw new Error(
+            response.data.definition.message ??
+              response.data.catalog.message ??
+              language.t("provider.custom.status.failed"),
+          )
       }
 
       definition.invalidate(ref)
       data.location.provider.invalidate(ref)
       data.location.model.invalidate(ref)
-      discovery.invalidate(item.providerID, undefined, ref)
+      const connection = typeof action === "string" ? undefined : action.connection
+      discovery.invalidate(item.providerID, connection, ref)
+      data.location.model.catalog.invalidate(item.providerID, connection, ref)
       await Promise.all([
         definition.sync(ref),
         data.location.provider.sync(ref),
         data.location.model.sync(ref),
-        discovery.sync(item.providerID, state.discoveryConnection, ref),
+        state.discoveryExpanded === definitionKey(item) &&
+          action !== "remove" &&
+          discovery.sync(item.providerID, state.discoveryConnection, ref),
       ])
-    } catch (error) {
-      if (lifetime.active && client === serverSdk.api && generation === lifetime.generation)
-        setState("definitionError", error instanceof Error ? error.message : String(error))
     } finally {
-      if (lifetime.active && client === serverSdk.api && generation === lifetime.generation)
-        setState("definitionAction", undefined)
+      if (lifetime.active) setState("definitionAction", undefined)
     }
+  }
+
+  function definitionError(error: unknown) {
+    if (lifetime.active) setState("definitionError", error instanceof Error ? error.message : String(error))
+  }
+
+  function confirmLayer(item: ProviderDefinitionInfo) {
+    const snapshot = structuredClone(unwrap(item))
+    const api = serverSdk.api
+    const directory = props.directory
+    void dialog.show(() => (
+      <Dialog size="normal" preventBackdropDismiss>
+        <DialogHeader>
+          <DialogTitle>{language.t("settings.providers.definitions.remove")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <div class="flex flex-col gap-4 px-5 pb-5 text-13-regular text-text-base">
+            <p>
+              {language.t("settings.providers.account.layer", {
+                provider: snapshot.definition.name ?? snapshot.providerID,
+              })}
+            </p>
+            <p class="break-all">{snapshot.target?.path}</p>
+            <div class="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => dialog.close()}>
+                {language.t("common.cancel")}
+              </Button>
+              <Button
+                disabled={api !== serverSdk.api || props.directory !== directory}
+                onClick={() => {
+                  if (!lifetime.active || serverSdk.api !== api || props.directory !== directory) return
+                  dialog.close()
+                  void changeDefinition(snapshot, "remove").catch(definitionError)
+                }}
+              >
+                {language.t("common.delete")}
+              </Button>
+            </div>
+          </div>
+        </DialogBody>
+      </Dialog>
+    ))
   }
 
   function cancelDiscovery() {
@@ -315,38 +382,18 @@ export const SettingsProviders: Component<{
 
     const options = () => [
       { key: "active", label: language.t("provider.discovery.activeConnection"), connection: undefined },
-      ...control.item.connections.flatMap<{ key: string; label: string; connection: ModelSourceConnectionRef }>(
-        (connection) => {
-          if (connection.type === "credential")
-            return [
-              {
-                key: "credential:" + connection.id,
-                label: connection.label,
-                connection: { type: "credential", id: connection.id },
-              },
-            ]
-
-          if (connection.type === "env")
-            return [
-              {
-                key: "env:" + connection.name,
-                label: connection.name,
-                connection: { type: "env", name: connection.name },
-              },
-            ]
-
-          return []
-        },
-      ),
+      ...connectionOptions(control.item.connections),
     ]
-
-    const key = () => {
-      if (state.discoveryConnection?.type === "credential") return "credential:" + state.discoveryConnection.id
-
-      if (state.discoveryConnection?.type === "env") return "env:" + state.discoveryConnection.name
-
-      return "active"
+    const key = () => (state.discoveryConnection ? connectionRefKey(state.discoveryConnection) : "active")
+    const selected = () =>
+      state.discoveryConnection ?? (control.item.activeConnection && connectionRef(control.item.activeConnection))
+    const settings = () => {
+      const connection = selected()
+      return connection && control.item.definition.connections?.[connectionRefKey(connection)]?.discovery
     }
+    const enabled = () => settings()?.enabled ?? control.item.definition.discovery?.enabled ?? true
+    const save = (value: { enabled?: boolean; autoSync?: boolean }) =>
+      void changeDefinition(control.item, { connection: selected(), set: { discovery: value } }).catch(definitionError)
 
     return (
       <section
@@ -367,15 +414,15 @@ export const SettingsProviders: Component<{
         />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
           <Switch
-            checked={control.item.definition.discovery?.enabled ?? true}
-            onChange={(value) => void changeDefinition(control.item, "source", value)}
+            checked={enabled()}
+            onChange={(value) => save({ enabled: value })}
             disabled={!control.item.target?.writable || state.definitionAction !== undefined || state.discoveryBusy}
           >
             {language.t("provider.discovery.source")}
           </Switch>
           <Switch
-            checked={control.item.definition.discovery?.autoSync ?? false}
-            onChange={(value) => void changeDefinition(control.item, "sync", value)}
+            checked={settings()?.autoSync ?? control.item.definition.discovery?.autoSync ?? false}
+            onChange={(value) => save({ autoSync: value })}
             disabled={!control.item.target?.writable || state.definitionAction !== undefined || state.discoveryBusy}
           >
             {language.t("provider.discovery.autoSync")}
@@ -386,11 +433,7 @@ export const SettingsProviders: Component<{
             size="small"
             variant="neutral"
             onClick={() => void refreshDiscovery(control.item)}
-            disabled={
-              state.discoveryBusy ||
-              state.definitionAction !== undefined ||
-              control.item.definition.discovery?.enabled === false
-            }
+            disabled={state.discoveryBusy || state.definitionAction !== undefined || !enabled()}
           >
             {language.t("provider.discovery.refresh")}
           </Button>
@@ -402,7 +445,7 @@ export const SettingsProviders: Component<{
           <Button
             size="small"
             variant="ghost"
-            onClick={() => editDefinition(control.item)}
+            onClick={() => editDefinition(control.item, false, selected())}
             disabled={!control.item.target?.writable || state.definitionAction !== undefined}
           >
             {language.t("provider.discovery.manage", {
@@ -489,12 +532,6 @@ export const SettingsProviders: Component<{
     )
   }
 
-  const updateDisconnecting = (ids: string[], status: "removing" | "removed" | "absent" | undefined) =>
-    setState("disconnecting", (current) => ({
-      ...current,
-      ...Object.fromEntries(ids.map((id) => [id, status])),
-    }))
-
   const integration = (item: ProviderItem) => {
     const id = item.integrationID ?? item.id
 
@@ -514,42 +551,53 @@ export const SettingsProviders: Component<{
           onConnected={(providerID) => {
             // The custom form also reports saved definitions when its catalog refresh fails.
             refreshed = providerConnect.selected() === providerID
-            setState("disconnecting", providerID, undefined)
           }}
         />
       ),
       () => {
+        const ref = location()
         setState("connecting", false)
+        definition.invalidate(ref)
+        void loadDefinitions(serverSdk.api, ref)
         if (refreshed) return
-        const location = props.directory ? { directory: props.directory } : undefined
-        data.location.integration.invalidate(location)
-        data.location.provider.invalidate(location)
-        data.location.model.invalidate(location)
+        data.location.integration.invalidate(ref)
+        data.location.provider.invalidate(ref)
+        data.location.model.invalidate(ref)
         void Promise.all([
-          data.location.integration.sync(location),
-          data.location.provider.sync(location),
-          data.location.model.sync(location),
+          data.location.integration.sync(ref),
+          data.location.provider.sync(ref),
+          data.location.model.sync(ref),
         ]).catch(() => undefined)
       },
     )
   }
 
-  const available = createMemo(() => providers.connected())
+  const connected = createMemo(() => providers.connected())
 
-  createEffect(() => {
-    const ids = new Set(available().map((item) => item.id))
-    Object.entries(state.disconnecting).forEach(([id, status]) => {
-      if ((status === "removing" || status === "removed") && !ids.has(id)) {
-        setState("disconnecting", id, "absent")
+  const definitionProvider = (item: ProviderDefinitionInfo): ProviderItem =>
+    connected().find((provider) => provider.id === item.providerID) ?? {
+      id: item.providerID,
+      name: item.definition.name ?? item.providerID,
+      models: {},
+      source: "custom",
+      env: [],
+      options: {},
+    }
 
-        return
-      }
+  const preset = (item: ProviderDefinitionInfo) =>
+    !item.definition.package &&
+    !item.definition.settings?.baseURL &&
+    !item.definition.models &&
+    integration(definitionProvider(item))?.methods.some((method) => method.type === "key")
 
-      if (status === "absent" && ids.has(id)) setState("disconnecting", id, undefined)
-    })
-  })
+  const customDefinition = (item: ProviderItem) =>
+    savedDefinitions().find((definition) => definition.providerID === item.id && !preset(definition))
 
-  const connected = createMemo(() => available().filter((item) => !state.disconnecting[item.id]))
+  const addAccount = (item: ProviderItem) => {
+    const saved = customDefinition(item)
+    if (saved) return editDefinition(saved, true)
+    connect(item.integrationID ?? item.id)
+  }
 
   const definitionsReady = () => definition.list(location()) !== undefined
 
@@ -576,7 +624,7 @@ export const SettingsProviders: Component<{
           !suspendedDefinitionIDs.has(item.id) &&
           // Until provider definitions load, hold unclassified IDs so suspended custom drafts never flash as official cards.
           (ready || providerCategory(item.id) !== "other") &&
-          !(item.connections.some((connection) => connection.type === "credential") && !state.disconnecting[item.id]),
+          !item.connections.some((connection) => connection.type === "credential"),
       )
       .map((item) => ({ id: item.id, name: item.name }))
     const fallbackPopular = providers
@@ -717,65 +765,18 @@ export const SettingsProviders: Component<{
     return language.t("settings.providers.tag.other")
   }
 
-  const canDisconnect = (item: ProviderItem) => {
-    const current = integration(item)
-
-    if (current) return current.connections.some((connection) => connection.type === "credential")
-    const currentSource = source(item)
-
-    return currentSource !== "env" && currentSource !== "config"
-  }
-
   const canManageAccounts = (item: ProviderItem) => providerAccounts(integration(item)).length > 0
 
   const note = (id: string) => PROVIDER_NOTES.find((item) => item.match(id))?.key
 
-  const disconnect = async (item: ProviderItem, name: string) => {
-    if (state.disconnecting[item.id]) return
-    const ids = [item.id]
-    updateDisconnecting(ids, "removing")
-    const location = props.directory ? { directory: props.directory } : undefined
-    await serverSdk.api.integration
-      .get({ integrationID: item.integrationID ?? item.id, location })
-      .then(async (integration) => {
-        const credentials = integration.data?.connections.filter((item) => item.type === "credential") ?? []
-
-        if (credentials.length === 0) {
-          showToast({
-            title: language.t("common.requestFailed"),
-            description: language.t("provider.disconnect.toast.noCredentials.description", { provider: name }),
-          })
-
-          return
-        }
-
-        await Promise.all(
-          credentials.map((credential) => serverSdk.api.credential.remove({ credentialID: credential.id })),
-        )
-        updateDisconnecting(ids, "removed")
-        showToast({
-          variant: "success",
-          icon: "circle-check",
-          title: language.t("provider.disconnect.toast.disconnected.title", { provider: name }),
-          description: language.t("provider.disconnect.toast.disconnected.description", { provider: name }),
-        })
-      })
-      .catch((cause: unknown) => {
-        updateDisconnecting(ids, undefined)
-        const message = cause instanceof Error ? cause.message : String(cause)
-        showToast({
-          title: language.t("common.requestFailed"),
-          description: language.tDynamic("provider.disconnect.toast.failed.description", message, { provider: name }),
-        })
-      })
-  }
-
   const refreshAccounts = async () => {
     const location = props.directory ? { directory: props.directory } : undefined
+    definition.invalidate(location)
     data.location.integration.invalidate(location)
     data.location.provider.invalidate(location)
     data.location.model.invalidate(location)
     await Promise.all([
+      definition.sync(location),
       data.location.integration.sync(location),
       data.location.provider.sync(location),
       data.location.model.sync(location),
@@ -805,36 +806,61 @@ export const SettingsProviders: Component<{
       .finally(() => setState("credentialID", undefined))
   }
 
-  const remove = async (provider: ProviderItem, providerName: string, account: ProviderAccount) => {
-    const final = providerAccounts(integration(provider)).length === 1
-    setState("credentialID", account.id)
-    await serverSdk.api.credential
-      .remove({ credentialID: account.id })
-      .then(refreshAccounts)
-      .then(() =>
-        showToast({
-          variant: "success",
-          icon: "circle-check",
-          title: language.t(
-            final ? "provider.disconnect.toast.disconnected.title" : "settings.providers.account.removed.title",
-            final ? { provider: providerName } : { account: account.label },
-          ),
-          description: language.t(
-            final
-              ? "provider.disconnect.toast.disconnected.description"
-              : "settings.providers.account.removed.description",
-            { provider: providerName },
-          ),
-        }),
-      )
-      .catch(accountError)
-      .finally(() => setState("credentialID", undefined))
+  function manage(provider: ProviderItem, selected: ProviderAccount) {
+    const saved = savedDefinitions().find((item) => item.providerID === provider.id)
+    const targets = definition.list(location())?.targets
+    const target = targets?.find((item) => item.preferred && item.writable) ?? targets?.find((item) => item.writable)
+    const item: ProviderDefinitionInfo = saved
+      ? structuredClone(unwrap(saved))
+      : {
+          providerID: provider.id,
+          source: { scope: "virtual" },
+          target: target && structuredClone(unwrap(target)),
+          definition: {},
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        }
+    const account = structuredClone(unwrap(selected))
+    const connection = connectionRef(account)
+    const active = activeProviderAccount(integration(provider))?.id === account.id
+    const ref = location()
+    const editable = saved && !preset(saved)
+    void dialog.show(() => (
+      <AccountDialog
+        provider={provider.name}
+        item={item}
+        account={account}
+        active={active}
+        location={ref}
+        refresh={refreshAccounts}
+        edit={editable ? () => editDefinition(item, false, connection) : undefined}
+        save={async (action) => {
+          if (!lifetime.active || ref?.directory !== props.directory)
+            throw new Error(language.t("settings.providers.binding.changed"))
+          await changeDefinition(item, {
+            connection,
+            set:
+              action === "detach"
+                ? { disabled: true, modelsMode: "explicit", models: {}, discovery: { autoSync: false } }
+                : { disabled: action === "disable" },
+          })
+        }}
+      />
+    ))
   }
 
   function AccountMenu(menuProps: { provider: ProviderItem; name?: string }) {
     const accounts = () => providerAccounts(integration(menuProps.provider))
     const active = () => activeProviderAccount(integration(menuProps.provider))
     const name = () => menuProps.name ?? menuProps.provider.name
+    const custom = () => customDefinition(menuProps.provider) !== undefined
+    const group = () =>
+      language.t(custom() ? "settings.providers.connection.group" : "settings.providers.account.group")
+    const disabled = (account: ProviderAccount) =>
+      savedDefinitions().find((item) => item.providerID === menuProps.provider.id)?.definition.connections?.[
+        connectionRefKey(account)
+      ]?.disabled
 
     return (
       <Menu placement="bottom-end" gutter={6}>
@@ -843,15 +869,18 @@ export const SettingsProviders: Component<{
           size="normal"
           variant="ghost-muted"
           class="settings-provider-account-trigger"
-          aria-label={language.t("settings.providers.account.manage", { provider: name() })}
+          aria-label={language.t(
+            custom() ? "settings.providers.connection.manage" : "settings.providers.account.manage",
+            { provider: name() },
+          )}
         >
-          <span>{active()?.label}</span>
+          <span>{active()?.label ?? group()}</span>
           <Icon name="chevron-down" size="small" />
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content class="settings-provider-account-menu" onEscapeKeyDown={(event) => event.stopPropagation()}>
             <Menu.Group>
-              <Menu.GroupLabel>{language.t("settings.providers.account.group")}</Menu.GroupLabel>
+              <Menu.GroupLabel>{group()}</Menu.GroupLabel>
               <Menu.RadioGroup
                 class="settings-provider-account-list"
                 value={active()?.id}
@@ -863,27 +892,34 @@ export const SettingsProviders: Component<{
               >
                 <For each={accounts()}>
                   {(account) => (
-                    <Menu.RadioItem value={account.id} closeOnSelect disabled={state.credentialID !== undefined}>
+                    <Menu.RadioItem
+                      value={account.id}
+                      closeOnSelect
+                      disabled={state.credentialID !== undefined || disabled(account)}
+                    >
                       <span class="settings-provider-account-label">{account.label}</span>
+                      <Show when={disabled(account)}>
+                        <Badge>{language.t("settings.providers.account.disabled")}</Badge>
+                      </Show>
                     </Menu.RadioItem>
                   )}
                 </For>
               </Menu.RadioGroup>
             </Menu.Group>
             <Menu.Separator />
-            <Menu.Item disabled={state.credentialID !== undefined} onSelect={() => connect(menuProps.provider.id)}>
-              {language.t("settings.providers.account.add")}
+            <Menu.Item disabled={state.credentialID !== undefined} onSelect={() => addAccount(menuProps.provider)}>
+              {language.t(custom() ? "provider.custom.credential.create" : "settings.providers.account.add")}
             </Menu.Item>
             <Menu.Sub placement="left-start">
               <Menu.SubTrigger disabled={state.credentialID !== undefined || accounts().length === 0}>
-                {language.t("settings.providers.account.remove")}
+                {language.t("settings.providers.account.settings")}
               </Menu.SubTrigger>
               <Menu.SubContent class="settings-provider-account-submenu">
                 <For each={accounts()}>
                   {(account) => (
                     <Menu.Item
                       badge={account.id === active()?.id ? language.t("settings.providers.account.active") : undefined}
-                      onSelect={() => void remove(menuProps.provider, name(), account)}
+                      onSelect={() => manage(menuProps.provider, account)}
                     >
                       <span class="settings-provider-account-label">{account.label}</span>
                     </Menu.Item>
@@ -912,9 +948,9 @@ export const SettingsProviders: Component<{
         <Show when={definition.list(location())}>
           {(list) => <DelegatedModelSetting list={list()} location={location()} />}
         </Show>
-        <div class="settings-section">
+        <div class="settings-section" data-component="connected-providers-section">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="settings-section-title">{language.t("settings.providers.section.definitions")}</h3>
+            <h3 class="settings-section-title">{language.t("settings.providers.section.saved")}</h3>
             <div class="flex flex-wrap gap-2">
               <Button
                 size="small"
@@ -927,7 +963,7 @@ export const SettingsProviders: Component<{
               >
                 {language.t("settings.providers.definitions.refresh")}
               </Button>
-              <Button size="small" variant="neutral" icon="plus" onClick={() => editDefinition()}>
+              <Button size="small" variant="neutral" icon="plus" onClick={() => connect()}>
                 {language.t("settings.providers.definitions.add")}
               </Button>
             </div>
@@ -939,7 +975,7 @@ export const SettingsProviders: Component<{
           </Show>
           <SettingsList variant="catalog">
             <Show
-              when={savedDefinitions().length > 0}
+              when={savedDefinitions().length > 0 || connected().length > 0}
               fallback={
                 <div class="settings-provider-empty">
                   {language.t(
@@ -965,14 +1001,60 @@ export const SettingsProviders: Component<{
                               {item.definition.name ?? item.providerID}
                             </span>
                             <Badge>{definitionStatus(item)}</Badge>
+                            <SessionProviderConnection
+                              providerID={item.providerID}
+                              connections={integration(definitionProvider(item))?.connections ?? item.connections}
+                            />
                           </div>
                           <p class="text-12-regular text-text-weak break-all">
                             {item.providerID} ·{" "}
                             {item.source.path ?? language.t("settings.providers.definitions.virtual")}
                           </p>
+                          <Show when={item.definition.settings?.baseURL}>
+                            {(url) => <p class="text-12-regular text-text-weak break-all">{String(url())}</p>}
+                          </Show>
+                          <p class="text-12-regular text-text-weak">
+                            {language.plural("settings.providers.connections", item.connections.length, {
+                              count: item.connections.length,
+                            })}
+                            {" · "}
+                            {language.plural(
+                              "settings.providers.models",
+                              new Set([
+                                ...Object.keys(item.definition.models ?? {}),
+                                ...Object.values(item.definition.connections ?? {}).flatMap((connection) =>
+                                  Object.keys(connection.models ?? {}),
+                                ),
+                              ]).size,
+                            )}
+                          </p>
+                          <Show when={item.inherited.length}>
+                            <p class="text-12-regular text-text-weak break-all">
+                              {language.t("settings.providers.definitions.inherited", {
+                                sources: item.inherited.map((source) => source.path ?? source.scope).join(", "),
+                              })}
+                            </p>
+                          </Show>
+                          <Show when={item.target?.message}>
+                            {(message) => <p class="text-12-regular text-text-weak">{message()}</p>}
+                          </Show>
                         </div>
                       </div>
                       <div class="flex flex-wrap gap-2">
+                        <Show when={canManageAccounts(definitionProvider(item))}>
+                          <AccountMenu provider={definitionProvider(item)} />
+                        </Show>
+                        <Button
+                          size="small"
+                          variant="neutral"
+                          icon="plus"
+                          onClick={() => addAccount(definitionProvider(item))}
+                          disabled={!item.target?.writable || state.definitionAction !== undefined}
+                        >
+                          {language.t(
+                            preset(item) ? "settings.providers.connection.add" : "provider.custom.credential.create",
+                          )}
+                        </Button>
                         <Button
                           size="small"
                           variant="ghost-muted"
@@ -995,7 +1077,7 @@ export const SettingsProviders: Component<{
                         <Button
                           size="small"
                           variant="ghost-muted"
-                          onClick={() => void changeDefinition(item, "toggle")}
+                          onClick={() => void changeDefinition(item, "toggle").catch(definitionError)}
                           disabled={
                             !item.target?.writable ||
                             state.definitionAction !== undefined ||
@@ -1011,7 +1093,7 @@ export const SettingsProviders: Component<{
                         <Button
                           size="small"
                           variant="ghost-muted"
-                          onClick={() => void changeDefinition(item, "remove")}
+                          onClick={() => confirmLayer(item)}
                           disabled={!item.target?.writable || state.definitionAction !== undefined}
                         >
                           {language.t("settings.providers.definitions.remove")}
@@ -1025,49 +1107,40 @@ export const SettingsProviders: Component<{
                 )}
               </For>
             </Show>
-          </SettingsList>
-        </div>
-        <div class="settings-section" data-component="connected-providers-section">
-          <h3 class="settings-section-title">{language.t("settings.providers.section.connected")}</h3>
-          <SettingsList variant="catalog">
-            <Show
-              when={connected().length > 0}
-              fallback={<div class="settings-provider-empty">{language.t("settings.providers.connected.empty")}</div>}
+            <For
+              each={connected().filter(
+                (provider) => !savedDefinitions().some((item) => item.providerID === provider.id),
+              )}
             >
-              <For each={connected()}>
-                {(item) => (
-                  <div class="settings-provider-row group">
-                    <div class="settings-provider-lead">
-                      <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
+              {(item) => (
+                <div class="settings-provider-row group">
+                  <div class="settings-provider-lead">
+                    <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
 
-                      <div class="settings-provider-main">
-                        <span class="settings-provider-name truncate">{item.name}</span>
-                        <Badge>{type(item)}</Badge>
-                      </div>
+                    <div class="settings-provider-main">
+                      <span class="settings-provider-name truncate">{item.name}</span>
+                      <Badge>{type(item)}</Badge>
+                      <SessionProviderConnection
+                        providerID={item.id}
+                        connections={integration(item)?.connections ?? []}
+                      />
                     </div>
-                    <Show
-                      when={canManageAccounts(item)}
-                      fallback={
-                        <Show
-                          when={canDisconnect(item)}
-                          fallback={
-                            <span class="settings-provider-env-hint">
-                              {language.t("settings.providers.connected.environmentDescription")}
-                            </span>
-                          }
-                        >
-                          <Button size="normal" variant="ghost-muted" onClick={() => void disconnect(item, item.name)}>
-                            {language.t("common.disconnect")}
-                          </Button>
-                        </Show>
-                      }
-                    >
-                      <AccountMenu provider={item} />
-                    </Show>
                   </div>
-                )}
-              </For>
-            </Show>
+                  <Show
+                    when={canManageAccounts(item)}
+                    fallback={
+                      <Show when={source(item) === "env"}>
+                        <span class="settings-provider-env-hint">
+                          {language.t("settings.providers.connected.environmentDescription")}
+                        </span>
+                      </Show>
+                    }
+                  >
+                    <AccountMenu provider={item} />
+                  </Show>
+                </div>
+              )}
+            </For>
           </SettingsList>
         </div>
 

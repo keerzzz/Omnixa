@@ -56,6 +56,74 @@ const held = {
 } satisfies WireOptions
 
 describe("acp prompt turns over the wire", () => {
+  test("retries an unconfirmed prompt with the same complete input and no separate hidden context", async () => {
+    const attempts = { count: 0 }
+    await using acp = await startSession({
+      fetch: (request) => {
+        if (!request.path.endsWith("/prompt") || request.method !== "POST" || ++attempts.count !== 1) return undefined
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError("Admission response lost"))
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        )
+      },
+    })
+    expect(
+      (
+        await acp.prompt(acp.sessionId, [
+          { type: "text", text: "Keep this question" },
+          { type: "text", text: "Keep this context", annotations: { audience: ["assistant"] } },
+        ])
+      ).stopReason,
+    ).toBe("end_turn")
+    const requests = acp.server.requests.filter(
+      (request) => request.path.endsWith("/prompt") && request.method === "POST",
+    )
+    expect(requests).toHaveLength(2)
+    expect(requests[1].body).toEqual(requests[0].body)
+    expect(requests[0].body).toMatchObject({
+      text: "Keep this question",
+      context: ["Keep this context"],
+      selection: { model: { providerID: "test", id: "test-model" } },
+    })
+    expect(acp.server.submissions.map((submission) => submission.kind)).toEqual(["prompt"])
+  })
+
+  test("preserves an explicit admission conflict without retrying or admitting hidden context", async () => {
+    await using acp = await startSession({
+      fetch: (request) =>
+        request.path.endsWith("/prompt") && request.method === "POST"
+          ? Response.json(
+              {
+                _tag: "ConflictError",
+                message: "Selection changed. Review the connection and retry.",
+                resource: "selection",
+                kind: "selection_changed",
+              },
+              { status: 409 },
+            )
+          : undefined,
+    })
+    const error = await rpcError(
+      acp.prompt(acp.sessionId, [
+        { type: "text", text: "Original question" },
+        { type: "text", text: "Original context", annotations: { audience: ["assistant"] } },
+      ]),
+    )
+    expect(error).toMatchObject({
+      code: -32602,
+      message: "Invalid params: Selection changed. Review the connection and retry.",
+      data: { field: "selection" },
+    })
+    expect(
+      acp.server.requests.filter((request) => request.path.endsWith("/prompt") && request.method === "POST"),
+    ).toHaveLength(1)
+    expect(acp.server.submissions).toEqual([])
+  })
+
   test("streams an admitted turn and resolves with usage after its terminal event", async () => {
     const releaseAdmission = Promise.withResolvers<void>()
     await using acp = await startSession({ onPrompt: () => releaseAdmission.promise })
@@ -110,7 +178,15 @@ describe("acp prompt turns over the wire", () => {
       _meta: {},
     })
     expect(acp.server.submissions).toEqual([
-      { kind: "prompt", sessionID, id: expect.stringMatching(/^msg_/), text: "hi", files: [], delivery: "steer" },
+      {
+        kind: "prompt",
+        sessionID,
+        id: expect.stringMatching(/^msg_/),
+        text: "hi",
+        files: [],
+        delivery: "steer",
+        selection: { model: { providerID: "test", id: "second-model" } },
+      },
     ])
     expect(
       turnUpdates(acp.updates).map((item) => [
@@ -302,16 +378,10 @@ describe("acp prompt turns over the wire", () => {
 
     expect(response.stopReason).toBe("end_turn")
     expect(acp.server.submissions).toEqual([
-      {
-        kind: "synthetic",
-        sessionID: acp.sessionId,
-        text: "hidden context",
-        description: "ACP embedded context",
-        delivery: "steer",
-        resume: false,
-      },
       expect.objectContaining({
         kind: "prompt",
+        context: ["hidden context"],
+        selection: { model: { providerID: "test", id: "test-model" } },
         text: `compare\n[missing.md](${missing})\n[remote.png](https://example.com/remote.png)\n[missing.png](${missingImage})\nplease`,
         files: [
           { uri: file, name: "notes.md" },
@@ -328,7 +398,7 @@ describe("acp prompt turns over the wire", () => {
         ]),
       ),
     ).toMatchObject({ code: -32602, message: expect.stringContaining("image content has no data or uri") })
-    expect(acp.server.submissions).toHaveLength(2)
+    expect(acp.server.submissions).toHaveLength(1)
   })
 
   test.each<[string, (sessionID: string) => OmnixaEventEncoded, object]>([

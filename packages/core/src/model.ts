@@ -1,5 +1,6 @@
 import { Model } from "@omnixa/schema/model"
 import { isDeepStrictEqual } from "node:util"
+import { Hash } from "@omnixa/util/hash"
 import { Provider } from "./provider.js"
 import type { DeepMutable } from "./schema.js"
 import { Context, Effect, Layer, Option, Stream } from "effect"
@@ -12,6 +13,7 @@ import { AISDKNative } from "./aisdk-native.js"
 import { ModelGroup } from "./model-group.js"
 import type { ConfigModel } from "@omnixa/schema/config/model"
 import { Config } from "./config.js"
+import { ConfigProviderFile } from "./config/provider-file.js"
 import type { ModelSource } from "@omnixa/schema/model-source"
 import type { Integration } from "./integration.js"
 import type { IntegrationConnection } from "./integration/connection.js"
@@ -57,6 +59,9 @@ export type GroupRef = Model.GroupRef
 export const Selection = Model.Selection
 export type Selection = Model.Selection
 
+export const Intent = Model.Intent
+export type Intent = Model.Intent
+
 export const Info = Model.Info
 export type Info = Model.Info
 
@@ -89,6 +94,7 @@ export interface Editor {
 }
 
 export interface Interface extends State.Transformable<Editor> {
+  readonly revision: () => number
   readonly get: (
     providerID: Provider.ID,
     modelID: ID,
@@ -98,7 +104,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly available: (input?: Provider.ConnectionInput) => Effect.Effect<readonly Info[]>
   readonly default: () => Effect.Effect<Info | undefined, ModelGroup.UnavailableError>
   readonly selection: (options?: { readonly fallback: false }) => Effect.Effect<Selection | undefined>
-  readonly small: (providerID: Provider.ID) => Effect.Effect<Info | undefined>
+  readonly small: (providerID: Provider.ID, connection?: ModelSource.ConnectionRef) => Effect.Effect<Info | undefined>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Model") {}
@@ -226,6 +232,7 @@ const layer = Layer.effect(
     })
     yield* Effect.addFinalizer(() => State.shutdown(state.reload()))
     const cached = new Map<string, Catalog>()
+    const publishedCatalogs = new Map<string, Catalog>()
     const prepare = Effect.gen(function* () {
       groupEntries = yield* config.entries()
       const snapshots = new Map(
@@ -240,7 +247,8 @@ const layer = Layer.effect(
       return snapshots
     })
     // An unedited model keeps its shared definition object across rebuilds, so its merged output is reusable.
-    const merged = new WeakMap<Info, { provider: Provider.Info | undefined; model: Info }>()
+    const merged = new WeakMap<Info, { provider: Provider.Info | undefined; source: string; model: Info }>()
+    const embeddedSources = new Map<string, { value: string; identity: string }>()
     const read = Effect.fn("Model.snapshot")(function* (scope?: Provider.ConnectionInput) {
       const key = Provider.connectionKey(scope)
       if (scope && !requested.has(key)) requested.set(key, scope)
@@ -261,13 +269,29 @@ const layer = Layer.effect(
         const byProvider = new Map(
           Array.from(data.models, ([providerID, models]) => {
             const provider = current?.records.get(providerID)?.provider
+            const connection = Array.from(current?.connections ?? []).find(
+              ([id]) => id === (provider?.integrationID ?? providerID),
+            )?.[1]
+            const source = JSON.stringify(
+              connection?.type === "credential"
+                ? {
+                    type: connection.type,
+                    id: connection.id,
+                    instanceID: connection.instanceID,
+                    generation: connection.generation ?? 0,
+                  }
+                : connection === undefined
+                  ? null
+                  : { type: connection.type, name: connection.name, identityRevision: connection.identityRevision },
+            )
             return [
               providerID,
               new Map(
                 Array.from(models, ([id, model]) => {
                   const reusable = merged.get(model)
-                  if (reusable && reusable.provider === provider) return [id, reusable.model]
-                  const value = {
+                  if (reusable && reusable.provider === provider && reusable.source === source)
+                    return [id, reusable.model]
+                  const effective = {
                     ...model,
                     ...(provider?.canonical === undefined ? {} : { canonical: provider.canonical }),
                     package: model.package ?? provider?.package,
@@ -278,9 +302,47 @@ const layer = Layer.effect(
                     headers: Provider.mergeHeaders(provider?.headers, model.headers),
                     body: Provider.mergeOverlay(provider?.body, model.body),
                   } satisfies Info
+                  const configuration = {
+                    providerID,
+                    id,
+                    modelID: effective.modelID,
+                    canonical: effective.canonical,
+                    package: effective.package,
+                    providerSettings: provider?.settings,
+                    settings: effective.settings,
+                    headers: effective.headers,
+                    body: effective.body,
+                    variants: effective.variants,
+                    capabilities: effective.capabilities,
+                    compatibility: effective.compatibility,
+                    enabled: effective.enabled,
+                    limit: effective.limit,
+                    source,
+                  }
+                  const safe = ConfigProviderFile.redactValue(configuration)
+                  const sourceKey = JSON.stringify([key, providerID, id])
+                  const embedded = safe.redactedPaths.length === 0 ? undefined : JSON.stringify(configuration)
+                  const prior = embeddedSources.get(sourceKey)
+                  // A public version must never be a guessable digest of an embedded secret.
+                  // Returning to an old value is a fresh confirmation boundary.
+                  const identity =
+                    embedded === undefined
+                      ? undefined
+                      : prior?.value === embedded
+                        ? prior.identity
+                        : crypto.randomUUID()
+                  if (embedded !== undefined && identity !== undefined)
+                    embeddedSources.set(sourceKey, { value: embedded, identity })
+                  if (embedded === undefined) embeddedSources.delete(sourceKey)
+                  const value = {
+                    ...effective,
+                    sourceRevision: Hash.sha256(
+                      JSON.stringify({ configuration: safe.value, embeddedIdentity: identity }),
+                    ),
+                  }
                   const existing = previous?.byProvider.get(providerID)?.get(id) ?? reusable?.model
                   const materialized = existing && isDeepStrictEqual(existing, value) ? existing : value
-                  merged.set(model, { provider, model: materialized })
+                  merged.set(model, { provider, source, model: materialized })
                   return [id, materialized]
                 }),
               ),
@@ -302,21 +364,23 @@ const layer = Layer.effect(
           true,
         )
         cached.set(key, value)
+        if (!publishedCatalogs.has(key)) publishedCatalogs.set(key, value)
         return value
       }
     })
     const reload = () => prepare.pipe(Effect.andThen(state.reload()))
-    let published: { catalog: Catalog; entries: typeof groupEntries } | undefined
+    let publishedEntries: typeof groupEntries | undefined
     const notify: Effect.Effect<void> = Effect.gen(function* () {
-      const value = yield* read()
-      if (
-        published &&
-        value.all === published.catalog.all &&
-        isDeepStrictEqual(value.data.defaultModel, published.catalog.data.defaultModel) &&
-        isDeepStrictEqual(groupEntries, published.entries)
+      const values = yield* Effect.forEach(["", ...requested.keys()], (key) =>
+        read(requested.get(key)).pipe(Effect.map((value) => [key, value] as const)),
       )
-        return
-      published = { catalog: value, entries: groupEntries }
+      const unchanged = values.every(([key, value]) => {
+        const previous = publishedCatalogs.get(key)
+        return previous?.all === value.all && isDeepStrictEqual(value.data.defaultModel, previous.data.defaultModel)
+      })
+      if (unchanged && isDeepStrictEqual(groupEntries, publishedEntries)) return
+      values.forEach(([key, value]) => publishedCatalogs.set(key, value))
+      publishedEntries = groupEntries
       yield* bus.publish(
         Model.Event.Updated,
         {},
@@ -330,6 +394,7 @@ const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
     return Service.of({
+      revision: state.revision,
       transform: (update) => prepare.pipe(Effect.andThen(state.transform((editors) => editors.forEach(update)))),
       reload,
       get: Effect.fn("Model.get")((providerID, modelID, connection) =>
@@ -372,8 +437,8 @@ const layer = Layer.effect(
         const model = requested && value.byProvider.get(requested.providerID)?.get(requested.id)
         return model?.enabled ? model : value.available.find(supportsText)
       }),
-      small: Effect.fn("Model.small")(function* (providerID) {
-        const value = yield* read()
+      small: Effect.fn("Model.small")(function* (providerID, connection) {
+        const value = yield* read(connection ? { providerID, connection } : undefined)
         const models = value.available.filter(
           (model) =>
             model.providerID === providerID &&
@@ -419,10 +484,11 @@ export function parse(input: string): { providerID: Provider.ID; modelID: ID } {
 /** Config retains its historical `model` key at the input boundary. */
 export function fromConfig(selection: ConfigModel.Selection): Selection {
   if ("type" in selection) return new GroupRef({ type: "group", groupID: selection.groupID })
-  return Ref.make({
+  return Model.DirectSelection.make({
     providerID: selection.providerID,
     id: selection.model,
     ...(selection.variant === undefined ? {} : { variant: selection.variant }),
+    ...(selection.connection === undefined ? {} : { connection: selection.connection }),
   })
 }
 

@@ -36,8 +36,6 @@ type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
   revert: Pick<SessionRevert, "undo" | "redo">
   focusInput: () => void
-  // The composer's model, which a compaction runs with.
-  model: () => { id: string; providerID: string; variant?: string } | undefined
   compact?: SessionCompactionAction
 }
 
@@ -249,9 +247,7 @@ export const useSessionCommands = (actions: SessionCommandContext, options?: { r
 
     if (!sessionID) return
 
-    const run = actions.compact
-      ? actions.compact.run(sessionID)
-      : data.session.compact({ sessionID, model: actions.model() })
+    const run = actions.compact ? actions.compact.run(sessionID) : data.session.compact({ sessionID })
 
     await run.catch((cause: unknown) => {
       showToast({ title: formatServerError(cause, language.t, language.t("common.requestFailed")) })

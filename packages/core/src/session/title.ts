@@ -17,6 +17,9 @@ import type { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionUsage } from "./usage.js"
 import { SessionStore } from "./store.js"
+import { Model } from "../model.js"
+import { ModelResolver } from "../model-resolver.js"
+import { sameModel } from "./error.js"
 
 const MAX_LENGTH = 100
 const MAX_CONTEXT_LENGTH = 8_000
@@ -46,6 +49,7 @@ export const layer = Layer.effect(
     const store = yield* SessionStore.Service
     const db = (yield* Database.Service).db
     const goals = yield* SessionGoal.Service
+    const models = yield* Model.Service
 
     const attempt = Effect.fn("SessionTitle.attempt")(function* (input: {
       readonly session: SessionSchema.Info
@@ -74,6 +78,17 @@ export const layer = Layer.effect(
         messages: [Message.user(input.text)],
       })
       if (prepared.event.result !== undefined) return prepared.event.result
+      if (
+        !(yield* ModelResolver.validateSource({
+          model: { ...input.model.ref, ...(input.model.connection ? { connection: input.model.connection } : {}) },
+          sourceRevision: input.model.sourceRevision,
+        }).pipe(
+          Effect.provideService(Model.Service, models),
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ))
+      )
+        return undefined
       const goalAttempts = yield* goals
         .beforeAttempt({ sessionID: input.session.id, kind: "auxiliary" })
         .pipe(Effect.orDie)
@@ -102,7 +117,7 @@ export const layer = Layer.effect(
         ),
       )
       yield* recordUsage
-      if (failed) return
+      if (failed) return undefined
       return chunks
         .join("")
         .split("\n")
@@ -137,7 +152,34 @@ export const layer = Layer.effect(
             Effect.orElseSucceed(() => firstUser.text),
           )
         : firstUser.text
-      const selection = yield* context.selectTitle(session)
+      const attempts = firstUser.selection
+        ? []
+        : (yield* store
+            .messages({ sessionID, type: "assistant", order: "asc" })
+            .pipe(Effect.orElseSucceed(() => []))).flatMap((message) =>
+            message.type === "assistant" && message.origin?.kind === "step" && message.origin.sessionID === sessionID
+              ? (message.attempts ?? []).filter((attempt) => attempt.resultAnchorInputID === firstUser.id)
+              : [],
+          )
+      const proof = attempts[0]
+      // Missing legacy input facts never authorize borrowing a later Session default.
+      const intent =
+        firstUser.selection ??
+        (proof?.sourceRevision !== undefined &&
+        !Model.Selection.isGroup(proof.selection) &&
+        attempts.some((attempt) => attempt.terminal?.outputStarted) &&
+        attempts.every(
+          (attempt) =>
+            !Model.Selection.isGroup(attempt.selection) &&
+            attempt.sourceRevision === proof.sourceRevision &&
+            sameModel(
+              { ...attempt.model, connection: attempt.connection },
+              { ...proof.model, connection: proof.connection },
+            ),
+        )
+          ? { model: { ...proof.model, connection: proof.connection }, sourceRevision: proof.sourceRevision }
+          : undefined)
+      const selection = yield* context.selectTitle(session, intent)
       if (!selection) return
       const title =
         (yield* attempt({ session, agent: selection.agent, text, model: selection.selected })) ??
@@ -166,5 +208,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, llmClient, SessionContext.node, SessionStore.node, Database.node, SessionGoal.node],
+  deps: [Bus.node, llmClient, SessionContext.node, SessionStore.node, Database.node, SessionGoal.node, Model.node],
 })

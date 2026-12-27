@@ -19,10 +19,7 @@ function ContextTooltipRow(props: { name: JSX.Element; value: JSX.Element }) {
   )
 }
 
-export function ActiveSubagentsPill(props: {
-  session: MountedSession
-  onOpenSubagents?: (session: MountedSession) => void
-}) {
+function ActiveSubagentsPill(props: { session: MountedSession; onOpenSubagents?: (session: MountedSession) => void }) {
   const ctx = useExtension()
   const layout = ctx.layout
 
@@ -77,12 +74,18 @@ export function SessionContextUsage(props: {
   const i18n = useI18n()
   const expanded = useSessionControlsExpanded()
   const summaryID = createUniqueId()
-  syncCatalog(() => props.session)
 
   const variant = createMemo(() => props.variant ?? "button")
 
   const messages = createMemo(() =>
     props.session.id ? props.session.server.data.session.message.list(props.session.id) : [],
+  )
+
+  const currentUsage = createMemo(() => sessionContextUsage(messages()))
+  syncCatalog(
+    () => props.session,
+    undefined,
+    () => currentUsage()?.attempt,
   )
 
   const info = createMemo(() =>
@@ -106,10 +109,10 @@ export function SessionContextUsage(props: {
   )
 
   const context = createMemo(() => {
-    const current = sessionContextUsage(messages())
+    const current = currentUsage()
 
     if (!current) return
-    const model = catalogModel(props.session, current.model)?.model
+    const model = catalogModel(props.session, current.model, current.attempt)?.model
     const metrics = sessionWindowMetrics(current, model?.limit.context)
     const reuse = cachedReuseRate() ?? current.reuseRate
 

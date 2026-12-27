@@ -20,7 +20,7 @@ import { fetchSessionExport, sessionExportFilename } from "./export"
 import { createSessionContextFormatter } from "./format"
 import { breakdownMatchesCurrent, isDescendantSession, sessionContextUsage, sessionWindowMetrics } from "./usage"
 
-export type ContextCategoryKey =
+type ContextCategoryKey =
   | "messages"
   | "system"
   | "builtinTools"
@@ -386,9 +386,6 @@ export default function SessionContextTab(props: {
     }
   }
 
-  // Only sync provider/model catalog for this panel while it is visible.
-  syncCatalog(() => props.session, panel.visible)
-
   const info = createMemo(() => (props.session.id ? data().session.get(props.session.id) : undefined))
 
   const messages = createMemo(
@@ -403,6 +400,14 @@ export default function SessionContextTab(props: {
     { equals: same },
   )
 
+  const currentUsage = createMemo(() => sessionContextUsage(messages()))
+  // Only sync the actual request's catalog while the panel is visible.
+  syncCatalog(
+    () => props.session,
+    panel.visible,
+    () => currentUsage()?.attempt,
+  )
+
   const usd = createMemo(
     () =>
       new Intl.NumberFormat(i18n.locale(), {
@@ -412,33 +417,33 @@ export default function SessionContextTab(props: {
   )
 
   const context = createMemo(() => {
-    const currentUsage = sessionContextUsage(messages())
+    const current = currentUsage()
 
-    if (!currentUsage) return undefined
-    const entry = catalogModel(props.session, currentUsage.model)
+    if (!current) return undefined
+    const entry = catalogModel(props.session, current.model, current.attempt)
     const limit = entry?.model?.limit.context
-    const metricsSummary = sessionWindowMetrics(currentUsage, limit)
+    const metricsSummary = sessionWindowMetrics(current, limit)
 
     return {
-      message: currentUsage.message,
-      attempt: currentUsage.attempt,
-      model: currentUsage.model,
-      tokens: currentUsage.tokens,
-      providerLabel: entry?.provider.name ?? currentUsage.model.providerID,
-      modelLabel: entry?.model?.name ?? currentUsage.model.id,
+      message: current.message,
+      attempt: current.attempt,
+      model: current.model,
+      tokens: current.tokens,
+      providerLabel: entry?.provider.name ?? current.model.providerID,
+      modelLabel: entry?.model?.name ?? current.model.id,
       limit: metricsSummary.limit,
-      input: currentUsage.tokens?.input,
-      windowScope: currentUsage.windowScope,
-      windowInput: currentUsage.windowInput,
-      windowOutput: currentUsage.windowOutput,
-      lastEffectiveInput: currentUsage.lastEffectiveInput,
-      billedTotal: currentUsage.billedTotal,
-      total: currentUsage.total,
+      input: current.tokens?.input,
+      windowScope: current.windowScope,
+      windowInput: current.windowInput,
+      windowOutput: current.windowOutput,
+      lastEffectiveInput: current.lastEffectiveInput,
+      billedTotal: current.billedTotal,
+      total: current.total,
       usage: metricsSummary.percent,
       ratio: metricsSummary.ratio,
       remaining: metricsSummary.remaining,
       canCompactAt80: metricsSummary.canCompactAt80,
-      reuseRate: currentUsage.reuseRate,
+      reuseRate: current.reuseRate,
     }
   })
 
@@ -482,17 +487,7 @@ export default function SessionContextTab(props: {
     return currentUsage?.total
   })
 
-  const windowLimit = createMemo(() => {
-    const diagModel = matchedBreakdown()?.model
-
-    if (diagModel) {
-      const limit = catalogModel(props.session, diagModel)?.model?.limit.context
-
-      if (limit !== undefined && limit > 0) return limit
-    }
-
-    return context()?.limit
-  })
+  const windowLimit = createMemo(() => context()?.limit)
 
   const windowSummary = createMemo(() => {
     const total = provenTotal()

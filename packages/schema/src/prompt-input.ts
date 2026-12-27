@@ -1,5 +1,6 @@
 export * as PromptInput from "./prompt-input.js"
 
+import { Model } from "./model.js"
 import { Schema } from "effect"
 import { WorkflowRef } from "./composition-ref.js"
 import { ExecutionSource } from "./execution-source.js"
@@ -53,9 +54,12 @@ export const SkillAttachment = Schema.Struct({
 
 export const Prompt = Schema.Struct({
   text: Schema.String,
+  /** Model-visible context admitted with the text and omitted from the visible transcript. */
+  context: Schema.Array(Schema.String).pipe(optional),
   files: Schema.Array(FileAttachment).pipe(optional),
   agents: Schema.Array(AgentAttachment).pipe(optional),
   skills: Schema.Array(SkillAttachment).pipe(optional),
   workWorkflow: WorkWorkflowRequest.pipe(optional),
   executionSource: ExecutionSource.Selection.pipe(optional),
+  selection: Model.Intent.pipe(optional),
 }).annotate({ identifier: "PromptInput" })

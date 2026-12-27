@@ -206,6 +206,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       title: forkTitle(parent.title ?? undefined),
       agent: event.data.controller?.kind === "root" ? Agent.ID.make("meta") : (event.data.agent ?? parent.agent),
       model: event.data.model ?? parent.model,
+      model_bindings: parent.model_bindings,
       controller: event.data.controller,
       executor_preference: event.data.executorPreference,
       metadata: parent.metadata,
@@ -649,6 +650,7 @@ const layer = Layer.effectDiscard(
             work_contract: event.data.workContract ?? null,
             assistant_contract: event.data.assistantContract ?? parent?.assistant_contract ?? null,
             slug: event.data.slug,
+            selection_revision: 0,
             directory: event.data.location.directory,
             path: event.data.subpath,
             title: event.data.title,
@@ -656,6 +658,10 @@ const layer = Layer.effectDiscard(
             controller: event.data.controller,
             executor_preference: event.data.executorPreference,
             model: event.data.model,
+            model_bindings:
+              event.data.model && !Model.Selection.isGroup(event.data.model) && event.data.model.connection
+                ? { ...event.data.modelBindings, [event.data.model.providerID]: event.data.model.connection }
+                : event.data.modelBindings,
             execution_source: event.data.executionSource,
             metadata: event.data.metadata,
             permission: event.data.permissions,
@@ -685,6 +691,7 @@ const layer = Layer.effectDiscard(
           .set({
             directory: event.data.location.directory,
             path: event.data.subpath,
+            selection_revision: sql`${SessionTable.selection_revision} + 1`,
             ...(event.data.projectID ? { project_id: event.data.projectID } : {}),
             workspace_id: event.data.location.workspaceID ? Workspace.ID.make(event.data.location.workspaceID) : null,
             time_updated: event.created,
@@ -799,6 +806,15 @@ const layer = Layer.effectDiscard(
           .set({
             agent: event.data.agent,
             ...(event.data.model ? { model: event.data.model } : {}),
+            ...(event.data.model && !Model.Selection.isGroup(event.data.model) && event.data.model.connection
+              ? {
+                  model_bindings: {
+                    ...row?.model_bindings,
+                    [event.data.model.providerID]: event.data.model.connection,
+                  },
+                }
+              : {}),
+            selection_revision: sql`${SessionTable.selection_revision} + 1`,
             ...(controller ? { controller } : {}),
             time_updated: event.created,
           })
@@ -830,10 +846,39 @@ const layer = Layer.effectDiscard(
           .where(eq(SessionTable.id, event.data.sessionID))
           .get()
           .pipe(Effect.orDie)
+        if (event.data.apply === "current") {
+          const current = yield* SessionInputResult.current(db, event.data.sessionID)
+          if (!current || current.anchorInputID !== event.data.anchorInputID)
+            return yield* Effect.die(
+              new ControllerConflictError({
+                sessionID: event.data.sessionID,
+                field: "model",
+                kind: "current_input_changed",
+                message: "The selected input ended before its model change was applied",
+              }),
+            )
+        }
         yield* run(db, event)
         yield* db
           .update(SessionTable)
-          .set({ model: event.data.model, time_updated: event.created })
+          .set({
+            model: event.data.model,
+            selection_revision: sql`${SessionTable.selection_revision} + 1`,
+            model_bindings:
+              !Model.Selection.isGroup(event.data.model) && event.data.model.connection
+                ? { ...row?.model_bindings, [event.data.model.providerID]: event.data.model.connection }
+                : row?.model_bindings,
+            ...(event.data.apply === "current"
+              ? {
+                  execution_model: {
+                    model: event.data.model,
+                    selectionRevision: (row?.selection_revision ?? 0) + 1,
+                    ...(event.data.sourceRevision === undefined ? {} : { sourceRevision: event.data.sourceRevision }),
+                  },
+                }
+              : {}),
+            time_updated: event.created,
+          })
           .where(eq(SessionTable.id, event.data.sessionID))
           .run()
           .pipe(Effect.orDie)
@@ -850,10 +895,38 @@ const layer = Layer.effectDiscard(
             .pipe(Effect.orDie)
       }),
     )
+    yield* bus.project(SessionEvent.ModelBindingSelected, (event) =>
+      Effect.gen(function* () {
+        const row = yield* db
+          .select()
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        const selected = row?.model && Schema.decodeUnknownSync(Model.Selection)(row.model)
+        yield* db
+          .update(SessionTable)
+          .set({
+            model_bindings: { ...row?.model_bindings, [event.data.providerID]: event.data.connection },
+            ...(selected && !Model.Selection.isGroup(selected) && selected.providerID === event.data.providerID
+              ? { model: { ...selected, connection: event.data.connection } }
+              : {}),
+            selection_revision: sql`${SessionTable.selection_revision} + 1`,
+            time_updated: event.created,
+          })
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .run()
+          .pipe(Effect.orDie)
+      }),
+    )
     yield* bus.project(SessionEvent.ExecutorSelected, (event) =>
       db
         .update(SessionTable)
-        .set({ executor_preference: event.data.executorPreference, time_updated: event.created })
+        .set({
+          executor_preference: event.data.executorPreference,
+          selection_revision: sql`${SessionTable.selection_revision} + 1`,
+          time_updated: event.created,
+        })
         .where(eq(SessionTable.id, event.data.sessionID))
         .run()
         .pipe(Effect.orDie),
@@ -863,6 +936,7 @@ const layer = Layer.effectDiscard(
         .update(SessionTable)
         .set({
           execution_source: Schema.encodeSync(ExecutionSource.Selection)(event.data.executionSource),
+          selection_revision: sql`${SessionTable.selection_revision} + 1`,
           time_updated: event.created,
         })
         .where(eq(SessionTable.id, event.data.sessionID))
@@ -1132,10 +1206,12 @@ const layer = Layer.effectDiscard(
                     : { kind: "historical" },
                 metadata: input.payload.metadata,
                 text: input.payload.text,
+                context: input.payload.context,
                 files: input.payload.files,
                 agents: input.payload.agents,
                 skills: input.payload.skills,
                 executionSource: input.payload.executionSource,
+                selection: input.payload.selection,
                 time: { created: DateTime.makeUnsafe(event.created) },
               }
             : {
@@ -1153,6 +1229,23 @@ const layer = Layer.effectDiscard(
                 time: { created: DateTime.makeUnsafe(event.created) },
               },
         )
+        const selection = input.type === "user" ? (input.payload.selection ?? event.data.selection) : undefined
+        if (selection) {
+          const current = yield* db
+            .select({ revision: SessionTable.selection_revision })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, event.data.sessionID))
+            .get()
+            .pipe(Effect.orDie)
+          yield* db
+            .update(SessionTable)
+            .set({
+              execution_model: { ...selection, selectionRevision: current?.revision ?? selection.selectionRevision },
+            })
+            .where(eq(SessionTable.id, event.data.sessionID))
+            .run()
+            .pipe(Effect.orDie)
+        }
         yield* SessionInputResult.projectMembership(db, event)
         if (input.type === "user") yield* Consultation.projectDelivered(db, input).pipe(Effect.orDie)
         yield* metas.materialize(event)

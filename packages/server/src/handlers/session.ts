@@ -69,6 +69,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         sessionID: error.sessionID,
         message: `Session is busy: ${error.sessionID}`,
       })
+    const modelMutation = (effect: ReturnType<typeof session.switchModel>) =>
+      effect.pipe(
+        locationErrors,
+        Effect.catchTag("Session.NotFoundError", missingSession),
+        Effect.catchTag("Session.ControllerConflictError", invalidController),
+        Effect.catchTag("SessionComposition.SnapshotNotFoundError", invalidComposition),
+        Effect.catchTag("SessionComposition.SnapshotDecodeError", invalidComposition),
+        Effect.catchTag("SessionComposition.DependencyMissingError", invalidComposition),
+        Effect.catchTag("SessionComposition.AgentDelegationForbiddenError", invalidComposition),
+        Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
+        Effect.as(HttpApiSchema.NoContent.make()),
+      )
     const pendingMutation = (effect: ReturnType<typeof session.cancelInbox>, conflict: string) =>
       effect.pipe(
         Effect.catchTag("Session.NotFoundError", missingSession),
@@ -195,6 +207,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 linkedAssets: ctx.payload.linkedAssets,
                 agent: ctx.payload.agent,
                 model: ctx.payload.model,
+                modelBindings: ctx.payload.modelBindings,
                 metadata: ctx.payload.metadata,
                 permissions: ctx.payload.permissions,
                 ...(ctx.payload.agentAdoption === undefined
@@ -529,21 +542,11 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           return HttpApiSchema.NoContent.make()
         }),
       )
-      .handle(
-        "session.switchModel",
-        Effect.fn(function* (ctx) {
-          yield* session.switchModel({ sessionID: ctx.params.sessionID, model: ctx.payload.model }).pipe(
-            locationErrors,
-            Effect.catchTag("Session.NotFoundError", missingSession),
-            Effect.catchTag("Session.ControllerConflictError", invalidController),
-            Effect.catchTag("SessionComposition.SnapshotNotFoundError", invalidComposition),
-            Effect.catchTag("SessionComposition.SnapshotDecodeError", invalidComposition),
-            Effect.catchTag("SessionComposition.DependencyMissingError", invalidComposition),
-            Effect.catchTag("SessionComposition.AgentDelegationForbiddenError", invalidComposition),
-            Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
-          )
-          return HttpApiSchema.NoContent.make()
-        }),
+      .handle("session.switchModel", (ctx) =>
+        modelMutation(session.switchModel({ sessionID: ctx.params.sessionID, ...ctx.payload })),
+      )
+      .handle("session.bindConnection", (ctx) =>
+        modelMutation(session.bindConnection({ sessionID: ctx.params.sessionID, ...ctx.payload })),
       )
       .handle(
         "session.previewExecutionSource",
@@ -672,11 +675,13 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 sessionID: ctx.params.sessionID,
                 id: ctx.payload.id,
                 text: ctx.payload.text,
+                context: ctx.payload.context,
                 files: ctx.payload.files,
                 agents: ctx.payload.agents,
                 skills: ctx.payload.skills,
                 workWorkflow: ctx.payload.workWorkflow,
                 executionSource: ctx.payload.executionSource,
+                selection: ctx.payload.selection,
                 metadata: ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
@@ -696,11 +701,16 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 Effect.catchTag("Session.PromptConflictError", (error) =>
                   Effect.fail(
                     new ConflictError({
-                      message: `Prompt message ID conflicts with an existing durable record: ${error.messageID}`,
+                      message:
+                        error.reason === "cancelled"
+                          ? `This input was cancelled: ${error.messageID}`
+                          : `Prompt message ID conflicts with an existing durable record: ${error.messageID}`,
                       resource: error.messageID,
+                      kind: error.reason,
                     }),
                   ),
                 ),
+                Effect.catchTag("Session.ControllerConflictError", invalidController),
                 Effect.catchTag("Session.AttachmentError", (error) =>
                   Effect.fail(new InvalidRequestError({ message: error.message, field: "files" })),
                 ),
@@ -752,6 +762,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                   }),
                 ),
               ),
+              Effect.catchTag("Session.ControllerConflictError", invalidController),
               locationErrors,
             )
           return HttpApiSchema.NoContent.make()
@@ -841,6 +852,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                     }),
                   ),
                 ),
+                locationErrors,
               ),
           }
         }),
@@ -946,7 +958,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           yield* session.cancelInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID }).pipe(
             Effect.catchTag("Session.NotFoundError", missingSession),
-            Effect.catchTag("Session.InboxConflictError", () => Effect.void),
+            Effect.catchTag("Session.InboxConflictError", (error) =>
+              error.reason === "cancelled"
+                ? Effect.void
+                : new ConflictError({
+                    resource: error.inboxID,
+                    kind: error.reason ?? "unavailable",
+                    message:
+                      error.reason === "delivered"
+                        ? `This input has already been delivered and cannot be cancelled: ${error.inboxID}`
+                        : `This input is not pending and cancellation could not be confirmed: ${error.inboxID}`,
+                  }),
+            ),
           )
           return HttpApiSchema.NoContent.make()
         }),

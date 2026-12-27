@@ -22,6 +22,35 @@ describe("prompt history", () => {
     ])
   })
 
+  test("retains a complete unconfirmed request with its original server and session", () => {
+    const draft = entry("Explain the original selection", [{ uri: "file:///original.png" }])
+    const value: PromptInfo = {
+      ...draft,
+      retry: {
+        server: "http://127.0.0.1:12345/",
+        request: {
+          id: "msg_original",
+          sessionID: "ses_original",
+          text: draft.text,
+          files: draft.files,
+          context: ["Original hidden context"],
+          selection: {
+            model: { providerID: "provider", id: "shared", connection: { type: "credential", id: "cred_a" } },
+            selectionRevision: 4,
+          },
+          delivery: "steer",
+        },
+        draft,
+      },
+    }
+    expect(parsePromptHistory(JSON.stringify(value))).toEqual([value])
+    expect(
+      parsePromptHistory(
+        JSON.stringify({ ...value, retry: { ...value.retry, request: { text: "Missing identity" } } }),
+      ),
+    ).toEqual([])
+  })
+
   test("ignores the legacy parts shape", () => {
     expect(parsePromptHistory(JSON.stringify({ input: "old", parts: [] }))).toEqual([])
   })

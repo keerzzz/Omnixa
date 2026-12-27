@@ -1,11 +1,12 @@
 import { Schema } from "effect"
 import { sameExecutorPreference } from "@/providers/models/agent"
 import { SessionMessage } from "@omnixa/schema/session-message"
-import type { SessionExecutorPreference, SessionMessageUser } from "@omnixa/client/promise"
+import { ClientError, type SessionExecutorPreference, type SessionMessageUser } from "@omnixa/client/promise"
 import type { Accessor } from "solid-js"
+import { unwrap } from "solid-js/store"
 import type { PromptComment } from "./comment-note"
 import type { PromptHistoryComment } from "./history/entry"
-import type { ImageAttachmentPart, Prompt } from "./state"
+import type { ComposerStore, ImageAttachmentPart, Prompt } from "./state"
 import { clonePrompt, promptLength } from "./prompt-parts"
 import type { ComposerAdapter, ComposerDelivery, ComposerSelection, ComposerSession } from "./adapter"
 import { createComposerSubmission } from "./submission-state"
@@ -15,6 +16,7 @@ import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
 import { isAttachment } from "./prompt-parts"
 import type { ModelSelection } from "@/providers/models/selection"
 import { parseSlashCommand } from "./client-slash-command"
+import { RetryAdmission } from "./schema"
 import { sameKey, toSelection } from "@/providers/models/key"
 
 export class SelectionReadbackError extends Schema.TaggedError<SelectionReadbackError>()("SelectionReadbackError", {
@@ -35,9 +37,12 @@ type ComposerSubmission = {
   mode: "normal" | "shell"
   prompt: Prompt
   context: ReturnType<ComposerAdapter["state"]["context"]["items"]>
+  hiddenContext?: SessionMessageUser["context"]
   text: string
   images: ImageAttachmentPart[]
   selection: ComposerSelection
+  intent?: SessionMessageUser["selection"]
+  admission?: NonNullable<ComposerStore["retry"]>["admission"]
   delivery: ComposerDelivery
 }
 
@@ -124,7 +129,8 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
         ),
     })
 
-    const read = readSubmission(input, submission.prompt, submission.context, text, options?.alternate ?? false)
+    const target = input.adapter.kind === "active-session" ? input.adapter.session() : undefined
+    const read = readSubmission(input, submission.prompt, submission.context, text, options?.alternate ?? false, target)
 
     if (!read) {
       if (input.adapter.working() && input.adapter.kind === "active-session") void input.adapter.interrupt()
@@ -170,7 +176,7 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
       const started =
         input.adapter.kind === "active-session"
           ? {
-              session: input.adapter.session(),
+              session: target!,
               cleanupReady: Promise.resolve(),
               trackSessionCommit: input.adapter.controls().model.selection.trackSessionCommit,
             }
@@ -182,9 +188,11 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
 
       input.addToHistory(value.prompt, value.mode)
       input.resetHistory()
-      const restore = () => restoreSubmission(input, submission, value, comments)
+      const restore = (retry = true) => restoreSubmission(input, submission, value, comments, retry)
 
       if (value.mode === "normal" && !command) {
+        if (input.adapter.kind === "new-session" && value.intent)
+          value.intent = { ...value.intent, selectionRevision: session.current()?.selectionRevision }
         session.handoff?.set(handoffMessage(value))
         const optimisticBusy = !input.adapter.working()
 
@@ -216,9 +224,17 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
             return
           }
 
-          failSubmission(input, session, "prompt", result.error, restore, value.id, () => {
-            if (optimisticBusy) session.data.session.setStatus(session.id, "idle")
-          })
+          failSubmission(
+            input,
+            session,
+            "prompt",
+            result.error,
+            () => restore(result.error instanceof ClientError && result.error.reason === "Transport"),
+            value.id,
+            () => {
+              if (optimisticBusy) session.data.session.setStatus(session.id, "idle")
+            },
+          )
         })
 
         return
@@ -295,6 +311,8 @@ function handoffMessage(value: ComposerSubmission): SessionMessageUser {
     id: value.id,
     type: "user",
     text: value.text,
+    ...(value.hiddenContext ? { context: value.hiddenContext } : {}),
+    ...(value.intent ? { selection: value.intent } : {}),
     files: value.images.map((image) => ({
       data: "",
       mime: image.mime,
@@ -342,6 +360,7 @@ function readSubmission(
   context: ComposerSubmission["context"],
   text: string,
   alternate: boolean,
+  session?: ComposerSession,
 ): ComposerSubmission | undefined {
   const mode = input.mode()
 
@@ -361,6 +380,11 @@ function readSubmission(
   }
 
   const retry = input.adapter.state.retry.current()
+  const model = toSelection(selection.model, selection.variant)
+  const current = session?.current()
+  const bindings = input.adapter.kind === "new-session" ? input.adapter.bindings?.() : current?.modelBindings
+  const connection = "type" in model ? undefined : bindings?.[model.providerID]
+  const hiddenContext = input.adapter.kind === "new-session" ? input.adapter.context?.() : undefined
 
   const retryID =
     retry &&
@@ -377,8 +401,22 @@ function readSubmission(
     context,
     text,
     images,
-    selection,
-    delivery: input.delivery?.(alternate) ?? "steer",
+    selection: { ...selection, ...(bindings ? { modelBindings: structuredClone(unwrap(bindings)) } : {}) },
+    ...(hiddenContext ? { hiddenContext: [...hiddenContext] } : {}),
+    ...(retryID && retry?.admission ? { admission: structuredClone(unwrap(retry.admission)) } : {}),
+    ...(!selection.executionSource || selection.executionSource.source === "builtin"
+      ? {
+          intent:
+            retryID && retry?.admission?.selection
+              ? structuredClone(unwrap(retry.admission.selection))
+              : {
+                  model: { ...model, ...(connection ? { connection: { ...connection } } : {}) },
+                  ...(current?.selectionRevision === undefined ? {} : { selectionRevision: current.selectionRevision }),
+                  ...(selection.sourceRevision === undefined ? {} : { sourceRevision: selection.sourceRevision }),
+                },
+        }
+      : {}),
+    delivery: retryID && retry?.admission ? retry.admission.delivery : (input.delivery?.(alternate) ?? "steer"),
   }
 }
 
@@ -391,6 +429,7 @@ function currentSelection(input: ComposerSubmitInput): ComposerSelection | undef
 
   if (!agent) return
   if (!model && !external) return
+  if (!external && controls.model.selection.variant.unavailable?.()) return
 
   const preference = agent === "meta" ? controls.executor?.preference() : undefined
 
@@ -404,6 +443,7 @@ function currentSelection(input: ComposerSubmitInput): ComposerSelection | undef
 
   return {
     agent,
+    sourceRevision: controls.model.selection.current()?.sourceRevision,
     executorPreference: preference
       ? { ...preference, model: preference.model ? { ...preference.model } : undefined }
       : undefined,
@@ -434,6 +474,7 @@ function restoreSubmission(
   submission: ReturnType<typeof createComposerSubmission>,
   value: ComposerSubmission,
   comments: PromptHistoryComment[],
+  retry: boolean,
 ) {
   const restored = submission.restore()
 
@@ -481,11 +522,17 @@ function restoreSubmission(
   })
 
   // A recovered follow-up changes the payload, so it must use a new admission ID.
-  if (value.mode === "normal" && restored.prompt === submission.prompt) {
+  if (retry && value.mode === "normal" && restored.prompt === submission.prompt) {
     restored.target.retry.set(
       "type" in value.selection.model
-        ? { id: value.id, agent: value.selection.agent, ...value.selection.model }
-        : { id: value.id, agent: value.selection.agent, ...value.selection.model, variant: value.selection.variant },
+        ? { id: value.id, agent: value.selection.agent, ...value.selection.model, admission: value.admission }
+        : {
+            id: value.id,
+            agent: value.selection.agent,
+            ...value.selection.model,
+            variant: value.selection.variant,
+            admission: value.admission,
+          },
     )
   }
 
@@ -551,6 +598,7 @@ async function applySelection(
   selection: ComposerSelection,
   track?: ModelSelection["trackSessionCommit"],
   beforeModel?: () => Promise<void>,
+  mode: "commit" | "admit" = "commit",
 ) {
   const release = track?.(session.id, selection)
 
@@ -563,11 +611,14 @@ async function applySelection(
       return true
     }
 
-    if (current?.agent !== selection.agent || (selection.agent === "meta" && !current?.controller))
+    const switched = current?.agent !== selection.agent || (selection.agent === "meta" && !current?.controller)
+    const protectedSelection = current?.controller || selection.agent === "meta"
+
+    if (switched)
       await session.api.switchAgent({
         sessionID: session.id,
         agent: selection.agent,
-        model: toSelection(selection.model, selection.variant),
+        ...(mode === "commit" || protectedSelection ? { model: toSelection(selection.model, selection.variant) } : {}),
       })
 
     if (
@@ -587,7 +638,10 @@ async function applySelection(
 
     await beforeModel?.()
 
-    if (!selection.executionSource || selection.executionSource.source === "builtin") {
+    if (
+      (mode === "commit" || protectedSelection) &&
+      (!selection.executionSource || selection.executionSource.source === "builtin")
+    ) {
       // The server deduplicates unchanged selections; cached SSE state may still be behind an earlier switch.
       await session.api.switchModel({
         sessionID: session.id,
@@ -595,16 +649,22 @@ async function applySelection(
       })
     }
 
-    if (current?.controller || selection.agent === "meta") {
+    if (protectedSelection || (mode === "admit" && switched)) {
       session.data.session.invalidate?.(session.id)
       const canonical = await session.data.session.readback?.(session.id)
 
       if (!canonical) throw new SelectionReadbackError({ reason: "unadopted" })
-      const result = release?.(canonical)
+      if (!protectedSelection && canonical.agent !== selection.agent)
+        throw new SelectionReadbackError({ reason: "mismatch" })
+      if (protectedSelection) {
+        const result = release?.(canonical)
 
-      if (result === "stale") return false
+        if (result === "stale") return false
 
-      if (result !== "acknowledged") throw new SelectionReadbackError({ reason: "mismatch" })
+        if (result !== "acknowledged") throw new SelectionReadbackError({ reason: "mismatch" })
+      }
+
+      return canonical
     }
 
     return true
@@ -620,49 +680,64 @@ async function sendPrompt(
   track: ModelSelection["trackSessionCommit"] | undefined,
   onAdmit: () => void,
 ) {
-  const request = await buildSubmissionRequest(session, value)
+  if (!value.admission) {
+    const request = await buildSubmissionRequest(session, value)
+    let intent = value.intent
+    // Revert settlement stays ahead of admission. The captured model and account
+    // travel with the inbox item instead of changing unrelated active work.
+    const settle = async () => {
+      if (session.current()?.revert) await session.api.revert.commit({ sessionID: session.id })
+    }
 
-  // Switching agent or model reconfigures the session immediately, and with it
-  // the remainder of a running turn. A steer targets that turn, so its
-  // selection applies now; a queued follow-up must not reconfigure the turn it
-  // waits behind, so it runs with the session selection at delivery time (the
-  // intended selection stays recorded in its metadata).
-  // Like the TUI, a staged revert settles after the agent switch and before the model switch and admission. The
-  // server would otherwise commit it on admission and delete every row from its boundary on, the model switch too.
-  const settle = async () => {
-    if (session.current()?.revert) await session.api.revert.commit({ sessionID: session.id })
+    if (value.delivery === "steer") {
+      const result = await applySelection(session, value.selection, track, settle, "admit")
+
+      if (!result) return false
+      if (intent && result !== true) intent = { ...intent, selectionRevision: result.selectionRevision }
+    }
+
+    if (value.delivery === "queue") await settle()
+
+    // Store the same JSON payload the transport sends, with absent optional fields omitted.
+    value.admission = Schema.decodeUnknownSync(Schema.fromJsonString(RetryAdmission))(
+      JSON.stringify({
+        id: value.id,
+        sessionID: session.id,
+        delivery: value.delivery,
+        text: request.text,
+        ...(value.hiddenContext ? { context: value.hiddenContext } : {}),
+        files: request.files.map((file) => ({
+          uri: file.uri,
+          name: file.name,
+          description: file.description,
+          mention: file.mention,
+        })),
+        agents: request.agents,
+        skills: request.skills,
+        ...(intent ? { selection: intent } : {}),
+        ...(value.selection.executionSource ? { executionSource: value.selection.executionSource } : {}),
+        metadata: {
+          displayText: request.displayText,
+          comments: request.comments,
+          attachments: request.attachments,
+          sessionReferences: request.sessionReferences,
+          agent: value.selection.agent,
+          model: selectionModel(value.selection),
+          ...executorMetadata(value.selection),
+        },
+      }),
+    )
   }
 
-  if (value.delivery === "steer" && !(await applySelection(session, value.selection, track, settle))) return false
+  const admission = value.admission
 
-  if (value.delivery === "queue") await settle()
+  if (admission.sessionID !== session.id) throw new SelectionReadbackError({ reason: "mismatch" })
 
-  const admission = {
-    id: value.id,
-    sessionID: session.id,
-    delivery: value.delivery,
-    text: request.text,
-    files: request.files.map((file) => ({
-      uri: file.uri,
-      name: file.name,
-      description: file.description,
-      mention: file.mention,
-    })),
-    agents: request.agents,
-    skills: request.skills,
-    ...(value.selection.executionSource ? { executionSource: value.selection.executionSource } : {}),
-    metadata: {
-      displayText: request.displayText,
-      comments: request.comments,
-      attachments: request.attachments,
-      sessionReferences: request.sessionReferences,
-      agent: value.selection.agent,
-      model: selectionModel(value.selection),
-      ...executorMetadata(value.selection),
-    },
-  }
+  const sending = session.data.session.prompt(admission).catch((error: unknown) => {
+    if (!(error instanceof ClientError) || error.reason !== "Transport") throw error
 
-  const sending = session.data.session.prompt(admission).catch(() => session.data.session.prompt(admission))
+    return session.data.session.prompt(admission)
+  })
   onAdmit()
   await sending
 

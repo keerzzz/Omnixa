@@ -13,6 +13,7 @@ import type { SessionResponseActionInput } from "../actions"
 import type { SessionDocument } from "../document"
 import { DataProvider } from "../context/data"
 import { SessionTimeline } from "./session-timeline"
+import { AssistantAttemptsPopover } from "../message/attempt-details"
 import type { ReasoningMode } from "./projection"
 import { CurrentSessionProviders, CurrentSessionTimelineStory } from "../storybook/current-session-story"
 import {
@@ -833,7 +834,49 @@ const RichUserAttachments = {
   ),
 }
 
+function ConnectionAttemptsStory() {
+  const message: SessionMessageAssistant = {
+    id: "msg_connection_history",
+    type: "assistant",
+    agent: "build",
+    model: STORY_MODEL,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    content: [{ type: "text", text: "Saved connection history" }],
+    time: { created: STORY_TIME, completed: STORY_TIME + 2 },
+    attempts: ["saved", "legacy"].map((id, ordinal) => ({
+      ordinal,
+      attemptID: "attempt_" + id,
+      agent: "build",
+      selection: STORY_MODEL,
+      model: STORY_MODEL,
+      apiModelID: STORY_MODEL.id,
+      connection: { type: "credential", id: "private_credential_" + id },
+      ...(id === "saved" ? { connectionAlias: "Personal account at dispatch" } : {}),
+      quote: { status: "unknown" },
+      goalRefs: [],
+      transition: "initial",
+      started: STORY_TIME + ordinal,
+      observations: [],
+    })),
+  }
+  const document = {
+    sessionID: CURRENT_SESSION_ID,
+    messages: [message],
+    status: { type: "idle" },
+    diffs: [],
+  } satisfies SessionDocument
+  return (
+    <CurrentSessionProviders document={document}>
+      <section class="p-6">
+        <AssistantAttemptsPopover messages={[message]} />
+      </section>
+    </CurrentSessionProviders>
+  )
+}
+
 const conversationScenarios = {
+  connections: { render: () => <ConnectionAttemptsStory /> },
   coordination: { render: () => <CoordinationStory /> },
   responses: { render: () => <ResponseActionsStory /> },
   reasoning: AgentReasoning,

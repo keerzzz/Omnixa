@@ -49,6 +49,8 @@ import type {
   ExecutionSourceModelSnapshot,
   ExecutionSourcePreferences,
   SessionBindingsOutput,
+  SessionSwitchModelInput,
+  SessionBindConnectionInput,
 } from "@omnixa/client/promise"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
@@ -76,6 +78,7 @@ import { SessionTaskEvent } from "@omnixa/schema/session-task-event"
 import { Worktree } from "@omnixa/schema/worktree"
 import { ApiNotFoundError, ConflictError, InvalidRequestError, ServiceUnavailableError } from "@omnixa/protocol/errors"
 import type { SessionInstanceGroup } from "@omnixa/protocol/groups/session-instance"
+import { ModelListScope } from "@omnixa/protocol/groups/model"
 import { WorkspaceRoutingQuery } from "@omnixa/protocol/middleware/workspace-routing"
 import { LegacyDelegationState } from "@omnixa/protocol/groups/delegation"
 import {
@@ -163,6 +166,7 @@ export type MockFileContent =
 export interface MockServerConfig {
   server?: string
   provider: Resolvable<MockProviderCatalog>
+  modelCatalog?: (scope: typeof ModelListScope.Type) => MockProviderCatalog
   agents?: Resolvable<AgentInfo[]>
   executionSources?: Resolvable<readonly ExecutionSourceCatalogEntry[]>
   discoverExecutionSource?: (input: {
@@ -170,6 +174,9 @@ export interface MockServerConfig {
     instanceID: string
     directory: string
   }) => ExecutionSourceModelSnapshot
+  onSessionSelection?: (
+    input: ({ action: "model" } & SessionSwitchModelInput) | ({ action: "binding" } & SessionBindConnectionInput),
+  ) => void | InvalidRequestError | Promise<void | InvalidRequestError>
   sessionBindings?: (sessionID: string) => SessionBindingsOutput | Promise<SessionBindingsOutput>
   executionSourcePreferences?: Resolvable<ExecutionSourcePreferences>
   onExecutionSourcePreferencesUpdate?: (preferences: ExecutionSourcePreferences) => void
@@ -198,6 +205,8 @@ export interface MockServerConfig {
   ) =>
     | Schema.Codec.Encoded<typeof ProviderDiscovery.Read>
     | Promise<Schema.Codec.Encoded<typeof ProviderDiscovery.Read>>
+  onCredentialUpdate?: (credentialID: string, label: string) => void
+  onCredentialRemove?: (credentialID: string) => void
   onProviderDefinitionSave?: (
     input: typeof ProviderDefinition.SaveInput.Type,
   ) =>
@@ -567,7 +576,11 @@ export interface MockServerConfig {
   onPrompt?: (input: { sessionID: string; body: Schema.JsonObject }) => unknown
   onCompact?: (input: { sessionID: string; body: Schema.JsonObject }) => void
   generate?: (input: { sessionID: string; prompt: string }) => { text: string } | Promise<{ text: string }>
-  onInboxChange?: (input: { sessionID: string; inboxID: string; action: "cancel" | "steer" | "queue" }) => void
+  onInboxChange?: (input: {
+    sessionID: string
+    inboxID: string
+    action: "cancel" | "steer" | "queue"
+  }) => void | ConflictError | Promise<void | ConflictError>
   // Serves `/api/pty*` and mock PTY WebSockets. Created IDs are the first unused `${prefix}<n>` (prefix must start with "pty").
   // `directory` is the owning workspace (Location); `cwd` is the reported working directory (default: `directory`).
   pty?: { prefix?: string; initial?: { id: string; title: string; directory?: string; cwd?: string }[] }
@@ -2907,6 +2920,7 @@ function mockHandlers(
               mode: payload.mode ?? parent?.mode ?? ProductMode.Default,
               agent,
               model,
+              selectionRevision: 0,
               controller,
               executorPreference,
               projectID: projectSeed(config)?.id,
@@ -2950,13 +2964,21 @@ function mockHandlers(
       .handleRaw("integrationConnect", (ctx) =>
         Effect.gen(function* () {
           const body = yield* ctx.request.json.pipe(Effect.orDie)
+          const input = Schema.decodeUnknownSync(Integration.KeyInput)(body)
           const answer = yield* Effect.promise(() =>
             Promise.resolve(config.onConnectKey?.({ integrationID: ctx.params.integrationID, body })),
           )
 
           if (answer) return HttpServerResponse.jsonUnsafe(answer.body, { status: answer.status })
 
-          return HttpServerResponse.empty({ status: 204 })
+          return HttpServerResponse.jsonUnsafe({
+            location: { directory: requestDirectory(config, ctx.request) },
+            data: {
+              submissionID: input.submissionID,
+              connection: { type: "credential", id: "cred_mock_" + input.submissionID },
+              stage: "complete",
+            },
+          })
         }),
       )
       .handleRaw("integrationOAuthComplete", (ctx) =>
@@ -3178,15 +3200,25 @@ function mockHandlers(
             location: location(config),
             data: config.providerDefinitions ? resolve(config.providerDefinitions) : { targets: [], definitions: [] },
           }),
-        providerDiscovery: (ctx) =>
-          Effect.succeed({
+        providerDiscovery: (ctx) => {
+          const query = new URL(ctx.request.url, "http://localhost").searchParams
+          const connection = Array.from(query.keys()).some((key) => key.startsWith("connection["))
+            ? Schema.decodeUnknownSync(ModelSource.ConnectionRef)({
+                type: query.get("connection[type]"),
+                id: query.get("connection[id]") ?? undefined,
+                name: query.get("connection[name]") ?? undefined,
+              })
+            : ctx.query.connection
+
+          return Effect.succeed({
             location: location(config),
-            data: config.providerDiscovery?.(ctx.query) ?? {
+            data: config.providerDiscovery?.({ ...ctx.query, connection }) ?? {
               status: { providerID: ctx.query.providerID, phase: "idle", cachePersisted: false, generation: 0 },
               candidates: [],
               managed: [],
             },
-          }),
+          })
+        },
         providerDiscoveryPreview: (ctx) => {
           const preview = config.onProviderDiscoveryPreview
 
@@ -3223,7 +3255,25 @@ function mockHandlers(
             Effect.map((data) => ({ location: location(config), data })),
           )
         },
-        model: () => Effect.succeed({ location: location(config), data: currentModels(resolve(config.provider)) }),
+        model: (ctx) => {
+          const query = new URL(ctx.request.url, "http://localhost").searchParams
+          const scope = Array.from(query.keys()).some((key) => key.startsWith("scope["))
+            ? Schema.decodeUnknownSync(ModelListScope)({
+                providerID: query.get("scope[providerID]"),
+                connection: {
+                  type: query.get("scope[connection][type]"),
+                  id: query.get("scope[connection][id]") ?? undefined,
+                  name: query.get("scope[connection][name]") ?? undefined,
+                },
+              })
+            : ctx.query.scope
+          return Effect.succeed({
+            location: location(config),
+            data: currentModels(
+              scope && config.modelCatalog ? config.modelCatalog(scope) : resolve(config.provider),
+            ).filter((model) => !scope || model.providerID === scope.providerID),
+          })
+        },
         modelGroupDefinition: () =>
           Effect.succeed({
             location: location(config),
@@ -3310,7 +3360,12 @@ function mockHandlers(
             if (attempt?.integrationID === ctx.params.integrationID && attempt.status.status === "pending")
               state.attempts.delete(ctx.params.attemptID)
           }).pipe(Effect.andThen(noContent)),
-        credentialRemove: () => noContent,
+        credentialUpdate: (ctx) =>
+          Effect.sync(() => config.onCredentialUpdate?.(ctx.params.credentialID, ctx.payload.label)).pipe(
+            Effect.andThen(noContent),
+          ),
+        credentialRemove: (ctx) =>
+          Effect.sync(() => config.onCredentialRemove?.(ctx.params.credentialID)).pipe(Effect.andThen(noContent)),
         command: (ctx) =>
           Effect.sync(() => ({
             location: location(config, requestDirectory(config, ctx.request)),
@@ -3968,17 +4023,33 @@ function mockHandlers(
             },
           })),
         sessionInboxCancel: (ctx) =>
-          Effect.sync(() =>
-            config.onInboxChange?.({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID, action: "cancel" }),
-          ).pipe(Effect.andThen(noContent)),
+          Effect.gen(function* () {
+            const result = yield* Effect.promise(() =>
+              Promise.resolve(
+                config.onInboxChange?.({
+                  sessionID: ctx.params.sessionID,
+                  inboxID: ctx.params.inboxID,
+                  action: "cancel",
+                }),
+              ),
+            )
+            if (result) return yield* result
+            return yield* noContent
+          }),
         sessionInboxUpdate: (ctx) =>
-          Effect.sync(() =>
-            config.onInboxChange?.({
-              sessionID: ctx.params.sessionID,
-              inboxID: ctx.params.inboxID,
-              action: ctx.payload.delivery,
-            }),
-          ).pipe(Effect.andThen(noContent)),
+          Effect.gen(function* () {
+            const result = yield* Effect.promise(() =>
+              Promise.resolve(
+                config.onInboxChange?.({
+                  sessionID: ctx.params.sessionID,
+                  inboxID: ctx.params.inboxID,
+                  action: ctx.payload.delivery,
+                }),
+              ),
+            )
+            if (result) return yield* result
+            return yield* noContent
+          }),
         sessionSwitchAgent: (ctx) =>
           Effect.gen(function* () {
             const session = config.sessions.find((item) => item.id === ctx.params.sessionID)
@@ -4034,8 +4105,40 @@ function mockHandlers(
                 message: "Delegated model is fixed",
               })
 
-            if (session) session.model = ctx.payload.model
-
+            const result = yield* Effect.promise(() =>
+              Promise.resolve(
+                config.onSessionSelection?.({ action: "model", sessionID: ctx.params.sessionID, ...ctx.payload }),
+              ),
+            )
+            if (result) return yield* result
+            if (session) {
+              session.model = ctx.payload.model
+              session.selectionRevision = Number(session.selectionRevision ?? 0) + 1
+              if ("providerID" in ctx.payload.model && ctx.payload.model.connection) {
+                session.modelBindings = {
+                  ...currentSession(session, config.directory).modelBindings,
+                  [ctx.payload.model.providerID]: ctx.payload.model.connection,
+                }
+              }
+            }
+            return HttpApiSchema.NoContent.make()
+          }),
+        sessionBindConnection: (ctx) =>
+          Effect.gen(function* () {
+            const result = yield* Effect.promise(() =>
+              Promise.resolve(
+                config.onSessionSelection?.({ action: "binding", sessionID: ctx.params.sessionID, ...ctx.payload }),
+              ),
+            )
+            if (result) return yield* result
+            const session = config.sessions.find((item) => item.id === ctx.params.sessionID)
+            if (session) {
+              const current = currentSession(session, config.directory)
+              session.modelBindings = { ...current.modelBindings, [ctx.payload.providerID]: ctx.payload.connection }
+              session.selectionRevision = Number(session.selectionRevision ?? 0) + 1
+              if (current.model && "providerID" in current.model && current.model.providerID === ctx.payload.providerID)
+                session.model = { ...current.model, connection: ctx.payload.connection }
+            }
             return HttpApiSchema.NoContent.make()
           }),
         sessionSelectExecutor: (ctx) =>
@@ -4327,11 +4430,12 @@ function currentModels(catalog: MockProviderCatalog) {
         .map((model) => ({
           id: model.id,
           modelID: model.api?.id ?? model.id,
+          sourceRevision: model.sourceRevision,
           providerID: provider.id,
           name: model.name,
           metadata: model.metadata,
           origins: model.origins,
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          capabilities: model.capabilities ?? { tools: true, input: ["text"], output: ["text"] },
           variants: Object.entries(model.variants ?? {}).map(([id, settings]) =>
             Predicate.isObject(settings) ? { id, settings } : { id },
           ),
@@ -4398,6 +4502,12 @@ export function currentSession(session: MockSession, fallbackDirectory?: string)
     model: Schema.decodeUnknownSync(Model.Selection)(
       session.model ?? { id: "mock-model", providerID: "mock-provider" },
     ),
+    ...Schema.decodeUnknownSync(
+      Schema.Struct({
+        selectionRevision: Session.Info.fields.selectionRevision,
+        modelBindings: Session.Info.fields.modelBindings,
+      }),
+    )(session),
     controller:
       session.controller === undefined ? undefined : Schema.decodeUnknownSync(Session.Controller)(session.controller),
     executorPreference:
@@ -4497,6 +4607,9 @@ const decodePromptPayload = Schema.decodeUnknownOption(
     files: Schema.optionalKey(Schema.Json),
     agents: Schema.optionalKey(Schema.Json),
     skills: Schema.optionalKey(Schema.Json),
+    context: Schema.optionalKey(Schema.Json),
+    selection: Schema.optionalKey(Schema.Json),
+    executionSource: Schema.optionalKey(Schema.Json),
     metadata: Schema.optionalKey(Schema.Json),
   }),
 )
@@ -4518,12 +4631,14 @@ const decodeModel = Schema.decodeUnknownOption(
     id: Schema.String,
     name: Schema.String,
     api: lenient(Schema.Struct({ id: Schema.String })),
+    sourceRevision: lenient(Schema.String),
     metadata: lenient(ModelSource.Metadata),
     origins: lenient(ModelSource.Origins),
     release_date: lenient(Schema.String),
     limit: lenient(Schema.Struct({ context: lenient(Schema.Number), output: lenient(Schema.Number) })),
     cost: lenient(Schema.Struct({ input: lenient(Schema.Number), output: lenient(Schema.Number) })),
     variants: lenient(Schema.Record(Schema.String, Schema.Unknown)),
+    capabilities: lenient(ModelSource.Capabilities),
   }),
 )
 

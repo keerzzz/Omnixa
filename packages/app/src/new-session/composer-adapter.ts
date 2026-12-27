@@ -8,7 +8,8 @@ import {
 } from "@omnixa/client/promise"
 import { Session } from "@omnixa/schema/session"
 import { ProductMode } from "@omnixa/schema/product-mode"
-import { createEffect, onCleanup, startTransition } from "solid-js"
+import { createEffect, createMemo, onCleanup, startTransition } from "solid-js"
+import { unwrap } from "solid-js/store"
 import type { NewSessionComposerAdapter } from "@/composer/adapter"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls, createComposerModelSelection } from "@/composer/selection"
@@ -17,7 +18,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useLocal } from "@/providers/models/selection"
 import { useData, useServer } from "@/runtime/server/current"
 import { type ServerSDK, useServerSDK } from "@/runtime/server/client"
-import { useTabs } from "@/shell/tabs/tabs"
+import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
 import { isWorkDraftWorkflowBound, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { createWorktree } from "@/workspaces/create"
@@ -52,6 +53,9 @@ export function createNewSessionComposerAdapter(props: {
   const server = useServer()
   const serverSDK = useServerSDK()
   const tabs = useTabs()
+  const liveDraft = createMemo(() =>
+    tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === props.draftID),
+  )
   const location = useWorkspaceLocation()
   const language = useLanguage()
   const model = createComposerModelSelection({ draftID: props.draftID })
@@ -88,7 +92,7 @@ export function createNewSessionComposerAdapter(props: {
         },
       }
 
-    if (props.mode() !== "work" || !isWorkDraftWorkflowBound(tabs.draft(props.draftID).work)) return value
+    if (props.mode() !== "work" || !isWorkDraftWorkflowBound(liveDraft()?.work)) return value
 
     return {
       ...value,
@@ -112,10 +116,18 @@ export function createNewSessionComposerAdapter(props: {
 
   const adapter: NewSessionComposerAdapter = {
     kind: "new-session",
+    bindings: () => liveDraft()?.modelBindings,
+    context: () => {
+      const context = liveDraft()?.recovery?.context
+      return context ? [...context] : undefined
+    },
     state,
     ready: prompt.ready,
     controls,
-    working: () => false,
+    working: () => {
+      const recovery = liveDraft()?.recovery
+      return recovery ? data.session.status(recovery.sessionID) === "running" : false
+    },
     submitted: props.submitted,
     async start(selection, submission, message) {
       const mode = props.mode()
@@ -134,6 +146,25 @@ export function createNewSessionComposerAdapter(props: {
       const draftID = props.draftID
       const owner = serverSDK.api
       const draft = tabs.draft(draftID)
+      const recovery = draft.recovery ? structuredClone(unwrap(draft.recovery)) : undefined
+      if (recovery && !recovery.confirmed) {
+        const confirmed = await owner.session.inbox
+          .cancel({ sessionID: recovery.sessionID, inboxID: recovery.inboxID })
+          .then(
+            () => true,
+            (error: unknown) => {
+              showToast({
+                title: language.t("session.queue.recoveryUnconfirmed"),
+                description: errorMessage(language, error),
+                persistent: true,
+              })
+              return false
+            },
+          )
+        if (!confirmed || disposed || owner !== serverSDK.api || attempt !== generation) return
+        await tabs.updateDraft(draftID, { recovery: { ...recovery, confirmed: true } })
+        await tabs.flush()
+      }
       const draftLocation = draft.location
       const savedLocation = draftLocation ? { ...draftLocation } : undefined
       const workDraft = mode === "work" ? draft.work : undefined
@@ -144,7 +175,7 @@ export function createNewSessionComposerAdapter(props: {
       const projectDirectory =
         data.location.info({ directory: currentDirectory })?.project.canonical ?? currentDirectory
 
-      const worktree = workDraft ? "main" : props.worktree()
+      const worktree = recovery || workDraft ? "main" : props.worktree()
       const branch = workDraft ? undefined : props.branch()
       const adoption = props.agentAdoption?.()
 
@@ -158,7 +189,7 @@ export function createNewSessionComposerAdapter(props: {
       const adoptionDirectory =
         savedLocation?.directory ??
         (worktree === "main" ? projectDirectory : worktree === "create" ? undefined : worktree)
-      const selectionModel = toSelection(selection.model, selection.variant)
+      const selectionModel = message.selection?.model ?? toSelection(selection.model, selection.variant)
 
       if (
         adopted &&
@@ -178,7 +209,7 @@ export function createNewSessionComposerAdapter(props: {
         adopted?.input.root.id ??
         (workflowLocked ? "meta" : mode === "assistant" ? explicitDraftAgent : selection.agent)
       const mcp = props.mcp.capture()
-      const id = Session.ID.create()
+      const id = recovery?.sessionID ?? Session.ID.create()
 
       const pending =
         worktree === "create"
@@ -223,7 +254,7 @@ export function createNewSessionComposerAdapter(props: {
         await pending.rollback(sessionDirectory)
       }
 
-      const prepared = await props.mcp.prepare(sessionDirectory, mcp)
+      const prepared = recovery ? true : await props.mcp.prepare(sessionDirectory, mcp)
 
       if (!current()) return
 
@@ -237,33 +268,43 @@ export function createNewSessionComposerAdapter(props: {
 
       const workPayload = buildWorkSessionCreatePayload(workDraft)
 
-      const created = data.session.create({
-        id,
-        mode,
-        ...workPayload,
-        ...(effectiveAgent === undefined ? {} : { agent: effectiveAgent }),
-        ...(assistantDraft === undefined
-          ? {}
-          : {
-              assistantAdoption: {
-                source: "preset" as const,
-                presetID: assistantDraft.presetID,
-                presetRevision: assistantDraft.presetRevision,
-              },
+      const created = recovery
+        ? {
+            id,
+            request: owner.session.get({ sessionID: id }).then((session) => {
+              requireOwner()
+              data.session.remember(structuredClone(session))
+              return session
             }),
-        executorPreference: selection.executorPreference,
-        ...(selection.executionSource ? { executionSource: selection.executionSource } : {}),
-        model: selectionModel,
-        ...(adopted === undefined ? {} : { agentAdoption: adopted.input }),
-        location: savedLocation ?? { directory: sessionDirectory },
-      })
+          }
+        : data.session.create({
+            id,
+            mode,
+            ...workPayload,
+            ...(effectiveAgent === undefined ? {} : { agent: effectiveAgent }),
+            ...(assistantDraft === undefined
+              ? {}
+              : {
+                  assistantAdoption: {
+                    source: "preset" as const,
+                    presetID: assistantDraft.presetID,
+                    presetRevision: assistantDraft.presetRevision,
+                  },
+                }),
+            executorPreference: selection.executorPreference,
+            ...(selection.executionSource ? { executionSource: selection.executionSource } : {}),
+            model: selectionModel,
+            ...(selection.modelBindings ? { modelBindings: selection.modelBindings } : {}),
+            ...(adopted === undefined ? {} : { agentAdoption: adopted.input }),
+            location: savedLocation ?? { directory: sessionDirectory },
+          })
 
       const creation = created.request.then(
         () => ({ ok: true as const }),
         (error) => {
           if (!current()) return { ok: false as const, error }
           showToast({
-            title: language.t("prompt.toast.sessionCreateFailed.title"),
+            title: language.t(recovery ? "session.queue.recoveryFailed" : "prompt.toast.sessionCreateFailed.title"),
             description: errorMessage(language, error),
           })
 
@@ -299,32 +340,34 @@ export function createNewSessionComposerAdapter(props: {
 
       const transferred = Promise.withResolvers<boolean>()
 
-      const cleanupReady = startTransition(() => {
-        if (!current()) {
-          transferred.resolve(false)
+      const cleanupReady = recovery
+        ? Promise.resolve(transferred.resolve(true))
+        : startTransition(() => {
+            if (!current()) {
+              transferred.resolve(false)
 
-          return
-        }
+              return
+            }
 
-        if (!pending) tabs.updateDraft(draftID, { worktree: undefined, branch: undefined })
-        local.session.promote(sessionDirectory, created.id, {
-          agent: data.session.get(created.id)?.agent ?? effectiveAgent ?? selection.agent,
-          model: selection.model,
-          variant: selection.variant ?? null,
-          choices: model.remembered(),
-          executorPreference: selection.executorPreference,
-        })
+            if (!pending) tabs.updateDraft(draftID, { worktree: undefined, branch: undefined })
+            local.session.promote(sessionDirectory, created.id, {
+              agent: data.session.get(created.id)?.agent ?? effectiveAgent ?? selection.agent,
+              model: selection.model,
+              variant: selection.variant ?? null,
+              choices: model.remembered(),
+              executorPreference: selection.executorPreference,
+            })
 
-        if (!pending) tabs.promoteDraft(draftID, { server: server.key, sessionId: created.id })
-        submission.retarget(
-          prompt.capture(
-            { dir: base64Encode(sessionDirectory), id: created.id },
-            { server: server.key, scope: serverSDK.scope },
-          ),
-          { preserveDraft: !!pending },
-        )
-        transferred.resolve(true)
-      })
+            if (!pending) tabs.promoteDraft(draftID, { server: server.key, sessionId: created.id })
+            submission.retarget(
+              prompt.capture(
+                { dir: base64Encode(sessionDirectory), id: created.id },
+                { server: server.key, scope: serverSDK.scope },
+              ),
+              { preserveDraft: !!pending },
+            )
+            transferred.resolve(true)
+          })
 
       // Admission needs the transfer callback; full transition cleanup still follows the first send.
       void cleanupReady.catch(transferred.reject)
@@ -373,10 +416,10 @@ export function createNewSessionComposerAdapter(props: {
 
                   return info
                 }),
-              prompt: (input) => {
+              prompt: async (input) => {
                 requireOwner()
 
-                return data.session.prompt({
+                const admitted = await data.session.prompt({
                   ...input,
                   gate: Promise.all([input.gate, afterCreation(async () => undefined)]),
                   prepare: () =>
@@ -384,6 +427,13 @@ export function createNewSessionComposerAdapter(props: {
                       await input.prepare?.()
                     }),
                 })
+                const saved = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+                if (owned() && recovery && saved?.type === "draft" && saved.recovery?.context)
+                  await tabs
+                    .updateDraft(draftID, { recovery: { ...saved.recovery, context: undefined } })
+                    .then(() => tabs.flush())
+                    .catch(() => showToast({ title: language.t("common.requestFailed") }))
+                return admitted
               },
             },
           },

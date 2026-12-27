@@ -4,18 +4,16 @@ import { Clock, Duration, Effect, Option, Schema } from "effect"
 import type { HttpClientRequest } from "effect/http"
 import { LLM, LLMClient, LanguageModel, type AIError, type AIErrorReason } from "@omnixa/ai"
 import { Auth, type HttpHandler } from "@omnixa/ai/route"
-import { ConfigProvider } from "@omnixa/schema/config/provider"
 import { ProviderDiscovery } from "@omnixa/schema/provider-discovery"
 import { Provider } from "../provider.js"
 import { Config } from "../config.js"
-import { ConfigProviderFile } from "../config/provider-file.js"
 import { Credential } from "../credential.js"
 import { Integration } from "../integration.js"
 import { IntegrationConnection } from "../integration/connection.js"
 import { ManagedPolicy } from "../managed-policy.js"
 import { Model } from "../model.js"
 import { ModelResolver } from "../model-resolver.js"
-import { effectiveDefinition } from "./discovery.js"
+import { previewDefinition } from "./discovery.js"
 
 export class InvalidError extends Schema.TaggedError<InvalidError>()("ProviderProbe.Invalid", {
   message: Schema.String,
@@ -57,8 +55,24 @@ export const probe = Effect.fn("ProviderProbe.probe")(function* (input: Provider
   const credentials = yield* Credential.Service
 
   const base = yield* providers.get(input.providerID)
-  const definition = yield* resolveDefinition(config, input)
+  const integrationID = base?.integrationID ?? Integration.ID.make(input.providerID)
+  const available = (yield* integrations.get(integrationID))?.connections ?? []
+  const connectionCredential = input.credential.type === "connection" ? input.credential.connection : undefined
+  if (
+    connectionCredential !== undefined &&
+    !available.some((item) => IntegrationConnection.key(item) === IntegrationConnection.key(connectionCredential))
+  )
+    return yield* new InvalidError({ message: "The selected connection does not belong to this provider" })
+  const selected =
+    connectionCredential !== undefined
+      ? available.find((item) => IntegrationConnection.key(item) === IntegrationConnection.key(connectionCredential))
+      : input.credential.type === "active"
+        ? IntegrationConnection.active(available)
+        : undefined
+  const definition = yield* previewDefinition(config, input.providerID, input.definition, selected)
   const modelConfig = definition.models?.[input.modelID]
+  if (input.definition.type === "stored" && !modelConfig)
+    return yield* new InvalidError({ message: "The model is not a member of the edited connection" })
   const wireModelID = modelConfig?.modelID ?? input.modelID
 
   const secrets = new Set<string>()
@@ -97,8 +111,18 @@ export const probe = Effect.fn("ProviderProbe.probe")(function* (input: Provider
     return yield* new PolicyDeniedError({ message: "Provider use is denied by policy" })
   const pendingAdoption = entries.some((entry) => {
     if (entry.type !== "document") return false
-    const adoption = entry.info.providers?.[input.providerID]?.adoption
-    return adoption !== undefined && adoption.phase !== "ready"
+    const authored = entry.info.providers?.[input.providerID]
+    const keys = [
+      IntegrationConnection.key(selected),
+      input.definition.type === "stored" ? IntegrationConnection.key(input.definition.connection) : undefined,
+    ]
+    return (
+      (authored?.adoption !== undefined && authored.adoption.phase !== "ready") ||
+      keys.some((key) => {
+        const adoption = key === undefined ? undefined : authored?.connections?.[key]?.adoption
+        return adoption !== undefined && adoption.phase !== "ready"
+      })
+    )
   })
   if (pendingAdoption || (definition.adoption && definition.adoption.phase !== "ready"))
     return yield* new ConflictError({ message: "This provider adoption has not finished" })
@@ -107,21 +131,6 @@ export const probe = Effect.fn("ProviderProbe.probe")(function* (input: Provider
 
   // Gate 3: connection ownership and read-only credential lookup (never refresh or write back OAuth).
   // Ownership is checked against the provider's own integration, not the selected connection's credential store.
-  const integrationID = base?.integrationID ?? Integration.ID.make(input.providerID)
-  const available = (yield* integrations.get(integrationID))?.connections ?? []
-  const connectionCredential = input.credential.type === "connection" ? input.credential.connection : undefined
-  if (
-    connectionCredential !== undefined &&
-    !available.some((item) => IntegrationConnection.key(item) === IntegrationConnection.key(connectionCredential))
-  )
-    return yield* new InvalidError({ message: "The selected connection does not belong to this provider" })
-  const selected =
-    connectionCredential !== undefined
-      ? available.find((item) => IntegrationConnection.key(item) === IntegrationConnection.key(connectionCredential))
-      : input.credential.type === "active"
-        ? available[0]
-        : undefined
-
   let credential: Credential.Value | undefined
   if (input.credential.type === "key") {
     credential = Credential.Key.make({ type: "key", key: input.credential.key })
@@ -165,7 +174,8 @@ export const probe = Effect.fn("ProviderProbe.probe")(function* (input: Provider
     settings: settings as Provider.Settings,
     headers,
     body,
-    capabilities: Model.Capabilities.default(),
+    capabilities: Model.mergeCapabilities(modelConfig?.capabilities ?? {}, Model.Capabilities.default()),
+    compatibility: modelConfig?.compatibility,
     variants: (modelConfig?.variants ?? []).map((variant) => ({
       id: variant.id,
       ...(variant.settings === undefined ? {} : { settings: variant.settings }),
@@ -176,7 +186,7 @@ export const probe = Effect.fn("ProviderProbe.probe")(function* (input: Provider
     cost: [],
     status: "active" as const,
     enabled: true,
-    limit: { context: 200_000, output: 32_000 },
+    limit: { context: 200_000, output: 32_000, ...modelConfig?.limit },
   }
   collectSecrets({
     secrets,
@@ -313,24 +323,6 @@ export const probe = Effect.fn("ProviderProbe.probe")(function* (input: Provider
   } satisfies ProviderDiscovery.ProbeResult
 })
 
-function resolveDefinition(config: Config.Interface, input: ProviderDiscovery.ProbeInput) {
-  if (input.definition.type === "new") return Effect.succeed(new ConfigProvider.Info(input.definition.definition))
-  if (!config.provider)
-    return Effect.fail(new UnavailableError({ message: "Authored provider definitions are unavailable" }))
-  const draft = input.definition
-  return config.provider.transaction(draft.target, (file) =>
-    Effect.gen(function* () {
-      if (file.target.digest !== draft.expectedDigest)
-        return yield* new ConfigProviderFile.ConflictError({
-          target: file.target,
-          message: "The configuration changed since it was read",
-        })
-      const candidate = yield* ConfigProviderFile.preview(file, input.providerID, draft.patch)
-      return yield* effectiveDefinition(config, input.providerID, draft.target, candidate)
-    }),
-  )
-}
-
 function draftBaseURLStrings(input: ProviderDiscovery.ProbeInput) {
   if (input.definition.type === "new") {
     const definition = input.definition.definition
@@ -345,7 +337,10 @@ function draftBaseURLStrings(input: ProviderDiscovery.ProbeInput) {
   const set = input.definition.patch.set
   return [
     set?.settings?.baseURL,
-    ...Object.values(set?.models ?? {}).flatMap((model) => [
+    ...[
+      ...Object.values(set?.models ?? {}),
+      ...Object.values(input.definition.connectionPatch?.set?.models ?? {}),
+    ].flatMap((model) => [
       model?.settings?.baseURL,
       ...(model?.variants ?? []).map((variant) => variant.settings?.baseURL),
     ]),
@@ -436,7 +431,7 @@ function isStandardPathSegment(segment: string, modelID: string | undefined) {
   return segment === `${modelID}:generateContent` || segment === `${modelID}:streamGenerateContent`
 }
 
-export function sanitizeProbeEndpoint(
+function sanitizeProbeEndpoint(
   rawUrl: string | undefined,
   modelID: string | undefined,
   secrets: ReadonlySet<string>,
@@ -464,7 +459,7 @@ function hitsSecret(value: string, secrets: ReadonlySet<string>) {
   return false
 }
 
-export function sanitizeProbeMessage(
+function sanitizeProbeMessage(
   rawMessage: string,
   secrets: ReadonlySet<string>,
   context: {

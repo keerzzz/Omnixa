@@ -1,5 +1,6 @@
 export * as SessionInbox from "./session-inbox.js"
 
+import { Model } from "./model.js"
 import { Schema } from "effect"
 import { ExecutionSource } from "./execution-source.js"
 import { Location } from "./location.js"
@@ -16,6 +17,7 @@ export interface UserPayload extends Schema.Schema.Type<typeof UserPayload> {}
 export const UserPayload = Schema.Struct({
   ...Prompt.fields,
   executionSource: ExecutionSource.Selection.pipe(optional),
+  selection: Model.Intent.pipe(optional),
   metadata: Schema.Record(Schema.String, Schema.Unknown).pipe(optional),
 }).annotate({ identifier: "Session.Inbox.UserPayload" })
 
@@ -27,7 +29,9 @@ export const SyntheticPayload = Schema.Struct({
 }).annotate({ identifier: "Session.Inbox.SyntheticPayload" })
 
 export interface CompactionPayload extends Schema.Schema.Type<typeof CompactionPayload> {}
-export const CompactionPayload = Schema.Struct({}).annotate({ identifier: "Session.Inbox.CompactionPayload" })
+export const CompactionPayload = Schema.Struct({ selection: Model.Intent.pipe(optional) }).annotate({
+  identifier: "Session.Inbox.CompactionPayload",
+})
 
 export interface MovePayload extends Schema.Schema.Type<typeof MovePayload> {}
 export const MovePayload = Schema.Struct({

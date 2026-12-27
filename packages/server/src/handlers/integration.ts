@@ -67,21 +67,25 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.connect.key",
         Effect.fn(function* (ctx) {
+          yield* Plugin.awaitActivation
           const service = yield* Integration.Service
           if (!(yield* service.get(ctx.params.integrationID)))
             return yield* new IntegrationNotFoundError({
               integrationID: ctx.params.integrationID,
               message: `Integration not found: ${ctx.params.integrationID}`,
             })
-          yield* authorize(
-            service.connection.key({
-              integrationID: ctx.params.integrationID,
-              key: ctx.payload.key,
-              answer: ctx.payload.answer,
-              label: ctx.payload.label,
-            }),
+          return yield* response(
+            authorize(
+              service.connection.key({
+                integrationID: ctx.params.integrationID,
+                submissionID: ctx.payload.submissionID,
+                key: ctx.payload.key,
+                answer: ctx.payload.answer,
+                label: ctx.payload.label,
+                activate: ctx.payload.activate,
+              }),
+            ),
           )
-          return HttpApiSchema.NoContent.make()
         }),
       )
       .handle(

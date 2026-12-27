@@ -1,6 +1,7 @@
 export * as SessionContext from "./context.js"
 
 import { Model } from "../model.js"
+import { ModelResolver } from "../model-resolver.js"
 import { Permission } from "../permission.js"
 import { Sandbox } from "../sandbox/index.js"
 import { PermissionEffective } from "../permission/effective.js"
@@ -99,6 +100,7 @@ export interface Interface {
   readonly load: (
     selection: Selection,
     binding?: SessionRunnerModel.Binding,
+    fixed?: SessionRunnerModel.Resolved,
   ) => Effect.Effect<
     Loaded,
     SessionRunnerModel.Error | SessionComposition.Error | ProductModePolicy.UnsupportedProductModeError
@@ -111,7 +113,10 @@ export interface Interface {
     SessionRunnerModel.Error | SessionComposition.Error | ProductModePolicy.UnsupportedProductModeError
   >
   /** Selects auxiliary title capabilities without instruction or tool preflight. */
-  readonly selectTitle: (session: SessionSchema.Info) => Effect.Effect<
+  readonly selectTitle: (
+    session: SessionSchema.Info,
+    intent?: Model.Intent,
+  ) => Effect.Effect<
     | {
         readonly agent: Agent.Info
         readonly primary: SessionRunnerModel.Resolved | undefined
@@ -184,7 +189,7 @@ const layer = Layer.effect(
     ) {
       const sources = snapshot?.data.sdkSources ?? []
       const selection = session.model ?? agent.model
-      const refs =
+      const refs: ReadonlyArray<Exclude<Model.Selection, Model.GroupRef>> =
         selection === undefined
           ? []
           : Model.Selection.isGroup(selection)
@@ -197,25 +202,28 @@ const layer = Layer.effect(
               )
             : [selection]
       if (snapshot?.data.adoptionReceipt !== undefined) {
-        const available = yield* model.available()
-        const missing = refs.find((ref) => {
-          const candidate = available.find((item) => item.providerID === ref.providerID && item.id === ref.id)
-          return (
-            Provider.isAISDK(candidate?.package) &&
-            !sources.some((source) => source.model.providerID === ref.providerID && source.model.id === ref.id)
-          )
-        })
+        const candidates = yield* Effect.forEach(refs, (ref) =>
+          model.get(ref.providerID, ref.id, ref.connection).pipe(Effect.map((info) => ({ ref, info }))),
+        )
+        const missing = candidates.find(
+          (candidate) =>
+            Provider.isAISDK(candidate.info?.package) &&
+            !sources.some(
+              (source) => source.model.providerID === candidate.ref.providerID && source.model.id === candidate.ref.id,
+            ),
+        )
         if (missing !== undefined)
           return yield* new SessionComposition.DependencyMissingError({
             sessionID: session.id,
             reason: "provider_sdk_source_missing",
             details: "The selected provider SDK has no captured execution source",
           })
-        const changed = refs.find((ref) => {
-          const source = sources.find((entry) => entry.model.providerID === ref.providerID && entry.model.id === ref.id)
+        const changed = candidates.find((candidate) => {
+          const source = sources.find(
+            (entry) => entry.model.providerID === candidate.ref.providerID && entry.model.id === candidate.ref.id,
+          )
           if (source === undefined) return false
-          const candidate = available.find((item) => item.providerID === ref.providerID && item.id === ref.id)
-          return Provider.packageName(candidate?.package) !== source.package
+          return Provider.packageName(candidate.info?.package) !== source.package
         })
         if (changed !== undefined)
           return yield* new SessionComposition.DependencyMissingError({
@@ -269,22 +277,40 @@ const layer = Layer.effect(
         .pipe(withPackages(sdkPackages))
     })
 
-    const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (session: SessionSchema.Info) {
-      if (session.mode === "assistant" && (yield* notebookBinding(db, session.id))) return
+    const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (
+      session: SessionSchema.Info,
+      intent?: Model.Intent,
+    ) {
+      if (session.mode === "assistant" && (yield* notebookBinding(db, session.id))) return undefined
       const agent = yield* agents.get(Agent.ID.make("title"))
-      if (!agent) return
-      const primary = yield* resolveModel(session).pipe(Effect.orElseSucceed(() => undefined))
+      if (!agent) return undefined
       if (agent.model && Model.Selection.isGroup(agent.model)) {
         const selected = yield* models
           .resolve({ ...session, model: agent.model }, model.available)
           .pipe(Effect.orElseSucceed(() => undefined))
-        return selected === undefined ? undefined : { agent, primary, selected }
+        return selected === undefined ? undefined : { agent, primary: undefined, selected }
       }
       const titleModel = agent.model && !Model.Selection.isGroup(agent.model) ? agent.model : undefined
+      if (!titleModel && !intent) return undefined
+      if (
+        !titleModel &&
+        intent &&
+        !(yield* ModelResolver.validateSource(intent).pipe(
+          Effect.provideService(Model.Service, model),
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ))
+      )
+        return undefined
+      const primary = titleModel
+        ? undefined
+        : yield* resolveModel(intent ? { ...session, model: intent.model } : session).pipe(
+            Effect.orElseSucceed(() => undefined),
+          )
       const info = yield* Effect.gen(function* () {
-        if (titleModel) return yield* model.get(titleModel.providerID, titleModel.id)
-        if (!primary) return
-        return yield* model.small(primary.ref.providerID)
+        if (titleModel) return yield* model.get(titleModel.providerID, titleModel.id, titleModel.connection)
+        if (!primary) return undefined
+        return yield* model.small(primary.ref.providerID, primary.connection)
       })
       const variant =
         titleModel?.variant ?? MINIMAL_REASONING_VARIANTS.find((id) => info?.variants.some((item) => item.id === id))
@@ -292,14 +318,17 @@ const layer = Layer.effect(
         info &&
         (yield* resolveModel({
           ...session,
-          model: Model.Ref.make({
+          model: {
             providerID: info.providerID,
             id: info.id,
+            ...((titleModel?.connection ?? primary?.connection) === undefined
+              ? {}
+              : { connection: titleModel?.connection ?? primary?.connection }),
             ...(variant ? { variant } : {}),
-          }),
+          },
         }).pipe(Effect.orElseSucceed(() => undefined)))
       const selected = preferred ?? primary
-      if (!selected) return
+      if (!selected) return undefined
       return { agent, primary, selected }
     })
 
@@ -624,31 +653,39 @@ const layer = Layer.effect(
     const load = Effect.fn("SessionContext.load")(function* (
       selection: Selection,
       binding?: SessionRunnerModel.Binding,
+      fixed?: SessionRunnerModel.Resolved,
     ) {
       yield* ProductModePolicy.assertRuntimeSupported(selection.session.mode)
       const sdkPackages = yield* providerSDKPackages(
-        selection.session,
+        fixed
+          ? {
+              ...selection.session,
+              model: fixed.selection ?? { ...fixed.ref, connection: fixed.connection },
+            }
+          : selection.session,
         selection.agent.info,
         selection.snapshot,
         selection.groupBehavior,
       )
-      const resolved = yield* models
-        .resolve(
-          {
-            ...selection.session,
-            agent: selection.agent.id,
-            model:
-              selection.session.model ??
-              ((yield* SessionComposition.hasFrozenSelection(compositions, selection.session)) ||
-              (selection.session.controller?.kind === "child" &&
-                selection.session.controller.source.kind === "workflow")
-                ? selection.agent.info.model
-                : undefined),
-          },
-          model.available,
-          { binding, groupBehavior: selection.groupBehavior },
-        )
-        .pipe(PluginHooks.withSnapshot(selection.tools.hooks), withPackages(sdkPackages))
+      const resolved =
+        fixed ??
+        (yield* models
+          .resolve(
+            {
+              ...selection.session,
+              agent: selection.agent.id,
+              model:
+                selection.session.model ??
+                ((yield* SessionComposition.hasFrozenSelection(compositions, selection.session)) ||
+                (selection.session.controller?.kind === "child" &&
+                  selection.session.controller.source.kind === "workflow")
+                  ? selection.agent.info.model
+                  : undefined),
+            },
+            model.available,
+            { binding, groupBehavior: selection.groupBehavior },
+          )
+          .pipe(PluginHooks.withSnapshot(selection.tools.hooks), withPackages(sdkPackages)))
       const history = yield* SessionHistory.entriesForRunner(
         db,
         selection.session.id,

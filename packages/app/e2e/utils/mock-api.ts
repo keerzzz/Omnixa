@@ -6,6 +6,8 @@ import { Session } from "@omnixa/schema/session"
 import { SessionConsultation } from "@omnixa/schema/session-consultation"
 import { Model } from "@omnixa/schema/model"
 import { ModelGroup } from "@omnixa/schema/model-group"
+import { ModelSource } from "@omnixa/schema/model-source"
+import { ModelListScope } from "@omnixa/protocol/groups/model"
 import { ProviderDefinition } from "@omnixa/schema/provider-definition"
 import { ProviderDiscovery } from "@omnixa/schema/provider-discovery"
 import { Composition } from "@omnixa/schema/composition"
@@ -821,7 +823,12 @@ const Group = HttpApiGroup.make("mock")
       error: Unsupported,
     }),
   )
-  .add(HttpApiEndpoint.get("model", "/api/model", { success: Json }))
+  .add(
+    HttpApiEndpoint.get("model", "/api/model", {
+      query: Schema.Struct({ scope: Schema.optional(ModelListScope) }),
+      success: Json,
+    }),
+  )
   .add(HttpApiEndpoint.get("modelGroupDefinition", "/api/model/group", { success: Json }))
   .add(
     HttpApiEndpoint.post("modelGroupDefinitionSave", "/api/model/group", {
@@ -849,7 +856,7 @@ const Group = HttpApiGroup.make("mock")
     HttpApiEndpoint.post("integrationConnect", "/api/integration/:integrationID/connect/key", {
       params: { integrationID: Schema.String },
       payload: JsonPayload,
-      success: NoContent,
+      success: Json,
     }),
   )
   .add(
@@ -884,6 +891,13 @@ const Group = HttpApiGroup.make("mock")
     HttpApiEndpoint.delete("integrationOAuthCancel", "/api/integration/:integrationID/connect/oauth/:attemptID", {
       params: { integrationID: Schema.String, attemptID: Schema.String },
       query: LocationQuery,
+      success: NoContent,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.patch("credentialUpdate", "/api/credential/:credentialID", {
+      params: { credentialID: Schema.String },
+      payload: Schema.Struct({ label: Schema.String }),
       success: NoContent,
     }),
   )
@@ -1447,7 +1461,25 @@ const Group = HttpApiGroup.make("mock")
   .add(
     HttpApiEndpoint.post("sessionSwitchModel", "/api/session/:sessionID/model", {
       params: SessionParams,
-      payload: Schema.Struct({ model: Model.Selection }),
+      payload: Schema.Struct({
+        model: Model.Selection,
+        apply: Schema.optional(Schema.Literals(["future", "current"])),
+        selectionRevision: Schema.optional(Schema.Number),
+        anchorInputID: Schema.optional(Schema.String),
+        sourceRevision: Schema.optional(Schema.String),
+      }),
+      success: NoContent,
+      error: InvalidRequestError,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("sessionBindConnection", "/api/session/:sessionID/model/binding", {
+      params: SessionParams,
+      payload: Schema.Struct({
+        providerID: Schema.String,
+        connection: ModelSource.ConnectionRef,
+        selectionRevision: Schema.optional(Schema.Number),
+      }),
       success: NoContent,
       error: InvalidRequestError,
     }),
@@ -1464,6 +1496,7 @@ const Group = HttpApiGroup.make("mock")
     HttpApiEndpoint.delete("sessionInboxCancel", "/api/session/:sessionID/inbox/:inboxID", {
       params: { ...SessionParams, inboxID: Schema.String },
       success: NoContent,
+      error: ConflictError,
     }),
   )
   .add(
@@ -1471,6 +1504,7 @@ const Group = HttpApiGroup.make("mock")
       params: { ...SessionParams, inboxID: Schema.String },
       payload: Schema.Struct({ delivery: Schema.Literals(["steer", "queue"]) }),
       success: NoContent,
+      error: ConflictError,
     }),
   )
   .add(

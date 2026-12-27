@@ -247,9 +247,6 @@ export const dict = {
   "provider.custom.error.required": "Обов'язково",
   "provider.custom.error.duplicate": "Дублікат",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} відключено",
-  "provider.disconnect.toast.disconnected.description": "Моделі {{provider}} більше недоступні.",
-
   "model.tag.free": "Безкоштовно",
   "model.tag.latest": "Остання",
   "model.provider.anthropic": "Anthropic",
@@ -630,8 +627,6 @@ export const dict = {
 
   "settings.providers.title": "Провайдери",
   "settings.providers.description": "Налаштування провайдерів будуть доступні тут.",
-  "settings.providers.section.connected": "Підключені провайдери",
-  "settings.providers.connected.empty": "Немає підключених провайдерів",
   "settings.providers.connected.environmentDescription": "Підключено зі змінних середовища",
   "settings.providers.section.popular": "Популярні провайдери",
   "settings.providers.tag.environment": "Середовище",
@@ -683,8 +678,6 @@ export const dict = {
   "workspace.status.dirty": "Виявлено незлиті зміни в цій робочій області.",
   "workspace.delete.confirm": 'Видалити робочу область "{{name}}"?',
   "workspace.delete.button": "Видалити робочу область",
-  "provider.disconnect.toast.noCredentials.description": "Для {{provider}} не знайдено знімних облікових даних.",
-  "provider.disconnect.toast.failed.description": "Не вдалося від’єднати {{provider}}.",
   "toast.migration.failed.title": "Помилка міграції даних",
   "command.session.background": "Перейти на задній план",
   "settings.tab.preferences": "Уподобання",

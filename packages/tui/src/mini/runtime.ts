@@ -261,9 +261,14 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
             : selection?.executorPreference?.model
         if (change.variantOnly && selected && isModelGroup(selected))
           throw new Error("Model groups use each member's configured variant")
-        const model = change.variantOnly
+        const requested = change.variantOnly
           ? selected && { ...selected, variant: change.variant }
           : (change.model ?? (change.agent ? selected : undefined))
+        const connection =
+          requested && !isModelGroup(requested)
+            ? (requested.connection ?? selection?.modelBindings?.[requested.providerID])
+            : undefined
+        const model = requested && { ...requested, ...(connection ? { connection } : {}) }
         if (change.variantOnly && !model) throw new Error("Select a model before selecting its variant")
         if (domain === "session") {
           if (change.agent)
@@ -654,7 +659,10 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     const signal = AbortSignal.any([runtimeController.signal, controller.signal])
     modelAttempt = controller
     try {
-      const info = await abortable(resolveModelInfo(sdk, state.location, signal), signal)
+      const info = await abortable(
+        resolveModelInfo(sdk, state.location, signal, state.selection?.modelBindings),
+        signal,
+      )
       if (
         !info ||
         !currentModelLoad(generation, sdk) ||
@@ -788,6 +796,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         attempt: ClientAttempt
         source: AbortSignal | undefined
         queued: boolean
+        sessionChanged: boolean
         task: Promise<void>
       }
     | undefined
@@ -843,7 +852,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         if (modelGroupsQueued) loadModelGroups(clientAttempt())
       })
   }
-  const requestCatalogRefresh = (signal?: AbortSignal): Promise<void> => {
+  const requestCatalogRefresh = (signal?: AbortSignal, sessionChanged = false): Promise<void> => {
     const attempt = clientAttempt(signal)
     if (!currentClient(attempt)) return Promise.resolve()
     const running = catalogRefresh
@@ -854,6 +863,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
       running.attempt.sdk === attempt.sdk
     ) {
       running.queued = true
+      running.sessionChanged ||= sessionChanged
       return running.task
     }
 
@@ -861,15 +871,56 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
       attempt,
       source: signal,
       queued: true,
+      sessionChanged,
       task: Promise.resolve(),
     }
     const task = (async () => {
       await Promise.all([abortable(modelTask, attempt.signal), abortable(initialCatalog, attempt.signal)])
       while (refresh.queued && currentClient(attempt)) {
         refresh.queued = false
+        if (refresh.sessionChanged) {
+          refresh.sessionChanged = false
+          const sessionID = state.sessionID
+          const selection = state.selection
+          const choice = choices.session
+          const info = await abortable(
+            attempt.sdk.session.get({ sessionID }, { signal: attempt.signal }),
+            attempt.signal,
+          )
+          if (!currentClient(attempt) || state.sessionID !== sessionID) return
+          if (!info || info.id !== sessionID) return
+          if ((state.selection?.selectionRevision ?? 0) > (info.selectionRevision ?? 0)) continue
+          if (state.selection !== selection && choices.session !== choice) continue
+          const draft =
+            !state.selection?.controller && !info.controller
+              ? {
+                  agent: state.agent,
+                  model: state.model,
+                  variant: state.activeVariant,
+                  changedAgent: state.agent !== state.selection?.agent,
+                  changedModel: !sameModelSelection(
+                    state.model && toModelSelection(state.model, state.activeVariant),
+                    state.selection?.model,
+                  ),
+                }
+              : undefined
+          state.location = info.location
+          state.sessionTitle = info.title
+          shell.setTitle(info.title)
+          applySelection(info)
+          if (draft?.changedAgent) state.agent = draft.agent
+          if (draft?.changedModel) {
+            state.model = draft.model
+            state.activeVariant = draft.variant
+          }
+          footer.event({ type: "agent", agent: state.agent })
+        }
         const [catalog, info] = await Promise.all([
           abortable(fetchCatalog(attempt), attempt.signal),
-          abortable(resolveModelInfoStrict(attempt.sdk, state.location, attempt.signal), attempt.signal),
+          abortable(
+            resolveModelInfoStrict(attempt.sdk, state.location, attempt.signal, state.selection?.modelBindings),
+            attempt.signal,
+          ),
         ])
         if (!currentClient(attempt)) return
         if (catalog) applyCatalog(catalog, attempt)
@@ -882,7 +933,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     const cleanup = () => {
       if (catalogRefresh !== refresh) return
       catalogRefresh = undefined
-      if (refresh.queued && currentClient(attempt)) void requestCatalogRefresh(refresh.source)
+      if (refresh.queued && currentClient(attempt)) void requestCatalogRefresh(refresh.source, refresh.sessionChanged)
     }
     void task.then(cleanup, cleanup)
     return task
@@ -952,7 +1003,9 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         reconnect: input.reconnect,
         onClient: updateClient,
         readTextFile: input.host.files.readText,
-        location: state.location,
+        get location() {
+          return state.location
+        },
         sessionID: state.sessionID,
         thinking: thinking(),
         tools: configState.current.tools === "show",
@@ -1047,33 +1100,51 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
 
     const mod = await import("./runtime.queue")
     const createSession = input.createSession
+    const captureSelection = () => {
+      const model = state.model
+      return {
+        agent: state.agent,
+        model: model && structuredClone(model),
+        variant: state.activeVariant,
+        selection: state.selection && structuredClone(state.selection),
+        sourceRevision:
+          model && !isModelGroup(model)
+            ? state.providers.find((provider) => provider.id === model.providerID)?.models[model.modelID]
+                ?.sourceRevision
+            : undefined,
+      }
+    }
+    const submissions = new WeakMap<
+      RunPrompt,
+      {
+        value: ReturnType<typeof captureSelection>
+        switching?: Promise<void>
+        choices: typeof choices
+      }
+    >()
+    const submittedSelection = async (prompt: RunPrompt) => {
+      const submitted = submissions.get(prompt)!
+      if (!submitted.switching) return submitted.value
+      await submitted.switching.catch(() => {})
+      if (submitted.choices.session !== choices.session || submitted.choices.executor !== choices.executor)
+        throw new Error("Selection changed. Review the connection and retry.")
+      return captureSelection()
+    }
     await mod.runPromptQueue({
       footer,
       initialInput: input.initialInput,
       trace: log,
-      onSend: (prompt, emittedUser) => {
+      onSend: (prompt) => {
+        submissions.set(prompt, { value: captureSelection(), switching: state.switching, choices: { ...choices } })
         state.shown = true
         state.history.push({ ...prompt, delivery: undefined })
-        // Pending inputs can still be cancelled; only replay rows already printed.
-        if (emittedUser) {
-          rememberLocal({
-            kind: "user",
-            text: prompt.text,
-            phase: "start",
-            source: "system",
-            messageID: prompt.messageID,
-          })
-        }
       },
       admit: async (prompt, delivery, signal) => {
-        await state.switching?.catch(() => {})
+        const selection = await submittedSelection(prompt)
         const next = await ensureStream()
         await next.handle.admitPromptTurn(
           {
-            agent: state.agent,
-            model: state.model,
-            variant: state.activeVariant,
-            selection: state.selection,
+            ...selection,
             prompt,
             files: input.files,
             includeFiles: false,
@@ -1227,16 +1298,12 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
           return
         }
 
-        await state.switching?.catch(() => {})
-
         try {
+          const selection = await submittedSelection(prompt)
           const next = await ensureStream()
           await next.handle.runPromptTurn(
             {
-              agent: state.agent,
-              model: state.model,
-              variant: state.activeVariant,
-              selection: state.selection,
+              ...selection,
               prompt,
               files: input.files,
               includeFiles,

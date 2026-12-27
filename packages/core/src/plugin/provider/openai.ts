@@ -277,7 +277,7 @@ export const OpenAIPlugin = define({
       })
       accounts.clear()
       for (const [key, account] of next) accounts.set(key, account)
-      active = connections[0]
+      active = IntegrationConnection.active(connections)
     })
 
     yield* ctx.integration.transform((editor) => {

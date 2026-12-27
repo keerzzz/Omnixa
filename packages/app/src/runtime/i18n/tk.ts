@@ -203,8 +203,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "Http: // ýa-da https: // bilen başlamaly",
   "provider.custom.error.required": "Gerekli",
   "provider.custom.error.duplicate": "Göçürme",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} kesildi",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} modelleri indi ýok.",
   "model.tag.free": "Mugt",
   "model.tag.latest": "Iň soňky",
   "model.provider.anthropic": "Anthropic",
@@ -539,8 +537,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Prompt",
   "settings.providers.title": "Üpjün edijiler",
   "settings.providers.description": "Üpjün edijiniň sazlamalary bu ýerde düzülip bilner.",
-  "settings.providers.section.connected": "Birikdirilen üpjün edijiler",
-  "settings.providers.connected.empty": "Baglanan üpjün edijiler ýok",
   "settings.providers.connected.environmentDescription": "Daşky gurşaw üýtgeýjilerinden birikdirildi",
   "settings.providers.section.popular": "Meşhur üpjün edijiler",
   "settings.providers.tag.environment": "Daşky gurşaw",
@@ -644,8 +640,6 @@ export const dict = {
   "workspace.onboarding.description":
     "Her biriniň öz checkout-y bar, şonuň üçin ýerli ammaryňyza hiç zat päsgel bermeýär",
   "session.summary.basedOn": "{{branch}} esasynda",
-  "provider.disconnect.toast.noCredentials.description": "{{provider}} üçin aýryp bolýan giriş maglumatlary tapylmady.",
-  "provider.disconnect.toast.failed.description": "{{provider}} birikmesini aýryp bolmady.",
   "desktop.menu.installCli": "CLI gurmak...",
   "desktop.cli.installed.title": "CLI guruldy",
   "desktop.cli.installed.message":

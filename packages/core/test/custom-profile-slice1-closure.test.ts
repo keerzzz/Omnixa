@@ -59,6 +59,7 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { tempGlobalLayer } from "./fixture/global"
 import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
@@ -114,16 +115,6 @@ const locationMapNode = makeGlobalNode({
           Layer.mock(ModelResolver.Service, {
             resolve: () => Effect.succeed(resolvedModel),
             resolveModel: () => Effect.succeed(resolvedModel),
-          }),
-        ),
-        Model.node.replace(
-          Layer.mock(Model.Service, {
-            selection: () => Effect.succeed(undefined),
-            get: () => Effect.succeed(testModelInfo),
-            all: () => Effect.succeed([testModelInfo]),
-            available: () => Effect.succeed([testModelInfo]),
-            default: () => Effect.succeed(testModelInfo),
-            small: () => Effect.succeed(testModelInfo),
           }),
         ),
         InstructionBuiltIns.node.replace(
@@ -213,6 +204,16 @@ describe("Slice 1 real-runner vertical closure", () => {
             const agentAssets = yield* AgentAsset.Service
             const profiles = yield* CustomProfile.Service
 
+            yield* useOfflineCatalog([
+              {
+                info: Provider.Info.make({
+                  ...Provider.Info.empty(testModelInfo.providerID),
+                  activation: "enabled",
+                  package: "@omnixa/ai/providers/openai",
+                }),
+                models: [testModelInfo],
+              },
+            ])
             const pluginHost = host({
               agent: agentHost(agents),
               model: modelHost(models),

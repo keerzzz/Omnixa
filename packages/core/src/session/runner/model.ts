@@ -746,15 +746,15 @@ const layer = Layer.effect(
           if (resolved) return { ...resolved, selection: resolved.ref }
           return yield* new ModelNotSelectedError({ sessionID: session.id })
         }
-        const selected = (yield* available()).find(
-          (model) => model.providerID === selection.providerID && model.id === selection.id,
-        )
+        const selected = (yield* available(
+          selection.connection ? { providerID: selection.providerID, connection: selection.connection } : undefined,
+        )).find((model) => model.providerID === selection.providerID && model.id === selection.id)
         if (!selected)
           return yield* new ModelUnavailableError({
             providerID: selection.providerID,
             modelID: selection.id,
           })
-        return { ...(yield* resolver.resolveModel(selected, selection.variant)), selection }
+        return { ...(yield* resolver.resolveModel(selected, selection.variant, selection.connection)), selection }
       }),
     })
   }),

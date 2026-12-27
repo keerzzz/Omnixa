@@ -23,7 +23,8 @@ import type { Agent } from "@omnixa/schema/agent"
 import type { Command } from "@omnixa/schema/command"
 import { Form } from "@omnixa/schema/form"
 import type { Location } from "@omnixa/schema/location"
-import type { Model } from "@omnixa/schema/model"
+import { Model } from "@omnixa/schema/model"
+import { PromptInput } from "@omnixa/schema/prompt-input"
 import type { Plugin } from "@omnixa/schema/plugin"
 import type { Session } from "@omnixa/schema/session"
 import type { SessionMessage } from "@omnixa/schema/session-message"
@@ -63,7 +64,7 @@ type ServerRequest = {
 
 const Files = Schema.Array(Schema.Struct({ uri: Schema.String, name: Schema.optional(Schema.String) }))
 const Delivery = Schema.optional(Schema.String)
-const PromptBody = Schema.Struct({ id: Schema.String, text: Schema.String, files: Files, delivery: Delivery })
+const PromptBody = Schema.Struct({ id: Schema.String, ...PromptInput.Prompt.fields, files: Files, delivery: Delivery })
 const CommandBody = Schema.Struct({ name: Schema.String, text: Schema.String, files: Files, delivery: Delivery })
 const CompactBody = Schema.Struct({ id: Schema.String })
 const SyntheticBody = Schema.Struct({
@@ -83,7 +84,7 @@ const CreateBody = Schema.Struct({
 })
 const UpdateBody = Schema.Struct({ permissions: Schema.optional(Permissions), metadata: Schema.optional(Metadata) })
 const ModelBody = Schema.Struct({
-  model: Schema.Struct({ providerID: Schema.String, id: Schema.String, variant: Schema.optional(Schema.String) }),
+  model: Model.Selection,
 })
 const AgentBody = Schema.Struct({ agent: Schema.String })
 const ReplyBody = Schema.Struct({ decision: Schema.Literals(["once", "always", "reject"]) })
@@ -92,15 +93,15 @@ const McpBody = Schema.Struct({ config: Schema.Unknown })
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 
 type Submission =
-  | ({ readonly kind: "prompt"; readonly sessionID: string } & typeof PromptBody.Type)
-  | ({ readonly kind: "command"; readonly sessionID: string } & typeof CommandBody.Type)
-  | ({ readonly kind: "compact"; readonly sessionID: string } & typeof CompactBody.Type)
-  | ({ readonly kind: "synthetic"; readonly sessionID: string } & typeof SyntheticBody.Type)
+  | ({ readonly kind: "prompt"; readonly sessionID: string } & typeof PromptBody.Encoded)
+  | ({ readonly kind: "command"; readonly sessionID: string } & typeof CommandBody.Encoded)
+  | ({ readonly kind: "compact"; readonly sessionID: string } & typeof CompactBody.Encoded)
+  | ({ readonly kind: "synthetic"; readonly sessionID: string } & typeof SyntheticBody.Encoded)
 
 type PromptSubmission = Extract<Submission, { readonly kind: "prompt" }>
 
 type Selection =
-  | { readonly sessionID: string; readonly model: typeof ModelBody.Type.model }
+  | { readonly sessionID: string; readonly model: typeof ModelBody.Encoded.model }
   | { readonly sessionID: string; readonly agent: string }
 
 const ChildSession = {
@@ -168,7 +169,7 @@ export type InitializeOptions = {
   readonly compaction?: CompactionCapabilities | null
 }
 
-const testModel = {
+export const testModel = {
   id: "test-model",
   modelID: "test-model",
   providerID: "test",
@@ -777,6 +778,13 @@ function startServer(options: WireOptions, changed: () => void) {
       "/api/session/:sessionID/model": {
         POST: body(ModelBody, (req, input) => {
           fake.selections.push({ sessionID: req.params.sessionID, model: input.model })
+          const session = fake.sessions.get(req.params.sessionID)
+          if (session)
+            fake.sessions.set(session.id, {
+              ...session,
+              model: input.model,
+              ...(session.selectionRevision === undefined ? {} : { selectionRevision: session.selectionRevision + 1 }),
+            })
           return noContent()
         }),
       },

@@ -62,12 +62,8 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
     HttpApiEndpoint.post("integration.connect.key", "/api/integration/:integrationID/connect/key", {
       params: { integrationID: Integration.ID },
       query: LocationQuery,
-      payload: Schema.Struct({
-        key: Schema.String,
-        answer: Schema.optional(Form.Answer),
-        label: Schema.optional(Schema.String),
-      }),
-      success: HttpApiSchema.NoContent,
+      payload: Integration.KeyInput,
+      success: Location.response(Integration.KeyResult),
       error: [IntegrationNotFoundError, InvalidRequestError],
     })
       .annotateMerge(locationQueryOpenApi)

@@ -1,6 +1,6 @@
 import { TextField as Kobalte } from "@kobalte/core/text-field"
 import { createSignal, Show, splitProps } from "solid-js"
-import type { ComponentProps } from "solid-js"
+import type { ComponentProps, JSX } from "solid-js"
 import { useI18n } from "../context/i18n"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Icon } from "@omnixa/ui/icon"
@@ -29,6 +29,7 @@ export interface TextFieldProps
   variant?: "normal" | "ghost"
   copyable?: boolean
   copyKind?: "clipboard" | "link"
+  trailingAction?: JSX.Element
   multiline?: boolean
 }
 
@@ -53,6 +54,7 @@ export function TextField(props: TextFieldProps) {
     "variant",
     "copyable",
     "copyKind",
+    "trailingAction",
     "multiline",
   ])
 
@@ -112,6 +114,7 @@ export function TextField(props: TextFieldProps) {
         >
           <Kobalte.TextArea {...others} autoResize data-slot="input-input" class={local.class} />
         </Show>
+        {local.trailingAction}
         <Show when={local.copyable}>
           <Tooltip
             appearance="standard"

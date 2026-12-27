@@ -148,7 +148,10 @@ async function browserKeepers() {
     })
   }
 
-  type Canonical = Pick<SessionInfo, "agent" | "model" | "controller" | "executorPreference" | "mode">
+  type Canonical = Pick<
+    SessionInfo,
+    "agent" | "model" | "controller" | "executorPreference" | "mode" | "modelBindings" | "selectionRevision"
+  >
 
   type SelectedEvent = { data: { sessionID: string } }
 
@@ -197,6 +200,7 @@ async function browserKeepers() {
       preferredVariants?: Record<string, string>
       data?: Pick<Data, "session">
       api?: () => OmnixaClient
+      catalogs?: Record<string, ModelListOutput["data"]>
     } = {},
   ) {
     const directory = "/agent-selection-test/" + crypto.randomUUID()
@@ -220,6 +224,7 @@ async function browserKeepers() {
       providers: ProviderListOutput["data"]
       groups: ModelGroupCurrent[]
       models: ModelListOutput["data"]
+      catalogs: Record<string, ModelListOutput["data"]>
     }>({
       visible: true,
       route: { id: input.newSession ? undefined : "ses_a" },
@@ -235,6 +240,7 @@ async function browserKeepers() {
       },
       providers: [{ id: "provider", name: "Provider", package: "@ai-sdk/test", activation: "enabled" }],
       groups: input.groups ?? [],
+      catalogs: input.catalogs ?? {},
       models: ["a", "b", "c"].map((id) => ({
         id,
         modelID: id,
@@ -271,6 +277,7 @@ async function browserKeepers() {
       set,
       prompt: createMemoryComposerState(),
       tabs: {
+        store: [],
         draft: () => ({ location: { directory } }),
         updateDraft() {},
         promoteDraft(_draftID: string, input: { sessionId: string }) {
@@ -293,6 +300,11 @@ async function browserKeepers() {
           model: {
             list: () => state.models,
             sync: async () => {},
+            catalog: {
+              get: (_providerID: string, connection: { type: string; id?: string; name?: string }) =>
+                state.catalogs[connection.type === "credential" ? connection.id! : connection.name!],
+              sync: async () => {},
+            },
             group: {
               definition: {
                 list: () => ({ targets: [], definitions: [], effective: state.groups }),
@@ -338,6 +350,7 @@ async function browserKeepers() {
         const dispose = createRoot((dispose) => {
           createComponent(ModelsProvider, {
             directory,
+            bindings: () => (state.route.id ? state.sessions[state.route.id]?.modelBindings : undefined),
             get children() {
               return createComponent(LocalProvider, {
                 get children() {
@@ -449,6 +462,37 @@ async function browserKeepers() {
       loading: false,
     })
     expect(mounted.local.model.variant.current()).toBe("low")
+  })
+
+  test("session-bound catalog keeper: uses the target account membership and capabilities with unchanged model keys", () => {
+    const f = fixture({
+      session: {
+        agent: "build",
+        model: { id: "a", providerID: "provider" },
+        modelBindings: { provider: { type: "credential", id: "account-b" } },
+      },
+    })
+    const shared = f.state.models[0]
+    f.set("catalogs", "account-b", [
+      { ...shared, sourceRevision: "source-b", limit: { context: 1_000_000, output: 128_000 } },
+      { ...shared, id: "b-only", modelID: "b-only", name: "B only" },
+    ])
+    const mounted = f.mount()
+
+    expect(mounted.local.model.list().map((model) => model.id)).toEqual(["a", "b-only"])
+    expect(mounted.local.model.current()?.limit).toEqual({ context: 1_000_000, output: 128_000 })
+    expect(mounted.local.model.current()?.sourceRevision).toBe("source-b")
+    expect(mounted.local.model.key()).toEqual(key("a"))
+    mounted.local.model.set(key("b-only"), { recent: true })
+    expect(mounted.local.model.key()).toEqual(key("b-only"))
+    expect(f.preferences.store.recent[0]).toEqual(key("b-only"))
+
+    f.set("sessions", "ses_a", "modelBindings", { provider: { type: "credential", id: "account-a" } })
+    expect(mounted.local.model.list()).toEqual([])
+    f.set("catalogs", "account-a", [shared])
+    expect(mounted.local.model.list().map((model) => model.id)).toEqual(["a"])
+    expect(mounted.local.model.identity?.()).toMatchObject({ id: "b-only", unavailable: "model.selection.unavailable" })
+    expect(f.preferences.store.recent[0]).toEqual(key("b-only"))
   })
 
   test("an empty loaded agent catalog releases loading to the existing missing-selection path", () => {

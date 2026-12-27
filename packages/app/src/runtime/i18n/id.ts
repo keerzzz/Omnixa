@@ -223,12 +223,6 @@ export const dict = {
   "provider.custom.error.required": "Diperlukan",
   "provider.custom.error.duplicate": "Duplikat",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} terputus",
-  "provider.disconnect.toast.disconnected.description": "Model {{provider}} tidak lagi tersedia.",
-  "provider.disconnect.toast.noCredentials.description":
-    "Tidak ditemukan kredensial yang dapat dihapus untuk {{provider}}.",
-  "provider.disconnect.toast.failed.description": "Gagal memutuskan {{provider}}.",
-
   "model.tag.free": "Gratis",
   "model.tag.latest": "Terbaru",
   "model.provider.anthropic": "Anthropic",
@@ -637,8 +631,6 @@ export const dict = {
 
   "settings.providers.title": "Penyedia",
   "settings.providers.description": "Pengaturan penyedia akan dapat dikonfigurasi di sini.",
-  "settings.providers.section.connected": "Penyedia terhubung",
-  "settings.providers.connected.empty": "Tidak ada penyedia terhubung",
   "settings.providers.connected.environmentDescription": "Terhubung dari variabel lingkungan Anda",
   "settings.providers.section.popular": "Penyedia populer",
   "settings.providers.tag.environment": "Lingkungan",

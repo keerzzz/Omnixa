@@ -8,6 +8,7 @@ import { createFooterApiFixture } from "./fixture/footer-api"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { isModelGroup, toModelPreference } from "../../src/model-preference"
 import type { RunInput } from "../../src/mini/types"
+import type { SessionTurnInput } from "../../src/mini/stream-v2.transport"
 
 function defer<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
@@ -71,6 +72,8 @@ async function canonicalRuntime(
     info?: SessionInfo
     createSession?: RunDeferredInput["createSession"]
     closeStream?: () => Promise<void>
+    runPromptTurn?: (input: SessionTurnInput, admitted?: () => void) => Promise<void>
+    admitPromptTurn?: (input: SessionTurnInput) => Promise<void>
   } = {},
 ) {
   const sdk = input.sdk ?? Omnixa.make({ baseUrl: "https://omnixa.test" })
@@ -80,8 +83,10 @@ async function canonicalRuntime(
   const streamReady = defer<void>()
   const titles: Array<string | undefined> = []
   const exits: Array<{ sessionID?: string; sessionTitle?: string }> = []
+  const turns: SessionTurnInput[] = []
   let lifecycle!: LifecycleInput
   let replaceClient!: (next: RunDeferredInput["sdk"]) => void
+  let refreshCatalog!: (sessionChanged?: boolean) => Promise<unknown>
   stubCatalogLists(sdk, {
     providers: [catalogProvider("test", "Test Provider")],
     models: ["session-a", "session-b", "executor-a", "executor-b"].map((id) =>
@@ -126,10 +131,17 @@ async function canonicalRuntime(
       streamTransport: Promise.resolve({
         createSessionTransport: async (next) => {
           replaceClient = (client) => next.onClient?.(client)
+          refreshCatalog = (sessionChanged) => Promise.resolve(next.onCatalogRefresh?.(undefined, sessionChanged))
           streamReady.resolve()
           return {
-            runPromptTurn: async () => {},
-            admitPromptTurn: async () => {},
+            runPromptTurn: async (next, admitted) => {
+              turns.push(next)
+              await input.runPromptTurn?.(next, admitted)
+            },
+            admitPromptTurn: async (next) => {
+              turns.push(next)
+              await input.admitPromptTurn?.(next)
+            },
             waitForIdle: async () => {},
             interruptActiveTurn: async () => {},
             selectSubagent() {},
@@ -142,7 +154,7 @@ async function canonicalRuntime(
     },
   )
   await Promise.all([ui.promptReady, streamReady.promise])
-  return { sdk, info, ui, events, titles, exits, lifecycle, replaceClient, task }
+  return { sdk, info, ui, events, titles, exits, lifecycle, replaceClient, refreshCatalog, turns, task }
 }
 
 afterEach(() => {
@@ -150,6 +162,308 @@ afterEach(() => {
 })
 
 describe("run interactive runtime", () => {
+  test("input keeps its sent selection while the footer is becoming idle", async () => {
+    const a = { type: "credential" as const, id: "account-a" }
+    const b = { type: "credential" as const, id: "account-b" }
+    const idle = defer<void>()
+    const waiting = defer<void>()
+    const received = defer<SessionTurnInput>()
+    const app = await canonicalRuntime({
+      info: { ...metaSession(), agent: "build", controller: undefined, executorPreference: undefined },
+      runPromptTurn: async (input) => {
+        received.resolve(input)
+      },
+    })
+    app.ui.api.idle = () => {
+      waiting.resolve()
+      return idle.promise
+    }
+    try {
+      await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b", connection: b })
+      expect(app.ui.submit("Use account B")).toBe(true)
+      await waiting.promise
+      await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-a", connection: a })
+      idle.resolve()
+      expect(await received.promise).toMatchObject({
+        model: { providerID: "test", modelID: "session-b", connection: b },
+      })
+    } finally {
+      idle.resolve()
+      app.ui.api.close()
+      await app.task
+    }
+  })
+
+  test("input waits for the controlled model selection already pending when it was sent", async () => {
+    const connection = { type: "credential" as const, id: "account-b" }
+    const app = await canonicalRuntime()
+    const arrived = defer<void>()
+    const read = defer<SessionInfo>()
+    const accepted: SessionInfo = {
+      ...app.info,
+      model: { providerID: "test", id: "session-b", connection },
+      selectionRevision: 3,
+      modelBindings: { test: connection },
+    }
+    spyOn(app.sdk.session, "switchModel").mockResolvedValue(undefined)
+    spyOn(app.sdk.session, "get").mockImplementation(() => {
+      arrived.resolve()
+      return read.promise
+    })
+    try {
+      const choice = app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b", connection })
+      await arrived.promise
+      expect(app.ui.submit("Use the confirmed selection")).toBe(true)
+      read.resolve(accepted)
+      await choice
+      while (app.turns.length === 0) await Bun.sleep(0)
+      expect(app.turns[0]).toMatchObject({
+        model: { providerID: "test", modelID: "session-b", connection },
+        selection: { selectionRevision: 3, modelBindings: { test: connection } },
+      })
+    } finally {
+      read.resolve(accepted)
+      app.ui.api.close()
+      await app.task
+    }
+  })
+
+  test("queued input keeps the model and connection selected when it was sent", async () => {
+    const a = { type: "credential" as const, id: "account-a" }
+    const b = { type: "credential" as const, id: "account-b" }
+    const started = defer<void>()
+    const admission = defer<void>()
+    const finish = defer<void>()
+    const queued = defer<SessionTurnInput>()
+    const app = await canonicalRuntime({
+      info: {
+        ...metaSession(),
+        agent: "build",
+        controller: undefined,
+        executorPreference: undefined,
+        model: { providerID: "test", id: "session-a", connection: a },
+        selectionRevision: 2,
+        modelBindings: { test: a },
+      },
+      runPromptTurn: async (_input, admitted) => {
+        started.resolve()
+        await admission.promise
+        admitted?.()
+        await finish.promise
+      },
+      admitPromptTurn: async (input) => {
+        queued.resolve(input)
+      },
+    })
+    try {
+      expect(app.ui.submit("First input")).toBe(true)
+      await started.promise
+      await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b", connection: b })
+      expect(app.ui.submit("Queued for account B", undefined, "queue")).toBe(true)
+      await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-a", connection: a })
+      admission.resolve()
+      expect(await queued.promise).toMatchObject({
+        model: { providerID: "test", modelID: "session-b", connection: b },
+        selection: { selectionRevision: 2, modelBindings: { test: a } },
+      })
+    } finally {
+      admission.resolve()
+      finish.resolve()
+      app.ui.api.close()
+      await app.task
+    }
+  })
+
+  test("external Session changes refresh the bound catalog and the next prompt from the authoritative Session", async () => {
+    const a = { type: "credential" as const, id: "account-a" }
+    const b = { type: "credential" as const, id: "account-b" }
+    const info: SessionInfo = {
+      ...metaSession(),
+      agent: "build",
+      controller: undefined,
+      executorPreference: undefined,
+      model: { providerID: "test", id: "session-a", connection: a },
+      selectionRevision: 2,
+      modelBindings: { test: a },
+    }
+    const app = await canonicalRuntime({ info })
+    await app.refreshCatalog()
+    const latest: SessionInfo = {
+      ...info,
+      agent: "plan",
+      model: { providerID: "test", id: "session-b", connection: b },
+      selectionRevision: 5,
+      modelBindings: { test: b },
+      location: { directory: "/destination" },
+    }
+    const read = spyOn(app.sdk.session, "get").mockResolvedValue(latest)
+    const models = spyOn(app.sdk.model, "list")
+      .mockImplementation(async (input) => ({
+        location: latest.location,
+        data: [catalogModel({ id: input?.scope ? "session-b" : "a-only", providerID: "test" })],
+      }))
+      .mockClear()
+    const agents = spyOn(app.sdk.agent, "list")
+    try {
+      await app.refreshCatalog(true)
+      expect(read.mock.calls.map(([input]) => input)).toEqual([{ sessionID: info.id }])
+      expect(models.mock.calls.map(([input]) => input)).toEqual([
+        { location: latest.location },
+        { location: latest.location, scope: { providerID: "test", connection: b } },
+      ])
+      expect(agents.mock.lastCall?.[0]).toEqual({ location: latest.location })
+      expect(app.events).toContainEqual({ type: "selection", selection: latest })
+      expect(app.events.filter((event) => event.type === "models").at(-1)).toMatchObject({
+        providers: [{ id: "test", models: { "session-b": expect.anything() } }],
+      })
+      expect(app.ui.submit("Keep account B", undefined, "queue")).toBe(true)
+      while (app.turns.length === 0) await Bun.sleep(0)
+      expect(app.turns[0]).toMatchObject({
+        agent: "plan",
+        model: { providerID: "test", modelID: "session-b", connection: b },
+        selection: { selectionRevision: 5, modelBindings: { test: b } },
+      })
+    } finally {
+      app.ui.api.close()
+      await app.task
+    }
+  })
+
+  test.each(["before", "during"] as const)(
+    "external Session readback preserves an ordinary draft chosen %s the read",
+    async (timing) => {
+      const info: SessionInfo = {
+        ...metaSession(),
+        agent: "build",
+        controller: undefined,
+        executorPreference: undefined,
+        selectionRevision: 2,
+      }
+      const app = await canonicalRuntime({ info })
+      const started = defer<void>()
+      const response = defer<SessionInfo>()
+      const latest: SessionInfo = {
+        ...info,
+        selectionRevision: 3,
+        modelBindings: { test: { type: "credential", id: "account-b" } },
+      }
+      const read = spyOn(app.sdk.session, "get").mockImplementation(() => {
+        started.resolve()
+        return response.promise
+      })
+      try {
+        if (timing === "before") await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b" })
+        const refreshing = app.refreshCatalog(true)
+        await Bun.sleep(0)
+        expect(read).toHaveBeenCalledTimes(1)
+        await started.promise
+        if (timing === "during") await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b" })
+        app.lifecycle.onAgentSelect?.("review")
+        response.resolve(latest)
+        await refreshing
+        expect(app.events.filter((event) => event.type === "model").at(-1)).toMatchObject({
+          selection: { providerID: "test", modelID: "session-b" },
+        })
+        expect(app.events.filter((event) => event.type === "agent").at(-1)).toEqual({ type: "agent", agent: "review" })
+        expect(app.ui.submit("Keep my draft", undefined, "queue")).toBe(true)
+        while (app.turns.length === 0) await Bun.sleep(0)
+        expect(app.turns[0]).toMatchObject({
+          agent: "review",
+          model: { providerID: "test", modelID: "session-b" },
+          selection: { selectionRevision: 3, modelBindings: latest.modelBindings },
+        })
+      } finally {
+        response.resolve(latest)
+        app.ui.api.close()
+        await app.task
+      }
+    },
+  )
+
+  test("external Session readback from a replaced client cannot overwrite the current selection", async () => {
+    const app = await canonicalRuntime()
+    const response = defer<SessionInfo>()
+    const read = spyOn(app.sdk.session, "get").mockImplementation(() => response.promise)
+    try {
+      const refreshing = app.refreshCatalog(true)
+      await Bun.sleep(0)
+      expect(read).toHaveBeenCalledTimes(1)
+      const replacement = Omnixa.make({ baseUrl: "https://replacement.test" })
+      stubCatalogLists(replacement)
+      app.replaceClient(replacement)
+      response.resolve({ ...app.info, selectionRevision: 99, model: { providerID: "stale", id: "stale" } })
+      await refreshing
+      expect(app.events.some((event) => event.type === "selection" && event.selection.selectionRevision === 99)).toBe(
+        false,
+      )
+    } finally {
+      response.resolve(app.info)
+      app.ui.api.close()
+      await app.task
+    }
+  })
+
+  test("external Session readback cannot replace a newer confirmed controlled selection", async () => {
+    const app = await canonicalRuntime({ info: { ...metaSession(), selectionRevision: 2 } })
+    const response = defer<SessionInfo>()
+    const latest: SessionInfo = { ...app.info, selectionRevision: 5, model: { providerID: "test", id: "session-b" } }
+    const read = spyOn(app.sdk.session, "get")
+      .mockImplementationOnce(() => response.promise)
+      .mockResolvedValue(latest)
+    spyOn(app.sdk.session, "switchModel").mockResolvedValue(undefined)
+    try {
+      const refreshing = app.refreshCatalog(true)
+      await Bun.sleep(0)
+      expect(read).toHaveBeenCalledTimes(1)
+      await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b" })
+      response.resolve({ ...app.info, selectionRevision: 3 })
+      await refreshing
+      expect(app.events.filter((event) => event.type === "selection").at(-1)).toEqual({
+        type: "selection",
+        selection: latest,
+      })
+    } finally {
+      response.resolve(app.info)
+      app.ui.api.close()
+      await app.task
+    }
+  })
+
+  test.each(["cred_b", "cred_a"])(
+    "canonical model choice confirms its bound connection (returned %s)",
+    async (account) => {
+      const connection = { type: "credential" as const, id: "cred_b" }
+      const original = metaSession()
+      const info: SessionInfo = {
+        ...original,
+        model: { providerID: "test", id: "session-a", connection },
+        modelBindings: { test: connection },
+      }
+      const app = await canonicalRuntime({ info })
+      const change = spyOn(app.sdk.session, "switchModel").mockResolvedValue(undefined)
+      const accepted: SessionInfo = {
+        ...info,
+        model: { providerID: "test", id: "session-b", connection: { ...connection, id: account } },
+      }
+      spyOn(app.sdk.session, "get").mockResolvedValue(accepted)
+      try {
+        await app.lifecycle.onModelSelect?.({ providerID: "test", modelID: "session-b" }, "session")
+        expect(change.mock.calls.map(([request]) => request)).toEqual([
+          { sessionID: info.id, model: { providerID: "test", id: "session-b", connection } },
+        ])
+        expect(
+          app.events.some(
+            (event) =>
+              event.type === "stream.patch" && event.patch.status === "Could not confirm the Session selection",
+          ),
+        ).toBe(account !== "cred_b")
+      } finally {
+        app.ui.api.close()
+        await app.task
+      }
+    },
+  )
+
   test.each(["session", "executor"] as const)(
     "new waits for the pending %s ACK and captures both canonical refs",
     async (domain) => {

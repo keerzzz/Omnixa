@@ -216,6 +216,7 @@ function sanitizeMessage(message: SessionMessage.Info): SessionMessage.Info {
       ...message,
       metadata: meta,
       text: redact("text", message.id, message.text),
+      context: message.context?.map((text, index) => redact("context", message.id + "-" + index, text)),
       files: message.files?.map((file, index) => ({
         ...file,
         data: "",

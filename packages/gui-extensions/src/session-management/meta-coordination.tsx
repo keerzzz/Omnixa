@@ -23,7 +23,7 @@ class CoordinationDraft extends Schema.Class<CoordinationDraft>("SessionManageme
   workerSessionID: Schema.String,
   directory: Schema.String,
   agent: Schema.String,
-  model: Schema.optional(Schema.toEncoded(Model.Ref)),
+  model: Schema.optional(Schema.toEncoded(Model.DirectSelection)),
   title: Schema.String,
   profilePath: Schema.String,
   prompt: Schema.String,
@@ -325,30 +325,32 @@ function MetaCoordination(props: CoordinationProps) {
       const request =
         edited.request ??
         Schema.encodeSync(SessionTask.OperationRequest)(
-          Schema.decodeUnknownSync(Schema.toCodecJson(SessionTask.OperationRequest))({
-            operationID: SessionTask.OperationID.create(),
-            inputID: SessionMessage.ID.create(),
-            replacesOperationID: edited.replacesOperationID,
-            taskID: boundTaskID,
-            expectedRevision: task?.revision,
-            target:
-              kind === "existing_root"
-                ? { type: "existing_root", sessionID: workerID }
-                : {
-                    type: "new_root",
-                    mode: edited.mode,
-                    agent: edited.mode === "custom" ? undefined : edited.agent || undefined,
-                    model: edited.model,
-                    title: edited.title.trim() || undefined,
-                    location: { directory: value.directory, workspaceID: value.workspaceID },
-                    composition: edited.mode === "custom" ? selectedPlan?.input : undefined,
-                    expectedPlanDigest: edited.mode === "custom" ? selectedPlan?.digest : undefined,
-                  },
-            description: edited.title.trim() || undefined,
-            prompt: edited.prompt,
-            delivery: edited.delivery,
-            resume: edited.resume,
-          }),
+          Schema.decodeUnknownSync(Schema.fromJsonString(SessionTask.OperationRequest))(
+            JSON.stringify({
+              operationID: SessionTask.OperationID.create(),
+              inputID: SessionMessage.ID.create(),
+              replacesOperationID: edited.replacesOperationID,
+              taskID: boundTaskID,
+              expectedRevision: task?.revision,
+              target:
+                kind === "existing_root"
+                  ? { type: "existing_root", sessionID: workerID }
+                  : {
+                      type: "new_root",
+                      mode: edited.mode,
+                      agent: edited.mode === "custom" ? undefined : edited.agent || undefined,
+                      model: edited.model,
+                      title: edited.title.trim() || undefined,
+                      location: { directory: value.directory, workspaceID: value.workspaceID },
+                      composition: edited.mode === "custom" ? selectedPlan?.input : undefined,
+                      expectedPlanDigest: edited.mode === "custom" ? selectedPlan?.digest : undefined,
+                    },
+              description: edited.title.trim() || undefined,
+              prompt: edited.prompt,
+              delivery: edited.delivery,
+              resume: edited.resume,
+            }),
+          ),
         )
 
       const composition = request.target.type === "new_root" ? request.target.composition : undefined

@@ -10,6 +10,8 @@ import { llmClient } from "@omnixa/core/effect/app-node-platform"
 import { Instructions } from "@omnixa/core/instructions/index"
 import { PluginHooks } from "@omnixa/core/plugin/hooks"
 import { Location } from "@omnixa/core/location"
+import { Model } from "@omnixa/core/model"
+import { Provider } from "@omnixa/core/provider"
 import { Project } from "@omnixa/core/project"
 import { ProjectTable } from "@omnixa/core/project/sql"
 import { AbsolutePath } from "@omnixa/core/schema"
@@ -27,7 +29,7 @@ import type { ModelSource } from "@omnixa/schema/model-source"
 import { SessionSchema } from "@omnixa/core/session/schema"
 import { SessionStore } from "@omnixa/core/session/store"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
-import { DateTime, Deferred, Effect, Fiber, Schema } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Schema, Scope } from "effect"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -41,6 +43,8 @@ const it = testEffect(
       SessionCompaction.node,
       SessionModelRequest.node,
       PluginHooks.node,
+      Provider.node,
+      Model.node,
       llmClient,
     ]),
     [
@@ -52,7 +56,12 @@ const it = testEffect(
 )
 
 const setup = Effect.fnUntraced(function* (
-  options: { endpoint?: boolean; request?: Agent.Info["request"]; connection?: ModelSource.ConnectionRef } = {},
+  options: {
+    endpoint?: boolean
+    request?: Agent.Info["request"]
+    connection?: ModelSource.ConnectionRef
+    versioned?: boolean
+  } = {},
 ) {
   const endpoint = options.endpoint ?? false
   const db = (yield* Database.Service).db
@@ -145,7 +154,7 @@ const setup = Effect.fnUntraced(function* (
       }),
   )
   const native = OpenAI.configure({ apiKey: "fixture", baseURL: server.url.toString() }).responses("gpt-5.4-mini")
-  const model = SessionRunnerModel.resolved(
+  const resolved = SessionRunnerModel.resolved(
     endpoint
       ? LanguageModel.update(native, {
           route: native.route.with({ compact: { endpoint: native.route.compact.endpoint } }),
@@ -159,6 +168,17 @@ const setup = Effect.fnUntraced(function* (
       connection: options.connection,
     },
   )
+  const providers = yield* Provider.Service
+  const catalog = yield* Model.Service
+  if (options.versioned)
+    yield* providers.transform((editor) =>
+      editor.add({
+        info: { ...Provider.Info.empty(resolved.ref.providerID), settings: { apiKey: "native-fixture-original" } },
+        models: [Model.Info.default(resolved.ref.providerID, resolved.ref.id)],
+      }),
+    )
+  const source = options.versioned ? yield* catalog.get(resolved.ref.providerID, resolved.ref.id) : undefined
+  const model = { ...resolved, sourceRevision: source?.sourceRevision }
   const sessionID = SessionSchema.ID.create()
   yield* db
     .insert(ProjectTable)
@@ -267,8 +287,36 @@ const setup = Effect.fnUntraced(function* (
     hooks,
     model,
     compaction,
+    providers,
   }
 })
+
+for (const endpoint of [false, true]) {
+  it.live(`rejects a changed native ${endpoint ? "endpoint" : "trigger"} source before dispatch`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({ endpoint, versioned: true })
+      const scope = yield* Effect.scope
+      expect(fixture.model.sourceRevision).toBeDefined()
+      yield* fixture.prompt("Keep this request after the native source changes")
+      yield* fixture.hooks.register("session", "compaction", () =>
+        fixture.providers
+          .transform((editor) => {
+            editor.update(fixture.model.ref.providerID, (provider) => {
+              provider.settings = { ...provider.settings, apiKey: "native-fixture-replaced" }
+            })
+          })
+          .pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid),
+      )
+      expect(yield* fixture.compact).toMatchObject({ status: "failed" })
+      expect(fixture.paths).toEqual([])
+      const history = (yield* fixture.load).messages
+      expect(history.some(SessionProviderContext.isCheckpoint)).toBe(false)
+      expect(history.filter((message) => message.type === "user").map((message) => message.text)).toEqual([
+        "Keep this request after the native source changes",
+      ])
+    }),
+  )
+}
 
 it.live(
   "P4 proves the actual compact endpoint before binding its replacement to the generation deployment and account",

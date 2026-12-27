@@ -7,10 +7,12 @@ import { ProviderDefinition } from "@omnixa/schema/provider-definition"
 import { Provider } from "@omnixa/schema/provider"
 import { Model } from "@omnixa/schema/model"
 import { ModelGroup } from "@omnixa/schema/model-group"
+import type { ModelSource } from "@omnixa/schema/model-source"
+import { IntegrationConnection } from "../integration/connection.js"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Hash } from "@omnixa/util/hash"
 import { FileMutation } from "../file-mutation.js"
-import { isRecord } from "../util/record.js"
+import { isRecord } from "@omnixa/util/record"
 
 type Json = Schema.Schema.Type<typeof Schema.Json>
 
@@ -22,14 +24,40 @@ export interface File {
   readonly modelGroups: Readonly<Record<string, ModelGroup.Definition>>
 }
 
+export type Patch = {
+  readonly set?: ConfigProvider.Info
+  readonly unset?: readonly (readonly string[])[]
+}
+
+export function connectionPatch(
+  patch: ProviderDefinition.Patch,
+  connection: ModelSource.ConnectionRef,
+  local: ProviderDefinition.ConnectionPatch | undefined,
+) {
+  const key = IntegrationConnection.key(connection)!
+  return {
+    set: new ConfigProvider.Info({
+      ...patch.set,
+      connections: { [key]: { ...local?.set } },
+    }),
+    unset: [...(patch.unset ?? []), ...(local?.unset ?? []).map((path) => ["connections", key, ...path])],
+  } satisfies Patch
+}
+
 export type Edit =
   | {
       readonly type: "patch"
       readonly providerID: Provider.ID
-      readonly patch: ProviderDefinition.Patch
+      readonly patch: Patch
       readonly adoption?: ConfigProvider.Adoption
+      readonly connection?: ModelSource.ConnectionRef
     }
-  | { readonly type: "adoption"; readonly providerID: Provider.ID; readonly adoption: ConfigProvider.Adoption }
+  | {
+      readonly type: "adoption"
+      readonly providerID: Provider.ID
+      readonly adoption: ConfigProvider.Adoption
+      readonly connection?: ModelSource.ConnectionRef
+    }
   | { readonly type: "remove"; readonly providerID: Provider.ID }
   | { readonly type: "group-set"; readonly groupID: Model.GroupID; readonly definition: ModelGroup.Definition }
   | { readonly type: "group-remove"; readonly groupID: Model.GroupID }
@@ -135,7 +163,10 @@ function patchText(file: File, edit: Edit) {
     )
   const root = ["providers", edit.providerID]
   if (edit.type === "remove") return set(file.text, root, undefined)
-  if (edit.type === "adoption") return set(file.text, [...root, "adoption"], edit.adoption)
+  const adoptionPath = edit.connection
+    ? [...root, "connections", IntegrationConnection.key(edit.connection)!, "adoption"]
+    : [...root, "adoption"]
+  if (edit.type === "adoption") return set(file.text, adoptionPath, edit.adoption)
   const leaves = (value: unknown, path: readonly string[]): readonly { path: readonly string[]; value: unknown }[] => {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return [{ path, value }]
     const entries = Object.entries(value)
@@ -151,19 +182,21 @@ function patchText(file: File, edit: Edit) {
       !Object.keys(item.value).length
     ) {
       const present = item.path.reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), file.data)
-      if (present !== undefined) return text
+      // Explicit empty membership replaces the previously authored connection set.
+      const emptyMembers =
+        item.path.length === root.length + 3 &&
+        item.path[root.length] === "connections" &&
+        item.path.at(-1) === "models" &&
+        edit.patch.set?.connections?.[item.path[root.length + 1]]?.modelsMode === "explicit"
+      if (present !== undefined && !emptyMembers) return text
     }
     return set(text, item.path, item.value)
   }, file.text)
   const unset = (edit.patch.unset ?? []).reduce((text, path) => set(text, [...root, ...path], undefined), patched)
-  return edit.adoption ? set(unset, [...root, "adoption"], edit.adoption) : unset
+  return edit.adoption ? set(unset, adoptionPath, edit.adoption) : unset
 }
 
-export const preview = Effect.fnUntraced(function* (
-  file: File,
-  providerID: Provider.ID,
-  patch: ProviderDefinition.Patch,
-) {
+export const preview = Effect.fnUntraced(function* (file: File, providerID: Provider.ID, patch: Patch) {
   const data: unknown = parse(patchText(file, { type: "patch", providerID, patch }), [], { allowTrailingComma: true })
   const decoded = decodeObject(data)
   const providers = Option.isSome(decoded) ? decodeObject(decoded.value.providers) : Option.none()
@@ -204,6 +237,12 @@ const publicHeader = /^(?:accept|content-type|user-agent|anthropic-version|anthr
 const placeholder = /^\{(?:env|file):[^}]+\}$/
 
 export function redact(definition: ConfigProvider.Info) {
+  const safe = redactValue(Schema.encodeSync(ConfigProvider.Info)(definition))
+  return { definition: Schema.decodeUnknownSync(ConfigProvider.Info)(safe.value), redactedPaths: safe.redactedPaths }
+}
+
+/** The same secret boundary applies to editable definitions and public execution-source versions. */
+export function redactValue(input: unknown) {
   const redactedPaths: string[][] = []
   const visit = (value: unknown, path: string[]): unknown => {
     if (Array.isArray(value)) return value.map((item, index) => visit(item, [...path, String(index)]))
@@ -221,14 +260,27 @@ export function redact(definition: ConfigProvider.Info) {
       }),
     )
   }
-  const safe = visit(Schema.encodeSync(ConfigProvider.Info)(definition), [])
-  return { definition: Schema.decodeUnknownSync(ConfigProvider.Info)(safe), redactedPaths }
+  return { value: visit(input, []), redactedPaths }
+}
+
+/** Server progress is not part of the user's edit or its idempotency comparison. */
+export function authored(definition: ConfigProvider.Info) {
+  const value = { ...Schema.encodeSync(ConfigProvider.Info)(definition) }
+  delete value.adoption
+  if (value.connections)
+    value.connections = Object.fromEntries(
+      Object.entries(value.connections).map(([key, local]) => {
+        const definition = { ...local }
+        delete definition.adoption
+        return [key, definition]
+      }),
+    )
+  return value
 }
 
 export function digest(definition: ConfigProvider.Info) {
   const safe = redact(definition)
-  const value = { ...Schema.encodeSync(ConfigProvider.Info)(safe.definition) }
-  delete value.adoption
+  const value = authored(safe.definition)
   const sorted = (input: unknown): unknown => {
     if (Array.isArray(input)) return input.map(sorted)
     if (typeof input !== "object" || input === null) return input

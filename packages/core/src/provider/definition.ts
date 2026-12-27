@@ -7,13 +7,16 @@ import { ConfigProvider } from "@omnixa/schema/config/provider"
 import { ProviderDefinition } from "@omnixa/schema/provider-definition"
 import { Config } from "../config.js"
 import { ConfigProviderFile } from "../config/provider-file.js"
+import { ConfigProviderView } from "../config/provider-view.js"
 import { Credential } from "../credential.js"
 import { Integration } from "../integration.js"
 import { Provider } from "../provider.js"
 import { Model } from "../model.js"
+import { KV } from "../kv.js"
 import { IntegrationConnection } from "../integration/connection.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { ProviderDiscovery } from "./discovery.js"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import type { Location } from "../location.js"
 import type { Instance } from "../instance.js"
 
@@ -58,15 +61,7 @@ export const get = Effect.fn("ProviderDefinition.get")(function* (providerID?: P
         const provider = yield* providers.get(item.providerID)
         const integrationID = provider?.integrationID ?? Integration.ID.make(item.providerID)
         const known = connections.get(integrationID) ?? []
-        const stored = yield* credentials.list(integrationID)
-        const available: readonly IntegrationConnection.Info[] = known.length
-          ? known
-          : stored.toReversed().map((credential) => ({
-              type: "credential",
-              id: credential.id,
-              label: credential.label,
-              method: credential.value.type,
-            }))
+        const available = known.length ? known : IntegrationConnection.stored(yield* credentials.list(integrationID))
         const safe = ConfigProviderFile.redact(item.definition)
         return {
           ...item,
@@ -76,7 +71,7 @@ export const get = Effect.fn("ProviderDefinition.get")(function* (providerID?: P
             .filter((prior) => prior.providerID === item.providerID)
             .map((prior) => prior.source),
           connections: available,
-          activeConnection: available[0],
+          activeConnection: IntegrationConnection.active(available),
           ...(item.source.scope === "global" &&
           global?.findLast((doc) => doc.info.providers?.[item.providerID])?.path === item.source.path &&
           provider &&
@@ -106,19 +101,34 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
   const integrations = yield* Integration.Service
   const providers = yield* Provider.Service
   const models = yield* Model.Service
+  const kv = yield* KV.Service
   const discovery = Option.getOrUndefined(yield* Effect.serviceOption(ProviderDiscovery.Service))
   const locations = Option.getOrUndefined(yield* Effect.serviceOption(LocationServiceMap.Service))
   let definition: ProviderDefinition.DefinitionResult = { status: "unchanged" }
   let credential: ProviderDefinition.CredentialResult = { status: "skipped" }
   let catalog: ProviderDefinition.CatalogResult = { status: "pending" }
   let addedModelIDs: readonly Model.ID[] = []
+  let connectionRef: ModelSource.ConnectionRef | undefined
 
   yield* config.provider
     .transaction(input.target, (file, write, reload) =>
       Effect.gen(function* () {
         definition = { status: "unchanged", target: file.target }
         const original = file.definitions[input.providerID]
-        const retry = original?.adoption?.submissionID === input.submissionID
+        const local = input.connection !== undefined || input.connectionPatch !== undefined
+        const previous = local
+          ? (Object.values(original?.connections ?? {}).find(
+              (item) => item.adoption?.submissionID === input.submissionID,
+            )?.adoption ?? (original?.adoption?.submissionID === input.submissionID ? original.adoption : undefined))
+          : original?.adoption
+        const retry = previous?.submissionID === input.submissionID
+        const receiptKey = (submissionID: string) =>
+          `provider-definition-submission:${JSON.stringify([input.target.scope, input.target.path, input.providerID, submissionID])}`
+        if (!retry && (yield* kv.get(receiptKey(input.submissionID))) !== undefined)
+          return yield* new ConfigProviderFile.ConflictError({
+            target: file.target,
+            message: "This submission was superseded by a later save",
+          })
         const action =
           input.credential.type === "create" &&
           input.credential.key !== undefined &&
@@ -130,19 +140,40 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
           (yield* providers.get(input.providerID))?.integrationID ?? Integration.ID.make(input.providerID)
         const active = yield* integrations.connection.active(integrationID)
         const credentialID = retry
-          ? original.adoption.credentialID
+          ? previous.credentialID
           : action.type === "create"
             ? Credential.ID.create()
             : action.type === "use"
               ? action.credentialID
-              : active?.type === "credential"
-                ? active.id
-                : undefined
-        const draft = yield* ConfigProviderFile.preview(file, input.providerID, input.patch)
+              : input.connection
+                ? input.connection.type === "credential"
+                  ? input.connection.id
+                  : undefined
+                : active?.type === "credential"
+                  ? active.id
+                  : undefined
+        const credentialInstanceID =
+          action.type === "create" ? (retry ? previous.credentialInstanceID : crypto.randomUUID()) : undefined
+        connectionRef = input.connection ?? (credentialID ? { type: "credential", id: credentialID } : active)
+        if (local && !connectionRef)
+          return yield* new ConfigProviderFile.InvalidTargetError({ message: "Choose the connection to edit" })
+        if (
+          input.connection &&
+          action.type !== "keep" &&
+          (input.connection.type !== "credential" || input.connection.id !== credentialID)
+        )
+          return yield* new ConfigProviderFile.InvalidTargetError({
+            message: "A new account requires its own connection",
+          })
+        const connectionKey = local ? IntegrationConnection.key(connectionRef) : undefined
+        const localOriginal = connectionKey === undefined ? undefined : original?.connections?.[connectionKey]
+        const authoredPatch: ConfigProviderFile.Patch =
+          local && connectionRef
+            ? ConfigProviderFile.connectionPatch(input.patch, connectionRef, input.connectionPatch)
+            : input.patch
+        const draft = yield* ConfigProviderFile.preview(file, input.providerID, authoredPatch)
         const savedCredential =
-          retry && action.type === "create" && !action.key?.trim() && credentialID
-            ? yield* credentials.get(credentialID)
-            : undefined
+          retry && action.type === "create" && credentialID ? yield* credentials.get(credentialID) : undefined
         const key =
           action.type === "create"
             ? action.key?.trim()
@@ -151,55 +182,40 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
                 ? savedCredential.value.key
                 : undefined
             : undefined
+        const authoredModels =
+          connectionKey !== undefined ? (draft.connections?.[connectionKey]?.models ?? {}) : (draft.models ?? {})
         const seeds =
           discovery &&
           action.type === "create" &&
           key &&
           credentialID &&
-          Object.values(draft.models ?? {}).some((model) => model.seed && model.seed.identity.connection === undefined)
+          credentialInstanceID &&
+          Object.values(authoredModels).some(
+            (model) => model.seed && (model.seed.identity.connection === undefined || (retry && !savedCredential)),
+          )
             ? yield* discovery.bindSeeds({
                 providerID: input.providerID,
                 target: input.target,
                 candidate: draft,
                 key,
                 credentialID,
+                credentialInstanceID,
+                connection: local ? connectionRef : undefined,
               })
             : {}
-        const patch: ProviderDefinition.Patch = Object.keys(seeds).length
-          ? {
-              ...input.patch,
-              set: {
-                ...input.patch.set,
-                models: {
-                  ...input.patch.set?.models,
-                  ...Object.fromEntries(
-                    Object.entries(seeds).map(([id, seed]) => [
-                      id,
-                      new ConfigProvider.Model({ ...input.patch.set?.models?.[id], seed }),
-                    ]),
-                  ),
-                },
-              },
-            }
-          : input.patch
-        const candidate = yield* ConfigProviderFile.preview(file, input.providerID, patch)
+        const patch = Object.keys(seeds).length ? withSeeds(authoredPatch, connectionKey, seeds) : authoredPatch
+        const candidate =
+          patch === authoredPatch ? draft : yield* ConfigProviderFile.preview(file, input.providerID, patch)
         const targetDigest = ConfigProviderFile.digest(candidate)
-        const currentValue = original && { ...Schema.encodeSync(ConfigProvider.Info)(original) }
-        const candidateValue = { ...Schema.encodeSync(ConfigProvider.Info)(candidate) }
-        if (currentValue) delete currentValue.adoption
-        delete candidateValue.adoption
         if (
           retry &&
-          (original.adoption?.targetDefinitionDigest !== targetDigest ||
-            !isDeepStrictEqual(currentValue, candidateValue) ||
-            original.adoption.credentialAction !== action.type ||
-            (action.type === "use" && action.credentialID !== original.adoption.credentialID) ||
-            (action.type === "create" &&
-              action.label !== undefined &&
-              action.label !== original.adoption.credentialLabel) ||
-            (action.type === "create" &&
-              action.activate !== undefined &&
-              action.activate !== original.adoption.activate))
+          (previous?.targetDefinitionDigest !== targetDigest ||
+            !original ||
+            !isDeepStrictEqual(ConfigProviderFile.authored(original), ConfigProviderFile.authored(candidate)) ||
+            previous.credentialAction !== action.type ||
+            (action.type === "use" && action.credentialID !== previous.credentialID) ||
+            (action.type === "create" && action.label !== undefined && action.label !== previous.credentialLabel) ||
+            (action.type === "create" && action.activate !== undefined && action.activate !== previous.activate))
         )
           return yield* new ConfigProviderFile.ConflictError({
             target: file.target,
@@ -211,14 +227,49 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
             message: "The configuration changed since it was read",
           })
 
+        const beforeMembers = local ? (localOriginal?.models ?? original?.models) : original?.models
+        const afterMembers =
+          connectionKey !== undefined
+            ? (candidate.connections?.[connectionKey]?.models ?? candidate.models)
+            : candidate.models
         addedModelIDs = retry
-          ? original.adoption.addedModelIDs
-          : Object.keys(candidate.models ?? {})
-              .filter((id) => !original?.models?.[id])
+          ? previous.addedModelIDs
+          : Object.keys(afterMembers ?? {})
+              .filter((id) => !beforeMembers?.[id])
               .map((id) => Model.ID.make(id))
-        const simple = action.type === "keep" && (!original?.adoption || original.adoption.phase === "ready")
+        const sharedChanged = !isDeepStrictEqual(executionDefinition(original), executionDefinition(candidate))
+        const executionChanged = !isDeepStrictEqual(
+          executionDefinition(original && ConfigProviderView.connection(original, local ? connectionRef : undefined)),
+          executionDefinition(ConfigProviderView.connection(candidate, local ? connectionRef : undefined)),
+        )
+        const adoptionConnection = retry
+          ? original?.adoption?.submissionID === input.submissionID
+            ? undefined
+            : connectionRef
+          : local && !sharedChanged
+            ? connectionRef
+            : undefined
+        const currentAdoption = local ? localOriginal?.adoption : original?.adoption
+        const simple =
+          action.type === "keep" && !executionChanged && (!currentAdoption || currentAdoption.phase === "ready")
+        // A reserved identity without its credential cannot prove a re-entered key.
+        // Keep the reserved ID while separating unproven previews from the new instance.
+        const unconfirmed =
+          retry &&
+          key &&
+          !savedCredential &&
+          action.type === "create" &&
+          Object.entries(authoredModels).some(
+            ([id, model]) =>
+              model.seed?.identity.connection?.type === "credential" &&
+              model.seed.identity.connection.id === credentialID &&
+              model.seed.identity.connectionRevision === JSON.stringify([credentialInstanceID, 0]) &&
+              seeds[id] === undefined,
+          )
         let adoption: ConfigProvider.Adoption = retry
-          ? original.adoption
+          ? unconfirmed
+            ? { ...previous, credentialInstanceID: crypto.randomUUID() }
+            : previous
           : {
               phase: simple ? "ready" : action.type === "create" && !action.key?.trim() ? "draft" : "applying",
               submissionID: input.submissionID,
@@ -226,8 +277,9 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
               stage: simple ? "complete" : "credential",
               credentialAction: action.type,
               credentialID,
+              credentialInstanceID,
               credentialLabel: action.type === "create" ? (action.label ?? "default") : undefined,
-              activate: action.type === "create" ? action.activate !== false : action.type === "use",
+              activate: action.type === "create" ? (action.activate ?? !active) : action.type === "use" && !local,
               addedModelIDs,
             }
 
@@ -238,6 +290,11 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
             return yield* new ConfigProviderFile.ConflictError({
               target: file.target,
               message: "The credential belongs to a different integration",
+            })
+          if (stored && adoption.credentialInstanceID && stored.instanceID !== adoption.credentialInstanceID)
+            return yield* new ConfigProviderFile.ConflictError({
+              target: file.target,
+              message: "The saved credential was replaced after this submission",
             })
           if (
             stored &&
@@ -252,6 +309,7 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
           return stored
         })
         const completedCredential = retry ? yield* qualifyCredential() : undefined
+        const available = () => isAvailable(providers, input.providerID, local ? connectionRef : undefined)
         if (retry && adoption.phase === "ready") {
           credential =
             adoption.credentialAction !== "keep" && !completedCredential
@@ -269,7 +327,7 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
                         : "kept",
                   credentialID: adoption.credentialID,
                 }
-          catalog = (yield* providers.available()).some((provider) => provider.id === input.providerID)
+          catalog = (yield* available())
             ? { status: "ready" }
             : { status: "unavailable", message: "The definition is saved; this provider is currently unavailable" }
           return undefined
@@ -286,29 +344,37 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
             config,
             input.target,
             adoption.phase !== "ready" ? input.providerID : undefined,
+            adoptionConnection,
           )
         })
         const advance = Effect.fnUntraced(function* (next: ConfigProvider.Adoption, initial = false) {
           const written = yield* write(
             initial
-              ? { type: "patch", providerID: input.providerID, patch, adoption: next }
-              : { type: "adoption", providerID: input.providerID, adoption: next },
+              ? { type: "patch", providerID: input.providerID, patch, adoption: next, connection: adoptionConnection }
+              : { type: "adoption", providerID: input.providerID, adoption: next, connection: adoptionConnection },
           )
           adoption = next
           definition = { status: "saved", target: written.target }
           yield* reload
           yield* adoptCatalog
         })
-        if (!retry) yield* advance(adoption, true)
-        if (retry) yield* reload.pipe(Effect.andThen(adoptCatalog))
+        if (!retry) {
+          const displaced =
+            adoptionConnection && connectionKey !== undefined
+              ? original?.connections?.[connectionKey]?.adoption
+              : original?.adoption
+          if (displaced) yield* kv.set(receiptKey(displaced.submissionID), { superseded: true })
+          yield* advance(adoption, true)
+        }
+        if (retry) yield* unconfirmed ? advance(adoption) : reload.pipe(Effect.andThen(adoptCatalog))
 
         if (adoption.phase !== "ready") {
           // Synchronously rebuild the original transforms from Config.current before
           // changing a globally active credential. The terminal policy still runs last.
-          if ((yield* providers.available()).some((provider) => provider.id === input.providerID))
+          if (yield* available())
             return yield* new AdoptionError({
               stage: "catalog",
-              message: "The saved adoption has not suspended the provider",
+              message: "The saved adoption has not suspended its affected source",
             })
           if (adoption.credentialAction !== "keep") {
             const stored = yield* qualifyCredential()
@@ -325,6 +391,7 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
               yield* credentialBoundary(
                 credentials.create({
                   id: adoption.credentialID,
+                  instanceID: adoption.credentialInstanceID,
                   integrationID,
                   value: Credential.Key.make({ type: "key", key }),
                   label: adoption.credentialLabel,
@@ -349,7 +416,10 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
           }
           if (adoption.credentialAction === "keep") credential = { status: "kept", credentialID: adoption.credentialID }
           if (adoption.stage === "credential") yield* advance({ ...adoption, phase: "applying", stage: "connection" })
-          const connection = yield* integrations.connection.active(integrationID)
+          const connection =
+            local && connectionRef
+              ? yield* integrations.connection.get(integrationID, connectionRef)
+              : yield* integrations.connection.active(integrationID)
           if (adoption.activate && (connection?.type !== "credential" || connection.id !== adoption.credentialID))
             return yield* new AdoptionError({
               stage: "connection",
@@ -373,13 +443,13 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
           if (!connection && adoption.credentialAction !== "keep")
             return yield* new AdoptionError({
               stage: "connection",
-              message: "The saved credential has no active connection",
+              message: "The saved credential has no matching connection",
             })
           if (adoption.stage !== "catalog") yield* advance({ ...adoption, phase: "applying", stage: "catalog" })
           yield* advance({ ...adoption, phase: "ready", stage: "complete" })
         }
         if (simple) credential = { status: "kept", credentialID: adoption.credentialID }
-        catalog = (yield* providers.available()).some((provider) => provider.id === input.providerID)
+        catalog = (yield* available())
           ? { status: "ready" }
           : {
               status: "unavailable",
@@ -389,24 +459,9 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
       }),
     )
     .pipe(
-      Effect.catchTag("ConfigProviderFile.Conflict", (error) =>
-        Effect.sync(() => {
-          definition = { status: "conflict", target: error.target, message: error.message }
-        }),
-      ),
-      Effect.catchTag("ConfigProviderFile.InvalidDocument", (error) =>
-        Effect.sync(() => {
-          definition = { status: "failed", target: error.target, message: error.message }
-        }),
-      ),
-      Effect.catchTag("ConfigProviderFile.Write", (error) =>
-        Effect.sync(() => {
-          definition = { status: "failed", target: error.target, message: error.message }
-        }),
-      ),
-      Effect.catchTag("ConfigProviderFile.Read", (error) =>
-        Effect.sync(() => {
-          definition = { status: "failed", message: error.message }
+      Effect.catchTags(
+        fileErrors((result) => {
+          definition = result
         }),
       ),
       Effect.catchTag("ProviderDefinition.Adoption", (error) =>
@@ -427,6 +482,7 @@ export const save = Effect.fn("ProviderDefinition.save")(function* (input: Provi
     definition,
     credential,
     catalog,
+    connection: connectionRef,
     info,
     addedModelIDs,
   } satisfies ProviderDefinition.SaveResult
@@ -465,24 +521,9 @@ export const remove = Effect.fn("ProviderDefinition.remove")(function* (input: P
       }),
     )
     .pipe(
-      Effect.catchTag("ConfigProviderFile.Conflict", (error) =>
-        Effect.sync(() => {
-          definition = { status: "conflict", target: error.target, message: error.message }
-        }),
-      ),
-      Effect.catchTag("ConfigProviderFile.InvalidDocument", (error) =>
-        Effect.sync(() => {
-          definition = { status: "failed", target: error.target, message: error.message }
-        }),
-      ),
-      Effect.catchTag("ConfigProviderFile.Write", (error) =>
-        Effect.sync(() => {
-          definition = { status: "failed", target: error.target, message: error.message }
-        }),
-      ),
-      Effect.catchTag("ConfigProviderFile.Read", (error) =>
-        Effect.sync(() => {
-          definition = { status: "failed", message: error.message }
+      Effect.catchTags(
+        fileErrors((result) => {
+          definition = result
         }),
       ),
     )
@@ -492,6 +533,64 @@ export const remove = Effect.fn("ProviderDefinition.remove")(function* (input: P
     inherited: (yield* get(input.providerID)).definitions.map((item) => item.source),
   } satisfies ProviderDefinition.RemoveResult
 })
+
+function fileErrors(record: (result: ProviderDefinition.DefinitionResult) => void) {
+  const failed = (error: ConfigProviderFile.InvalidDocumentError | ConfigProviderFile.WriteError) =>
+    Effect.sync(() => record({ status: "failed", target: error.target, message: error.message }))
+  return {
+    "ConfigProviderFile.Conflict": (error: ConfigProviderFile.ConflictError) =>
+      Effect.sync(() => record({ status: "conflict", target: error.target, message: error.message })),
+    "ConfigProviderFile.InvalidDocument": failed,
+    "ConfigProviderFile.Write": failed,
+    "ConfigProviderFile.Read": (error: ConfigProviderFile.ReadError) =>
+      Effect.sync(() => record({ status: "failed", message: error.message })),
+  }
+}
+
+function withSeeds(
+  patch: ConfigProviderFile.Patch,
+  connectionKey: string | undefined,
+  seeds: Readonly<Record<string, ModelSource.Seed>>,
+): ConfigProviderFile.Patch {
+  const local = connectionKey === undefined ? undefined : patch.set?.connections?.[connectionKey]
+  const authored = connectionKey === undefined ? patch.set?.models : local?.models
+  const models = {
+    ...authored,
+    ...Object.fromEntries(
+      Object.entries(seeds).map(([id, seed]) => [id, new ConfigProvider.Model({ ...authored?.[id], seed })]),
+    ),
+  }
+  const changes =
+    connectionKey === undefined
+      ? { models }
+      : { connections: { ...patch.set?.connections, [connectionKey]: { ...local, models } } }
+  return { ...patch, set: new ConfigProvider.Info({ ...patch.set, ...changes }) }
+}
+
+function isAvailable(providers: Provider.Interface, providerID: Provider.ID, connection?: ModelSource.ConnectionRef) {
+  return providers
+    .snapshot(connection && { providerID, connection })
+    .pipe(Effect.map((view) => view.available.some((item) => item.provider.id === providerID)))
+}
+
+function executionDefinition(definition: ConfigProvider.Info | undefined) {
+  const value = { ...definition }
+  delete value.name
+  delete value.adoption
+  delete value.connections
+  if (value.discovery) value.discovery = { enabled: value.discovery.enabled, list: value.discovery.list }
+  if (value.models)
+    value.models = Object.fromEntries(
+      Object.entries(value.models).map(([id, model]) => {
+        const result = { ...model }
+        delete result.name
+        delete result.quote
+        delete result.cost
+        return [id, result]
+      }),
+    )
+  return value
+}
 
 function credentialBoundary<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return effect.pipe(
@@ -516,6 +615,7 @@ function reloadLocations(
   current: Config.Interface,
   target: ProviderDefinition.Target,
   pendingProviderID?: Provider.ID,
+  pendingConnection?: ModelSource.ConnectionRef,
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -541,7 +641,7 @@ function reloadLocations(
         yield* discovery.sync()
         yield* providers.reload()
         yield* models.reload()
-        if (pendingProviderID && (yield* providers.available()).some((provider) => provider.id === pendingProviderID))
+        if (pendingProviderID && (yield* isAvailable(providers, pendingProviderID, pendingConnection)))
           return yield* new AdoptionError({
             stage: "catalog",
             message: "A loaded Location has not suspended the pending provider",

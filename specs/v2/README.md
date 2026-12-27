@@ -19,11 +19,12 @@ Generated clients follow the assembled public `HttpApi`. GitHub issues own activ
 
 ## Current Contracts
 
-| Document                                        | Job                                                                                                                 |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| [Session](./session.md)                         | Explain prompt admission, execution, instructions, compaction, and recovery boundaries.                             |
-| [Tools](./tools.md)                             | Explain tool construction, registration, execution, and outcome laws.                                               |
-| [Pluggable Substrate](./pluggable-substrate.md) | Define cross-package pluggability ownership, revocation vs. persistence, shared events, IPC, and UI lifetime rules. |
+| Document                                          | Job                                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [Session](./session.md)                           | Explain prompt admission, execution, instructions, compaction, and recovery boundaries.                             |
+| [Provider connections](./provider-connections.md) | Explain account selection, scoped model catalogs, save recovery, and execution provenance.                          |
+| [Tools](./tools.md)                               | Explain tool construction, registration, execution, and outcome laws.                                               |
+| [Pluggable Substrate](./pluggable-substrate.md)   | Define cross-package pluggability ownership, revocation vs. persistence, shared events, IPC, and UI lifetime rules. |
 
 ## Decision Records
 

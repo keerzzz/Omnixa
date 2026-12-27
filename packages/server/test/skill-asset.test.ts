@@ -59,6 +59,7 @@ const setup = (
     prefix: "omnixa-skill-http-",
     assetDirectory: ".omnixa/skills",
     model,
+    offlineModel: true,
     files,
     prepare,
     watcher: watchers.layer,
@@ -409,6 +410,7 @@ it.live(
           )
         })
         const directory = path.join(fixture.directory, "packages/first")
+        yield* fixture.registerOfflineModelAt(directory)
         const local = yield* fixture.locations.contextEffect(locationRefForRoute({ directory }))
         yield* Plugin.awaitActivation.pipe(Effect.provideContext(local))
         const location = Context.get(local, Location.Service)
@@ -511,6 +513,7 @@ for (const initial of [
             path.join(fixture.directory, "packages/first"),
             path.join(initial.scope === "global" ? fixture.other : fixture.directory, "packages/second"),
           ]
+          yield* Effect.forEach(directories, (directory) => fixture.registerOfflineModelAt(directory))
           const sessions = yield* Effect.forEach(directories, (directory) =>
             Effect.gen(function* () {
               const local = yield* fixture.locations.contextEffect(locationRefForRoute({ directory }))
@@ -680,6 +683,7 @@ it.live(
           path.join(fixture.directory, "packages/first"),
           path.join(fixture.directory, "packages/second"),
         ]
+        yield* Effect.forEach(directories, (directory) => fixture.registerOfflineModelAt(directory))
         const sessions = yield* Effect.forEach(directories, (directory) =>
           Effect.gen(function* () {
             const local = yield* fixture.locations.contextEffect(locationRefForRoute({ directory }))

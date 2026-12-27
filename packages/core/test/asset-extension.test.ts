@@ -99,7 +99,11 @@ const it = testEffect(
       Database.node.replace(Database.layer({ path: ":memory:" }).pipe(Layer.provide(tempGlobalLayer))),
       Bus.node.replace(Bus.configured({ persist: true })),
       Model.node.replace(
-        Layer.mock(Model.Service, { selection: () => Effect.succeed(undefined), get: () => Effect.succeed(undefined) }),
+        Layer.mock(Model.Service, {
+          revision: () => 0,
+          selection: () => Effect.succeed(undefined),
+          get: () => Effect.succeed(undefined),
+        }),
       ),
     ],
   ),

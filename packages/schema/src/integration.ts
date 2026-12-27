@@ -80,6 +80,22 @@ export const Info = Schema.Struct({
 }).annotate({ identifier: "Integration.Info" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 
+export interface KeyInput extends Schema.Schema.Type<typeof KeyInput> {}
+export const KeyInput = Schema.Struct({
+  submissionID: Schema.String,
+  key: Schema.String,
+  answer: Form.Answer.pipe(optional),
+  label: Schema.String.pipe(optional),
+  activate: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "Integration.KeyInput" })
+
+export interface KeyResult extends Schema.Schema.Type<typeof KeyResult> {}
+export const KeyResult = Schema.Struct({
+  submissionID: Schema.String,
+  connection: Schema.Struct({ type: Connection.CredentialInfo.fields.type, id: Connection.CredentialInfo.fields.id }),
+  stage: Schema.Literal("complete"),
+}).annotate({ identifier: "Integration.KeyResult" })
+
 export const AttemptID = Schema.String.pipe(
   Schema.brand("Integration.AttemptID"),
   Schema.annotate({ identifier: "Integration.AttemptID" }),

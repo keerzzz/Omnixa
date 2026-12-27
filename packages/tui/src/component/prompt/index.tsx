@@ -34,6 +34,8 @@ import { createStore, produce, unwrap } from "solid-js/store"
 import { emptyPrompt, usePromptHistory, type PromptInfo, type PromptPartRef } from "../../prompt/history"
 import { saveDraft, takeDraft } from "./draft-stash"
 import { Skill } from "@omnixa/schema/skill"
+import { SessionMessage } from "@omnixa/schema/session-message"
+import { ClientError } from "@omnixa/client"
 import { computePromptTraits } from "../../prompt/traits"
 import { expandPastedTextPlaceholders, expandTrackedPastedText } from "../../prompt/part"
 import { usePromptStash } from "../../prompt/stash"
@@ -703,7 +705,7 @@ export function Prompt(props: PromptProps) {
     },
     set(prompt) {
       input.setText(prompt.text)
-      setStore("prompt", prompt)
+      replacePrompt(prompt)
       restoreExtmarksFromPrompt(prompt)
       input.gotoBufferEnd()
     },
@@ -715,9 +717,13 @@ export function Prompt(props: PromptProps) {
     },
   }
 
+  function replacePrompt(prompt: PromptInfo) {
+    setStore("prompt", { ...prompt, retry: prompt.retry })
+  }
+
   function resetComposer() {
     input.extmarks.clear()
-    setStore("prompt", emptyPrompt())
+    replacePrompt(emptyPrompt())
     setStore("extmarkToPart", new Map())
     input.clear()
   }
@@ -732,7 +738,7 @@ export function Prompt(props: PromptProps) {
     if (store.prompt.text) return
     if (saved && saved.prompt.text) {
       input.setText(saved.prompt.text)
-      setStore("prompt", saved.prompt)
+      replacePrompt(saved.prompt)
       restoreExtmarksFromPrompt(saved.prompt)
       input.cursorOffset = saved.cursor
     }
@@ -911,8 +917,9 @@ export function Prompt(props: PromptProps) {
         run: () => {
           const entry = stash.pop()
           if (entry) {
+            if (store.prompt.text || store.prompt.files?.length) stash.push({ prompt: store.prompt })
             input.setText(entry.prompt.text)
-            setStore("prompt", entry.prompt)
+            replacePrompt(entry.prompt)
             restoreExtmarksFromPrompt(entry.prompt)
             input.gotoBufferEnd()
           }
@@ -928,8 +935,9 @@ export function Prompt(props: PromptProps) {
           dialog.replace(() => (
             <DialogStash
               onSelect={(entry) => {
+                if (store.prompt.text || store.prompt.files?.length) stash.push({ prompt: store.prompt })
                 input.setText(entry.prompt.text)
-                setStore("prompt", entry.prompt)
+                replacePrompt(entry.prompt)
                 restoreExtmarksFromPrompt(entry.prompt)
                 input.gotoBufferEnd()
               }}
@@ -1055,7 +1063,7 @@ export function Prompt(props: PromptProps) {
             const item = history.move(-1, input.plainText)
             if (!item) return false
             input.setText(item.text)
-            setStore("prompt", item)
+            replacePrompt(item)
             setStore("mode", item.mode ?? "normal")
             restoreExtmarksFromPrompt(item)
             input.cursorOffset = 0
@@ -1094,7 +1102,7 @@ export function Prompt(props: PromptProps) {
             const item = history.move(1, input.plainText)
             if (!item) return false
             input.setText(item.text)
-            setStore("prompt", item)
+            replacePrompt(item)
             setStore("mode", item.mode ?? "normal")
             restoreExtmarksFromPrompt(item)
             input.cursorOffset = input.plainText.length
@@ -1122,6 +1130,41 @@ export function Prompt(props: PromptProps) {
     }
   }
 
+  async function sendPrompt(request: NonNullable<PromptInfo["retry"]>["request"], entry: PromptInfo) {
+    const owner = client.api
+    const server = client.url
+    const send = () => data.session.prompt(request)
+    return send()
+      .catch((error: unknown) => {
+        if (!(error instanceof ClientError) || error.reason !== "Transport" || client.api !== owner) throw error
+        return send()
+      })
+      .then(() => {
+        const selected = editor.selection()
+        if (selected && client.api === owner && request.context?.includes(formatEditorContext(selected)))
+          editor.markSelectionSent()
+      })
+      .catch((error: unknown) => {
+        const draft = entry.retry?.draft ?? entry
+        const ambiguous = error instanceof ClientError && error.reason === "Transport"
+        const restored: PromptInfo = {
+          ...draft,
+          retry: ambiguous && server ? { server, request, draft } : undefined,
+        }
+        const active =
+          route.data.type === "session" && route.data.sessionID === request.sessionID ? promptRef.current : undefined
+        const restore = active && !active.current.text && !active.current.files?.length
+        if (restore) active.set(restored)
+        if (!restore) stash.push({ prompt: restored })
+        if (client.api !== owner) return
+        toast.show({
+          title: "Failed to send prompt",
+          message: `${errorMessage(error)}${restore ? "" : ". The original question is saved in Stash."}`,
+          variant: "error",
+        })
+      })
+  }
+
   async function submitInner(delivery: SessionInbox.Delivery) {
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
@@ -1146,6 +1189,41 @@ export function Prompt(props: PromptProps) {
         return [{ start: extmark.start, end: extmark.end, text: part.text }]
       }),
     )
+    const retry = store.prompt.retry
+    if (retry) {
+      const sameDraft =
+        JSON.stringify([
+          store.prompt.text,
+          store.prompt.files,
+          store.prompt.agents,
+          store.prompt.skills ?? [],
+          store.prompt.pasted,
+          store.mode,
+        ]) ===
+        JSON.stringify([
+          retry.draft.text,
+          retry.draft.files,
+          retry.draft.agents,
+          retry.draft.skills ?? [],
+          retry.draft.pasted,
+          retry.draft.mode ?? "normal",
+        ])
+      if (!sameDraft) {
+        stash.push({ prompt: { ...retry.draft, retry } })
+        setStore("prompt", "retry", undefined)
+      }
+      if (sameDraft) {
+        if (retry.server !== client.url || retry.request.sessionID !== props.sessionID) {
+          toast.show({ message: "Open the original server and session to retry this question", variant: "warning" })
+          return false
+        }
+        const entry = structuredClone(unwrap(store.prompt))
+        resetComposer()
+        props.onSubmit?.()
+        void sendPrompt(structuredClone(unwrap(retry.request)), entry)
+        return true
+      }
+    }
     const slash = argumentSlash(inputText, keymapCommands())
     if (delivery === "queue" && (store.mode === "shell" || exitWord || slash)) {
       toast.show({ message: "This prompt cannot be queued", variant: "warning" })
@@ -1165,7 +1243,10 @@ export function Prompt(props: PromptProps) {
       slashHead !== undefined &&
       (data.location.command.list(currentLocation.ref) ?? []).some((command) => command.name === slashHead.name)
     const editorSelection = editorContext()
-    const pendingEditorSelection = editorSelection && editor.labelState() === "pending" ? editorSelection : undefined
+    // Store selections are live proxies. Freeze the selected content before
+    // session setup can yield to another editor notification.
+    const pendingEditorSelection =
+      editorSelection && editor.labelState() === "pending" ? structuredClone(unwrap(editorSelection)) : undefined
     if (delivery === "queue" && pendingEditorSelection) {
       toast.show({ message: "Editor context cannot be queued", variant: "warning" })
       return false
@@ -1206,7 +1287,7 @@ export function Prompt(props: PromptProps) {
     // (which may have absorbed mid-flight typing). Failure paths restore the
     // snapshot unless the user has started typing something new.
     const currentMode = store.mode
-    const entry = { ...store.prompt, mode: currentMode }
+    const entry = structuredClone(unwrap({ ...store.prompt, mode: currentMode }))
     if (trimmed) {
       resetComposer()
       props.onSubmit?.()
@@ -1214,7 +1295,7 @@ export function Prompt(props: PromptProps) {
     const restoreEntry = () => {
       if (disposed || input.isDestroyed || input.plainText !== "") return
       input.setText(entry.text)
-      setStore("prompt", entry)
+      replacePrompt(entry)
       setStore("mode", entry.mode ?? "normal")
       restoreExtmarksFromPrompt(entry)
       input.cursorOffset = entry.text.length
@@ -1240,9 +1321,20 @@ export function Prompt(props: PromptProps) {
     }
 
     const variant = selection.variant
-    const model = toModelSelection(selection, variant)
     let sessionID = props.sessionID
     let session = sessionID ? data.session.get(sessionID) : undefined
+    const chosen = toModelSelection(selection, variant)
+    const connection = "type" in chosen ? undefined : (chosen.connection ?? session?.modelBindings?.[chosen.providerID])
+    const model = { ...chosen, ...(connection ? { connection: { ...connection } } : {}) }
+    const intent = {
+      model,
+      selectionRevision: session?.selectionRevision,
+      sourceRevision:
+        "type" in model
+          ? undefined
+          : local.model.list()?.find((item) => item.providerID === model.providerID && item.id === model.id)
+              ?.sourceRevision,
+    }
     let finishMoveProgress = false
     // New-session sends wait for creation and environment setup.
     let newSession: { gate: Promise<unknown>; recover: (error: unknown) => void } | undefined
@@ -1286,17 +1378,28 @@ export function Prompt(props: PromptProps) {
         recover: (error) => {
           if (!selectionOwner.active() || client.api !== selectionClient) return
           if (disposed && (route.data.type !== "session" || route.data.sessionID !== created.id)) return
+          const active =
+            route.data.type === "session" && route.data.sessionID === created.id
+              ? promptRef.current
+              : route.data.type === "home" && !disposed && !input.isDestroyed
+                ? ref
+                : undefined
+          const current = active?.current
+          const draft =
+            current && (current.text || current.files?.length || current.pasted.length)
+              ? { prompt: { ...unwrap(current) }, cursor: current.text.length }
+              : (takeDraft(created.id) ?? { prompt: entry, cursor: entry.text.length })
+          const preserveOriginal = JSON.stringify(draft.prompt) !== JSON.stringify(entry)
+          if (preserveOriginal) stash.push({ prompt: entry })
           toast.show({
             title: data.session.get(created.id) ? "Failed to set up session" : "Creating a session failed",
-            message: errorMessage(error),
+            message: `${errorMessage(error)}${preserveOriginal ? ". The original question is saved in Stash." : ""}`,
             variant: "error",
           })
-          const active =
-            route.data.type === "session" && route.data.sessionID === created.id ? promptRef.current : undefined
-          const current = active?.current
-          const draft = current?.text
-            ? { prompt: { ...unwrap(current) }, cursor: current.text.length }
-            : (takeDraft(created.id) ?? { prompt: entry, cursor: entry.text.length })
+          if (active === ref) {
+            ref.set(draft.prompt)
+            return
+          }
           saveDraft(undefined, draft)
           active?.reset()
           if (sessionTabs.enabled()) {
@@ -1313,18 +1416,20 @@ export function Prompt(props: PromptProps) {
       // Navigation hands a new session to Data while the Local owner remains alive.
       if (!selectionOwner.active() || client.api !== selectionClient) throw new Error("Session selection owner changed")
     }
-    const readSelection = async () => {
+    const readSelection = async (withModel = true) => {
       data.session.invalidate(target)
       const adopted = await data.session.readback(target)
       requireSelectionOwner()
       const published = data.session.get(target)
       if (
-        !adopted?.model ||
+        !adopted ||
         adopted.id !== target ||
         adopted.agent !== agent.id ||
-        !sameModelSelection(adopted.model, model) ||
         published?.agent !== adopted.agent ||
-        !sameModelSelection(published?.model, adopted.model) ||
+        (withModel &&
+          (!adopted.model ||
+            !sameModelSelection(adopted.model, model) ||
+            !sameModelSelection(published?.model, adopted.model))) ||
         (controlled &&
           (adopted.controller?.kind !== "root" ||
             adopted.controller.rootSessionID !== target ||
@@ -1335,12 +1440,13 @@ export function Prompt(props: PromptProps) {
         throw new Error("Could not confirm the session selection")
       return adopted
     }
-    const prepareAgent = async () => {
+    const prepareAgent = async (withModel = true) => {
       requireSelectionOwner()
       if (newSession) {
         await newSession.gate
         requireSelectionOwner()
         session = data.session.get(target)
+        intent.selectionRevision = session?.selectionRevision
         return
       }
       if (locked) return
@@ -1350,15 +1456,21 @@ export function Prompt(props: PromptProps) {
         session = data.session.get(target)
       }
       if (session?.agent !== agent.id) {
-        const finishCommit = modelOwner.trackSessionCommit(target, model, agent.id)
+        const commit = withModel || controlled || Boolean(session?.controller)
+        const finishCommit = commit ? modelOwner.trackSessionCommit(target, model, agent.id) : undefined
         try {
-          await selectionClient.session.switchAgent({ sessionID: target, agent: agent.id, model })
+          await selectionClient.session.switchAgent({
+            sessionID: target,
+            agent: agent.id,
+            ...(commit ? { model } : {}),
+          })
           requireSelectionOwner()
-          session = await readSelection()
-          finishCommit("acknowledge")
-          local.selection.reconcile(target)
+          session = await readSelection(commit)
+          intent.selectionRevision = session.selectionRevision
+          finishCommit?.("acknowledge")
+          if (commit) local.selection.reconcile(target)
         } catch (error) {
-          finishCommit("cancel")
+          finishCommit?.("cancel")
           throw error
         }
       }
@@ -1454,7 +1566,7 @@ export function Prompt(props: PromptProps) {
       )
     } else {
       move.startSubmit()
-      if (!(await attempt("Failed to prepare session", prepareAgent))) return true
+      if (!(await attempt("Failed to prepare session", () => prepareAgent(false)))) return true
       // Revert must settle before optimistic admission: its committed echo
       // splices every local row at or after the boundary, which would include
       // a freshly admitted prompt.
@@ -1463,42 +1575,31 @@ export function Prompt(props: PromptProps) {
         !(await attempt("Failed to commit revert", () => client.api.session.revert.commit({ sessionID: target })))
       )
         return false
-      if (pendingEditorSelection) {
-        // Keep editor context hidden while admitting it before the corresponding user prompt.
-        const send = () =>
-          client.api.session.synthetic({
-            sessionID: target,
-            text: formatEditorContext(pendingEditorSelection),
-            resume: false,
-          })
-        // Fold into the setup gate so the context still admits before the
-        // user prompt once the session exists.
-        if (newSession) newSession.gate = newSession.gate.then(send)
-        else if (!(await attempt("Failed to send editor context", send))) return false
-      }
       // The data layer admits optimistically: the prompt renders immediately
       // and rolls back if the server rejects it, so submission does not wait
       // on the network. On rejection the row is already rolled back; restore
       // the composer unless the user has started typing something new.
       const executionSource = local.executionSource.current()
       const externalSource = Boolean(executionSource && executionSource.source !== "builtin")
-      data.session
-        .prompt({
-          sessionID: target,
-          text: inputText,
-          files: entry.files,
-          agents: entry.agents,
-          skills: entry.skills?.length ? entry.skills : undefined,
-          ...(executionSource ? { executionSource } : {}),
-          delivery,
-          gate: newSession?.gate,
-          // Commit the captured selection after earlier admissions, including
-          // compaction setup. Cached state may still precede their SSE echoes;
-          // the server makes an unchanged selection a no-op.
-          prepare: () => (externalSource ? Promise.resolve() : commitModel(true)),
-        })
-        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
-      if (pendingEditorSelection) editor.markSelectionSent()
+      const request = {
+        id: SessionMessage.ID.create(),
+        sessionID: target,
+        text: inputText,
+        ...(pendingEditorSelection ? { context: [formatEditorContext(pendingEditorSelection)] } : {}),
+        files: entry.files,
+        agents: entry.agents,
+        skills: entry.skills?.length ? entry.skills : undefined,
+        ...(executionSource ? { executionSource } : {}),
+        ...(!externalSource && !controlled && !locked ? { selection: intent } : {}),
+        delivery,
+      }
+      if (
+        !externalSource &&
+        (controlled || locked) &&
+        !(await attempt("Failed to prepare session", () => commitModel(true)))
+      )
+        return false
+      void sendPrompt(request, entry)
     }
 
     // Optimistic admission puts the message in the store synchronously, so

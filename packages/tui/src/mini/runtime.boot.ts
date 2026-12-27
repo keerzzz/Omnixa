@@ -8,7 +8,7 @@ import type { LocationRef } from "@omnixa/client/promise"
 import { resolve } from "../config"
 import { loadRunProviders } from "./catalog.shared"
 import { resolveCurrentSession, sessionHistory } from "./session.shared"
-import type { MiniSettings, RunInput, RunPrompt, RunProvider, RunTuiConfig } from "./types"
+import type { MiniSessionSelection, MiniSettings, RunInput, RunPrompt, RunProvider, RunTuiConfig } from "./types"
 import { pickVariant } from "./variant.shared"
 
 type ModelInfo = {
@@ -20,12 +20,6 @@ type SessionInfo = {
   history: RunPrompt[]
   model?: NonNullable<RunInput["model"]>
   variant: string | undefined
-}
-
-function emptyModelInfo(): ModelInfo {
-  return {
-    providers: [],
-  }
 }
 
 function emptySessionInfo(): SessionInfo {
@@ -40,21 +34,23 @@ function defaultRunTuiConfig(platform: NodeJS.Platform): RunTuiConfig {
   return resolve({}, { terminalSuspend: platform !== "win32" })
 }
 
-async function loadModelInfo(sdk: RunInput["sdk"], location: LocationRef, signal?: AbortSignal): Promise<ModelInfo> {
-  return { providers: await loadRunProviders(sdk, location, signal) }
-}
-
 // Fetches available providers and variants.
 export async function resolveModelInfo(
   sdk: RunInput["sdk"],
   location: LocationRef,
   signal?: AbortSignal,
+  bindings?: MiniSessionSelection["modelBindings"],
 ): Promise<ModelInfo> {
-  return loadModelInfo(sdk, location, signal).catch(() => emptyModelInfo())
+  return resolveModelInfoStrict(sdk, location, signal, bindings).catch(() => ({ providers: [] }))
 }
 
-export function resolveModelInfoStrict(sdk: RunInput["sdk"], location: LocationRef, signal?: AbortSignal) {
-  return loadModelInfo(sdk, location, signal)
+export async function resolveModelInfoStrict(
+  sdk: RunInput["sdk"],
+  location: LocationRef,
+  signal?: AbortSignal,
+  bindings?: MiniSessionSelection["modelBindings"],
+): Promise<ModelInfo> {
+  return { providers: await loadRunProviders(sdk, location, signal, bindings) }
 }
 
 // Fetches session messages to determine if this is the first turn and build prompt history.

@@ -9,7 +9,6 @@ import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@omnixa/core/effect/app-node-platform"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { Model } from "@omnixa/core/model"
-import { Plugin } from "@omnixa/core/plugin/service"
 import { Provider } from "@omnixa/core/provider"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
@@ -18,6 +17,7 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "../fixture/global"
 import { isolatedLocation } from "../fixture/isolated-location"
+import { useTestModels } from "../fixture/models"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 
@@ -164,7 +164,7 @@ function project(
       model: parentModel,
     })
     expect(
-      yield* Plugin.awaitActivation.pipe(
+      yield* useTestModels("parent", "child", "override").pipe(
         Effect.andThen(Agent.Service.use((agents) => agents.get(Agent.ID.make("general")))),
         Effect.provide(LocationServiceMap.Service.get(parent.location)),
       ),

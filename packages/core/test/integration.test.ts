@@ -46,6 +46,133 @@ function eventually<A, E, R>(
 }
 
 describe("Integration", () => {
+  it.effect("versions observed environment identity changes without exposing a secret-derived revision", () => {
+    const name = "OMNIXA_ENV_IDENTITY_FIXTURE_KEY"
+    const integrationID = Integration.ID.make("environment-identity")
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const previous = process.env[name]
+        process.env[name] = "fixture-environment-original"
+        return previous
+      }),
+      () =>
+        Effect.gen(function* () {
+          const integrations = yield* Integration.Service
+          yield* integrations.transform((editor) =>
+            editor.method.update({ integrationID, method: { type: "env", names: [name] } }),
+          )
+          const first = yield* integrations.connection.active(integrationID)
+          expect({ ...first }).toMatchObject({ type: "env", name, identityRevision: expect.any(String) })
+          expect(yield* integrations.connection.active(integrationID)).toEqual(first)
+          const beforeReplacement = integrations.revision()
+          process.env[name] = "fixture-environment-replaced"
+          expect(integrations.revision()).toBeGreaterThan(beforeReplacement)
+          const second = yield* integrations.connection.active(integrationID)
+          expect(second).not.toEqual(first)
+          process.env[name] = "fixture-environment-original"
+          const third = yield* integrations.connection.active(integrationID)
+          expect(third).not.toEqual(first)
+          expect(third).not.toEqual(second)
+          delete process.env[name]
+          expect(yield* integrations.connection.active(integrationID)).toBeUndefined()
+          process.env[name] = "fixture-environment-original"
+          expect(yield* integrations.connection.active(integrationID)).not.toEqual(third)
+          expect(JSON.stringify([first, second, third])).not.toContain("fixture-environment-")
+        }),
+      (previous) =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env[name]
+          if (previous !== undefined) process.env[name] = previous
+        }),
+    )
+  })
+
+  it.effect("preserves the environment default when the first stored connection is explicitly inactive", () => {
+    const integrationID = Integration.ID.make("inactive-first-env")
+    const name = "OMNIXA_INACTIVE_FIRST_FIXTURE_KEY"
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const previous = process.env[name]
+        process.env[name] = "fixture-environment-a"
+        return previous
+      }),
+      () =>
+        Effect.gen(function* () {
+          const integrations = yield* Integration.Service
+          const credentials = yield* Credential.Service
+          yield* integrations.transform((editor) =>
+            editor.method.update({ integrationID, method: { type: "env", names: [name] } }),
+          )
+          const environment = yield* integrations.connection.active(integrationID)
+          if (!environment) return yield* Effect.die(new Error("Expected the fixture environment connection"))
+          expect({ ...environment }).toMatchObject({ type: "env", name, identityRevision: expect.any(String) })
+          const created = yield* credentials.create({
+            integrationID,
+            label: "Account B",
+            value: Credential.Key.make({ type: "key", key: "fixture-stored-b" }),
+            activate: false,
+          })
+
+          const stored = {
+            type: "credential" as const,
+            id: created.id,
+            label: "Account B",
+            method: "key" as const,
+            active: false,
+            instanceID: created.instanceID,
+          }
+          expect(yield* integrations.connection.active(integrationID)).toEqual(environment)
+          expect((yield* integrations.get(integrationID))?.connections).toEqual([environment, stored])
+          expect((yield* integrations.list()).find((item) => item.id === integrationID)?.connections).toEqual([
+            environment,
+            stored,
+          ])
+          expect(yield* integrations.connection.get(integrationID, { type: "credential", id: created.id })).toEqual(
+            stored,
+          )
+          expect(yield* integrations.connection.resolve({ type: "env", name })).toEqual(
+            Credential.Key.make({ type: "key", key: "fixture-environment-a" }),
+          )
+          return undefined
+        }),
+      (previous) =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env[name]
+          if (previous !== undefined) process.env[name] = previous
+        }),
+    )
+  })
+
+  it.effect("retains explicit inactive access without inventing a default", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("inactive-no-default")
+      yield* integrations.transform((editor) => editor.update(integrationID, () => {}))
+      const first = yield* credentials.create({
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "fixture-inactive-first" }),
+        activate: false,
+      })
+      const second = yield* credentials.create({
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "fixture-inactive-second" }),
+        activate: false,
+      })
+      expect(yield* integrations.connection.active(integrationID)).toBeUndefined()
+      expect((yield* integrations.get(integrationID))?.connections).toHaveLength(2)
+      expect(yield* integrations.connection.get(integrationID, { type: "credential", id: first.id })).toMatchObject({
+        id: first.id,
+        active: false,
+      })
+
+      yield* credentials.activate(first.id)
+      expect(yield* integrations.connection.active(integrationID)).toMatchObject({ id: first.id, active: true })
+      yield* credentials.remove(second.id)
+      expect(yield* integrations.connection.active(integrationID)).toMatchObject({ id: first.id, active: true })
+    }),
+  )
+
   it.effect("registers integrations through the editor", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
@@ -141,6 +268,43 @@ describe("Integration", () => {
       yield* Scope.close(second, Exit.void)
       expect((yield* integrations.get(integrationID))?.methods[0]).toMatchObject({ label: "ChatGPT" })
       expect((yield* integrations.get(integrationID))?.methods).toEqual([expect.objectContaining({ id: methodID })])
+    }),
+  )
+
+  it.effect("keeps one preset key receipt without reactivating or recreating its account on retry", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("preset-key-submission")
+      yield* integrations.transform((editor) => editor.method.update({ integrationID, method: { type: "key" } }))
+      yield* integrations.connection.key({ integrationID, key: "fixture-preset-account-a", label: "A" })
+      const accountA = (yield* credentials.list(integrationID))[0]
+      const input = { integrationID, submissionID: "preset-account-b", key: "fixture-preset-account-b", label: "B" }
+      const first = yield* integrations.connection.key(input)
+      const accountB = (yield* credentials.list(integrationID)).find((item) => item.label === "B")!
+      expect(first).toMatchObject({
+        submissionID: input.submissionID,
+        connection: { type: "credential", id: accountB.id },
+        stage: "complete",
+      })
+      expect(yield* integrations.connection.active(integrationID)).toMatchObject({ id: accountA.id })
+      const accountC = yield* credentials.create({
+        integrationID,
+        label: "C",
+        value: Credential.Key.make({ type: "key", key: "fixture-preset-account-c" }),
+      })
+      expect(yield* integrations.connection.key(input)).toEqual(first)
+      expect(yield* credentials.list(integrationID)).toHaveLength(3)
+      expect(yield* integrations.connection.active(integrationID)).toMatchObject({ id: accountC.id })
+      expect(
+        yield* integrations.connection.key({ ...input, key: "fixture-other-key" }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "Integration.Authorization" })
+      yield* credentials.remove(accountB.id)
+      expect(yield* integrations.connection.key(input).pipe(Effect.flip)).toMatchObject({
+        _tag: "Integration.Authorization",
+      })
+      expect(yield* credentials.list(integrationID)).toHaveLength(2)
+      expect(JSON.stringify(first)).not.toContain("fixture-preset-")
     }),
   )
 
@@ -579,6 +743,13 @@ describe("Integration", () => {
               },
             }),
           )
+          const environment = yield* integrations.connection.active(integrationID)
+          if (!environment) return yield* Effect.die(new Error("Expected the fixture environment connection"))
+          expect({ ...environment }).toMatchObject({
+            type: "env",
+            name: "INTEGRATION_TEST_ACME_KEY",
+            identityRevision: expect.any(String),
+          })
           const archived = yield* credentials.create({
             integrationID,
             label: "Archived",
@@ -601,27 +772,35 @@ describe("Integration", () => {
               type: "credential",
               method: "key",
               id: personal.id,
+              instanceID: personal.instanceID,
               label: "Personal",
+              active: true,
             },
+            environment,
             {
               type: "credential",
               method: "key",
               id: work.id,
+              instanceID: work.instanceID,
               label: "Work",
+              active: false,
             },
             {
               type: "credential",
               method: "key",
               id: archived.id,
+              instanceID: archived.instanceID,
               label: "Archived",
+              active: false,
             },
-            { type: "env", name: "INTEGRATION_TEST_ACME_KEY" },
           ])
           expect(yield* integrations.connection.active(integrationID)).toEqual({
             type: "credential",
             method: "key",
             id: personal.id,
+            instanceID: personal.instanceID,
             label: "Personal",
+            active: true,
           })
 
           const bus = yield* Bus.Service
@@ -633,13 +812,15 @@ describe("Integration", () => {
             type: "credential",
             method: "key",
             id: work.id,
+            instanceID: work.instanceID,
             label: "Work",
+            active: true,
           })
           expect((yield* integrations.get(integrationID))?.connections.map((connection) => connection.type)).toEqual([
             "credential",
-            "credential",
-            "credential",
             "env",
+            "credential",
+            "credential",
           ])
           expect(events).toEqual([
             { type: Credential.Event.Switched.type, data: { credentialID: work.id, integrationID } },
@@ -656,13 +837,12 @@ describe("Integration", () => {
             type: "credential",
             method: "key",
             id: personal.id,
+            instanceID: personal.instanceID,
             label: "Personal",
+            active: true,
           })
           yield* integrations.connection.remove(personal.id)
-          expect(yield* integrations.connection.active(integrationID)).toEqual({
-            type: "env",
-            name: "INTEGRATION_TEST_ACME_KEY",
-          })
+          expect(yield* integrations.connection.active(integrationID)).toEqual(environment)
           expect(events).toEqual([
             { type: Credential.Event.Switched.type, data: { credentialID: work.id, integrationID } },
             { type: Credential.Event.Updated.type, data: {} },

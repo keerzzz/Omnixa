@@ -71,6 +71,7 @@ const setup = (
     prefix: "omnixa-command-http-",
     assetDirectory: ".omnixa/commands",
     model,
+    offlineModel: true,
     files,
     prepare,
     watcher: watchers.layer,
@@ -362,6 +363,7 @@ it.live(
           await Bun.write(path.join(directory, "omnixa.json"), configuration)
         })
         const directory = path.join(fixture.directory, "packages/first")
+        yield* fixture.registerOfflineModelAt(directory)
         const local = yield* fixture.locations.contextEffect(locationRefForRoute({ directory }))
         yield* Plugin.awaitActivation.pipe(Effect.provideContext(local))
         const location = Context.get(local, Location.Service)
@@ -1342,6 +1344,7 @@ it.live(
           path.join(fixture.directory, "packages/first"),
           path.join(fixture.directory, "packages/second"),
         ]
+        yield* Effect.forEach(directories, (directory) => fixture.registerOfflineModelAt(directory))
         const sessions = yield* Effect.forEach(directories, (directory) =>
           Effect.gen(function* () {
             const local = yield* fixture.locations.contextEffect(locationRefForRoute({ directory }))

@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 
 export type PromptPosition = { frame: number; top: number | null }
+type PromptFrame = { data: string; timestamp?: number }
 
 // A fixture-only paint marker distinguishes the prompt from themed icons without changing its geometry.
 export async function markPrompt(page: Page) {
@@ -18,11 +19,11 @@ export async function markPrompt(page: Page) {
 export async function capturePromptMotion(page: Page, view: { x: number; y: number; width: number }) {
   await markPrompt(page)
   const session = await page.context().newCDPSession(page)
-  const frames: string[] = []
+  const frames: PromptFrame[] = []
   const acknowledgements: Promise<unknown>[] = []
 
-  const onFrame = (frame: { data: string; sessionId: number }) => {
-    frames.push(frame.data)
+  const onFrame = (frame: { data: string; sessionId: number; metadata: { timestamp?: number } }) => {
+    frames.push({ data: frame.data, timestamp: frame.metadata.timestamp })
     acknowledgements.push(session.send("Page.screencastFrameAck", { sessionId: frame.sessionId }))
   }
 
@@ -42,17 +43,22 @@ export async function capturePromptMotion(page: Page, view: { x: number; y: numb
     await Promise.all(acknowledgements)
     await session.detach()
 
-    return { positions: await readPromptPositions(page, frames, view), frames }
+    return readPromptMotion(page, frames, view)
   }
 }
 
 // Finds the prompt's magenta marker in the top 200px of `view` in each JPEG frame.
-export async function readPromptPositions(
+export async function readPromptMotion(
   page: Page,
-  frames: string[],
+  captured: PromptFrame[],
   view: { x: number; y: number; width: number },
-): Promise<PromptPosition[]> {
-  return page.evaluate(
+) {
+  // JPEG callbacks can arrive out of order. Keep delivery order if swap times are unavailable.
+  const ordered = captured.every((frame): frame is Required<PromptFrame> => frame.timestamp !== undefined)
+    ? captured.toSorted((a, b) => a.timestamp - b.timestamp)
+    : captured
+  const frames = ordered.map((frame) => frame.data)
+  const positions = await page.evaluate(
     async ({ frames, view, viewport }) => {
       const positions: { frame: number; top: number | null }[] = []
 
@@ -96,6 +102,7 @@ export async function readPromptPositions(
     },
     { frames, view, viewport: page.viewportSize()! },
   )
+  return { positions, frames }
 }
 
 // After the prompt first paints it must stay painted and never move up by more than 2px.

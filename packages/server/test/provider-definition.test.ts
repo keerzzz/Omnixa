@@ -5,7 +5,6 @@ import { expect } from "bun:test"
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node"
 import { Omnixa } from "@omnixa/client/effect"
 import { Session } from "@omnixa/core/session"
-import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { Agent } from "@omnixa/schema/agent"
 import { Model } from "@omnixa/schema/model"
 import { ModelGroup } from "@omnixa/schema/model-group"
@@ -915,7 +914,12 @@ it.live(
       const rejected = yield* reopened.run(providers[0], sessionIDs[0]).pipe(Effect.exit)
       expect(Exit.isFailure(rejected)).toBe(true)
       if (Exit.isSuccess(rejected)) return yield* Effect.die(new Error("The disabled provider unexpectedly executed"))
-      expect(Cause.squash(rejected.cause)).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      expect(Cause.squash(rejected.cause)).toMatchObject({
+        _tag: "InvalidRequestError",
+        kind: "model_source_unavailable",
+        field: "model",
+      })
+      expect(yield* reopened.client.session.inbox.list({ sessionID: sessionIDs[0] })).toEqual([])
       expect(fixture.requests).toHaveLength(4)
       yield* reopened.run(providers[1], sessionIDs[1])
       expect(fixture.requests).toHaveLength(5)
@@ -986,7 +990,7 @@ it.live(
         {
           set: { settings: { baseURL: new URL(updatedChat.prefix, fixture.server.url).href } },
         },
-        { type: "create", label: "Updated Chat account" },
+        { type: "create", label: "Updated Chat account", activate: true },
       )
       expect(draft.info?.definition.adoption?.phase).toBe("draft")
       expect(draft.credential.status).toBe("pending")
@@ -1002,7 +1006,12 @@ it.live(
       expect(Exit.isFailure(rejected)).toBe(true)
       if (Exit.isSuccess(rejected))
         return yield* Effect.die(new Error("The second Location executed a pending global provider"))
-      expect(Cause.squash(rejected.cause)).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      expect(Cause.squash(rejected.cause)).toMatchObject({
+        _tag: "InvalidRequestError",
+        kind: "model_source_unavailable",
+        field: "model",
+      })
+      expect(yield* host.client.session.inbox.list({ sessionID: session.id })).toEqual([])
       expect(fixture.requests).toHaveLength(1)
 
       const adopted = yield* host.save(
@@ -1020,6 +1029,13 @@ it.live(
       expect(adopted.info?.activeConnection).toMatchObject({
         type: "credential",
         id: draft.info?.definition.adoption?.credentialID,
+      })
+      const connection = adopted.info?.activeConnection
+      if (connection?.type !== "credential") return yield* Effect.die(new Error("Expected the confirmed credential"))
+      yield* host.client.session.bindConnection({
+        sessionID: session.id,
+        providerID: updatedChat.id,
+        connection: { type: "credential", id: connection.id },
       })
       yield* host.run(updatedChat, session.id)
       expect(fixture.requests).toHaveLength(2)

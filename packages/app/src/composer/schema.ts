@@ -1,6 +1,8 @@
 import { Schema, SchemaGetter, Struct } from "effect"
 import { checksum } from "@omnixa/util/encode"
 import { SessionMessage } from "@omnixa/schema/session-message"
+import { SessionInbox } from "@omnixa/schema/session-inbox"
+import { PromptInput } from "@omnixa/schema/prompt-input"
 import { Skill } from "@omnixa/schema/skill"
 import { SessionReference } from "@omnixa/schema/session-reference"
 import { Persistence } from "@/runtime/persistence/schema"
@@ -293,6 +295,14 @@ const ContextEntry = Schema.Union([FileContextEntry, NoteContextEntry, LegacyBro
 
 export const DEFAULT_PROMPT: Prompt = [{ type: "text", content: "", start: 0, end: 0 }]
 
+export const RetryAdmission = Schema.Struct({
+  sessionID: Schema.String,
+  id: SessionMessage.ID,
+  ...PromptInput.Prompt.fields,
+  metadata: Schema.optional(Schema.Record(Schema.String, Schema.MutableJson)),
+  delivery: SessionInbox.Delivery,
+}).pipe(Schema.toEncoded)
+
 export const ComposerStore = Persistence.struct({
   prompt: Prompt.pipe(
     Schema.decode({
@@ -320,12 +330,14 @@ export const ComposerStore = Persistence.struct({
         providerID: Schema.String,
         modelID: Schema.String,
         variant: Persistence.optional(Schema.String),
+        admission: Schema.optional(RetryAdmission),
       }),
       Schema.Struct({
         id: SessionMessage.ID,
         agent: Schema.String,
         type: Schema.Literal("group"),
         groupID: Schema.String,
+        admission: Schema.optional(RetryAdmission),
       }),
     ]),
   ),

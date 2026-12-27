@@ -17,6 +17,133 @@ import { testEffect } from "./lib/effect"
 const it = testEffect(LayerNode.compile(LayerNode.group([Credential.node, Bus.node, Database.node])))
 
 describe("Credential", () => {
+  it.effect("versions key and external identity changes without versioning labels or OAuth token refresh", () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("credential-generation")
+      const created = yield* credentials.create({
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "fixture-initial" }),
+      })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 0 })
+      yield* credentials.update(created.id, { label: "Renamed" })
+      yield* credentials.update(created.id, { value: Credential.Key.make({ type: "key", key: "fixture-initial" }) })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 0 })
+      yield* credentials.update(created.id, { value: Credential.Key.make({ type: "key", key: "fixture-replaced" }) })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 1 })
+      yield* credentials.update(created.id, { value: Credential.Key.make({ type: "key", key: "fixture-initial" }) })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 2 })
+      yield* credentials.update(created.id, {
+        value: Credential.Key.make({ type: "key", key: "fixture-initial", configuration: { tenant: "A" } }),
+      })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 3 })
+      yield* credentials.update(created.id, {
+        value: Credential.Key.make({
+          type: "key",
+          key: "fixture-initial",
+          configuration: { tenant: "A" },
+          metadata: { account: "B" },
+        }),
+      })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 4 })
+
+      const methodID = Integration.MethodID.make("fixture-external")
+      yield* credentials.update(created.id, {
+        value: Credential.External.make({ type: "external", methodID, metadata: { account: "A" } }),
+      })
+      yield* credentials.update(created.id, {
+        value: Credential.External.make({ type: "external", methodID, metadata: { account: "B" } }),
+      })
+      expect(yield* credentials.get(created.id)).toMatchObject({ generation: 6 })
+
+      const oauth = yield* credentials.create({
+        integrationID,
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID,
+          access: "fixture-access",
+          refresh: "fixture-refresh",
+          expires: 1,
+        }),
+      })
+      yield* credentials.update(oauth.id, {
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID,
+          access: "fixture-refreshed",
+          refresh: "fixture-refresh",
+          expires: 2,
+        }),
+      })
+      expect(yield* credentials.get(oauth.id)).toMatchObject({ generation: 0 })
+      yield* credentials.update(oauth.id, {
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID,
+          access: "fixture-refreshed",
+          refresh: "fixture-refresh",
+          expires: 2,
+          metadata: { account: "another-account" },
+        }),
+      })
+      expect(yield* credentials.get(oauth.id)).toMatchObject({ generation: 1 })
+    }),
+  )
+
+  it.effect("distinguishes a recreated credential from the deleted instance with the same ID", () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const id = Credential.ID.create()
+      const integrationID = Integration.ID.make("credential-recreated")
+      const initial = yield* credentials.create({
+        id,
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "fixture-original" }),
+        activate: false,
+      })
+      const first = yield* credentials.get(id)
+      yield* credentials.update(id, { label: "Renamed" })
+      expect((yield* credentials.get(id))?.instanceID).toBe(first?.instanceID)
+      yield* credentials.remove(id)
+      const replacement = yield* credentials.create({
+        id,
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "fixture-replacement" }),
+        activate: false,
+      })
+      expect(replacement.id).toBe(initial.id)
+      expect(replacement.instanceID).toBeString()
+      expect(replacement.instanceID).not.toBe(first?.instanceID)
+      expect((yield* credentials.get(id))?.instanceID).toBe(replacement.instanceID)
+    }),
+  )
+
+  it.effect("keeps the first explicitly inactive credential unselected", () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const events = new Array<Event.Payload>()
+      yield* bus.listen((event) => Effect.sync(() => events.push(event)))
+      const created = yield* credentials.create({
+        integrationID: Integration.ID.make("inactive-first"),
+        value: Credential.Key.make({ type: "key", key: "fixture-inactive" }),
+        activate: false,
+      })
+
+      expect(
+        yield* database.db
+          .select({ active: CredentialTable.active })
+          .from(CredentialTable)
+          .where(eq(CredentialTable.id, created.id))
+          .get()
+          .pipe(Effect.orDie),
+      ).toEqual({ active: false })
+      expect(events.map((event) => event.type)).toEqual([Credential.Event.Updated.type])
+      expect(yield* credentials.get(created.id)).toEqual(created)
+    }),
+  )
+
   it.effect("stores, updates, lists, and removes credentials", () =>
     Effect.gen(function* () {
       const credentials = yield* Credential.Service
@@ -103,6 +230,7 @@ describe("Credential", () => {
         { type: Credential.Event.Updated.type, data: {} },
         { type: Credential.Event.Updated.type, data: {} },
         { type: Credential.Event.Updated.type, data: {} },
+        { type: Credential.Event.Updated.type, data: {} },
         { type: Credential.Event.Switched.type, data: { integrationID, credentialID: replacement.id } },
         { type: Credential.Event.Updated.type, data: {} },
         { type: Credential.Event.Switched.type, data: { integrationID, credentialID: older.id } },
@@ -184,18 +312,18 @@ describe("Credential", () => {
       })
 
       yield* credentials.activate(older.id)
-      expect(yield* credentials.list(integrationID)).toEqual([newer, older])
-      expect(yield* credentials.list(otherIntegrationID)).toEqual([otherOlder, otherNewer])
+      expect(yield* credentials.list(integrationID)).toEqual([{ ...newer, active: false }, older])
+      expect(yield* credentials.list(otherIntegrationID)).toEqual([{ ...otherOlder, active: false }, otherNewer])
 
       yield* credentials.activate(Credential.ID.create())
       expect((yield* credentials.list(integrationID)).at(-1)).toEqual(older)
 
       yield* credentials.activate(otherOlder.id)
-      expect(yield* credentials.list(otherIntegrationID)).toEqual([otherNewer, otherOlder])
+      expect(yield* credentials.list(otherIntegrationID)).toEqual([{ ...otherNewer, active: false }, otherOlder])
       expect((yield* credentials.list(integrationID)).at(-1)).toEqual(older)
 
       yield* credentials.remove(older.id)
-      expect((yield* credentials.list(integrationID)).at(-1)).toEqual(newer)
+      expect((yield* credentials.list(integrationID)).at(-1)).toEqual({ ...newer, active: true })
       expect((yield* credentials.list(otherIntegrationID)).at(-1)).toEqual(otherOlder)
     }),
   )
@@ -234,10 +362,9 @@ describe("Credential", () => {
         activate: false,
       })
 
-      expect(yield* credentials.list(integrationID)).toEqual([first, imported, legacy])
+      expect(yield* credentials.list(integrationID)).toEqual([{ ...first, active: null }, imported, legacy])
       expect(events.map((event) => ({ type: event.type, data: event.data }))).toEqual([
         { type: Credential.Event.Updated.type, data: {} },
-        { type: Credential.Event.Switched.type, data: { integrationID, credentialID: first.id } },
         { type: Credential.Event.Updated.type, data: {} },
         { type: Credential.Event.Switched.type, data: { integrationID, credentialID: legacy.id } },
         { type: Credential.Event.Updated.type, data: {} },
