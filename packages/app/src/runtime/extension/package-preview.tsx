@@ -21,6 +21,7 @@ export function ExtensionPackagePreview() {
     request++
     gitAbort?.abort()
   })
+
   const [state, setState] = createStore<{
     mode: SourceMode
     file?: File
@@ -47,14 +48,18 @@ export function ExtensionPackagePreview() {
       missing: undefined,
       preview: undefined,
     })
+
     if (fileInput) {
       fileInput.value = ""
     }
   }
 
-  function applyError(error: unknown) {
-    const code = error instanceof Error && "code" in error ? error.code : undefined
-    if (code === "missingEntry" && error instanceof Error) setState("missing", error.message)
+  function applyError(cause: unknown) {
+    const error = cause instanceof Error ? cause : undefined
+    const code = error && "code" in error ? error.code : undefined
+
+    if (code === "missingEntry" && error) setState("missing", error.message)
+
     const key =
       code === "missingEntry" ||
       code === "invalidManifest" ||
@@ -71,11 +76,13 @@ export function ExtensionPackagePreview() {
       code === "contentChanged"
         ? code
         : "previewFailed"
+
     setState("error", language.t(`settings.extensionCenter.${key}`))
   }
 
   async function previewArchive() {
     const file = state.file
+
     if (!file || !bridge?.manager.preview || state.pending) return
     const current = ++request
     setState({
@@ -86,14 +93,19 @@ export function ExtensionPackagePreview() {
       sourceBytes: undefined,
       sourceDirectory: undefined,
     })
+
     if (file.size > GuiExtension.archiveLimit) {
       setState({ pending: false, error: language.t("settings.extensionCenter.tooLarge") })
+
       return
     }
+
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
+
       if (current !== request) return
       const result = await bridge.manager.preview(bytes)
+
       if (current !== request) return
       setState({ preview: result, sourceBytes: bytes })
     } catch (error) {
@@ -115,12 +127,16 @@ export function ExtensionPackagePreview() {
       sourceBytes: undefined,
       sourceDirectory: undefined,
     })
+
     try {
       const result = await bridge.manager.previewDirectory()
+
       if (current !== request || !result) return
       const directory = result.preview.origin?.kind === "directory" ? result.preview.origin.directory : undefined
+
       const sourceDirectory =
         directory && result.preview.sourceDigest ? { directory, sourceDigest: result.preview.sourceDigest } : undefined
+
       setState({ preview: result.preview, sourceBytes: result.source, sourceDirectory })
     } catch (error) {
       if (current !== request) return
@@ -134,10 +150,13 @@ export function ExtensionPackagePreview() {
     if (!bridge?.manager.previewGit || state.pending) return
     const repository = state.gitRepository.trim()
     const ref = state.gitRef.trim()
+
     if (!repository || !ref) {
       setState("error", language.t("settings.extensionCenter.invalidUrl"))
+
       return
     }
+
     const current = ++request
     gitAbort?.abort()
     const controller = new AbortController()
@@ -150,8 +169,10 @@ export function ExtensionPackagePreview() {
       sourceBytes: undefined,
       sourceDirectory: undefined,
     })
+
     try {
       const result = await bridge.manager.previewGit({ repository, ref }, controller.signal)
+
       if (current !== request) return
       setState({ preview: result.preview, sourceBytes: result.source })
     } catch (error) {
@@ -159,6 +180,7 @@ export function ExtensionPackagePreview() {
       applyError(error)
     } finally {
       if (gitAbort === controller) gitAbort = undefined
+
       if (current === request) setState("pending", false)
     }
   }
@@ -449,14 +471,17 @@ function previewRows(preview: GuiExtension.Preview, t: ReturnType<typeof useLang
   const local = manifest.schema === "omnixa.local-package/1" ? manifest : undefined
   const server = local?.server
   const origin = preview.origin
-  const sourceLabel =
-    origin?.kind === "directory"
-      ? origin.directory
-      : origin?.kind === "git"
-        ? `${origin.repository} (${origin.ref})`
-        : (origin?.name ?? name)
+
+  const sourceLabel = () => {
+    if (origin?.kind === "directory") return origin.directory
+
+    if (origin?.kind === "git") return origin.repository + " (" + origin.ref + ")"
+
+    return origin?.name ?? name
+  }
+
   return [
-    ["settings.extensionCenter.source", sourceLabel],
+    ["settings.extensionCenter.source", sourceLabel()],
     ...(origin?.kind === "git" ? [["settings.extensionCenter.gitCommit", origin.commit] as const] : []),
     ...(origin && origin.kind !== "archive"
       ? [

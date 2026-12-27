@@ -4,6 +4,7 @@ import { Transferable } from "effect/workers"
 import { Location } from "@omnixa/schema/location"
 import { LocalPackage } from "@omnixa/schema/local-package"
 import { GuiExtension } from "@omnixa/schema/gui-extension"
+import { StorageItem, StorageOutcome, StorageSubject } from "@omnixa/plugin/package-lifecycle"
 
 const text = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum))
 
@@ -106,6 +107,7 @@ const packageAction = Schema.Union([
 ])
 
 const digest = text(128)
+
 const directoryPath = text(16_384)
 
 export const WebPanelMountTargetSchema = Schema.Struct({
@@ -248,6 +250,17 @@ export const ExtensionRpcs = RpcGroup.make(
     error: ExtensionFailure,
   }),
   Rpc.make("ExtensionPackageConnection", { success: Schema.NullOr(LocalPackage.Connection), error: ExtensionFailure }),
+  Rpc.make("ExtensionPackageTarget", { payload: LocalPackage.TargetAction, error: ExtensionFailure }),
+  Rpc.make("ExtensionPackageStorageList", {
+    payload: LocalPackage.Target,
+    success: Schema.Array(StorageItem),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("ExtensionPackageStorageChange", {
+    payload: { ...LocalPackage.Target.fields, subject: StorageSubject },
+    success: Schema.Union([StorageOutcome, Schema.Literal("canceled")]),
+    error: ExtensionFailure,
+  }),
   Rpc.make("ExtensionPackageManage", {
     payload: { ...LocalPackage.Target.fields, operation: packageAction },
     success: LocalPackage.Receipt,

@@ -106,6 +106,7 @@ describe("G01-c createWebPanelRuntime", () => {
       },
       onChanged(listener) {
         changedListeners.add(listener)
+
         return () => changedListeners.delete(listener)
       },
       onMountInvalidated: () => () => undefined,
@@ -113,6 +114,7 @@ describe("G01-c createWebPanelRuntime", () => {
       onProposalPending: () => () => undefined,
       onApplyPrefill(listener) {
         prefillListeners.add(listener)
+
         return () => prefillListeners.delete(listener)
       },
       onPort: () => () => undefined,
@@ -156,6 +158,7 @@ describe("G01-c createWebPanelRuntime", () => {
         target: { serverID: "srv-1", serverAttempt: 1, locationDirectory: "/repo" },
         text: "Review diff",
       }
+
       prefillListeners.forEach((fn) => fn(prefill))
       expect(appliedPrefills).toEqual([prefill])
     } finally {

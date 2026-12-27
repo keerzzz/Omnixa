@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto"
+import { compileFunction } from "node:vm"
 import { spawn } from "node:child_process"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
-import { Option, Schema } from "effect"
+import { Option, Schema, Struct } from "effect"
 import { GuiExtension } from "@omnixa/schema/gui-extension"
 import { ArchiveError, archivePath, inspectArchive, scanBareSpecifiers } from "./package-archive.js"
 
@@ -123,6 +124,7 @@ export async function buildDirectoryArchive(
           server: {
             id: spec.server.id,
             entry: spec.server.entry,
+            ...(spec.server.protocol ? { protocol: spec.server.protocol } : {}),
             imports: [...spec.server.imports],
             ...(spec.server.files ? { files: [...spec.server.files] } : {}),
           },
@@ -195,6 +197,7 @@ export async function buildDirectoryArchive(
     manifestOut.server = {
       id: spec.server.id,
       entry: built.entry,
+      ...(spec.server.protocol ? { protocol: spec.server.protocol } : {}),
       imports: [...spec.server.imports],
       ...(extraFiles.length > 0 ? { files: extraFiles } : {}),
     }
@@ -364,17 +367,16 @@ export async function fetchGitArchive(
       signal: options?.signal,
       hostVersion: options?.hostVersion,
     })
-    const preview: GuiExtension.Preview = {
-      ...built.preview,
+    const preview: GuiExtension.Preview = Struct.assign(built.preview, {
       origin: {
-        kind: "git",
+        kind: "git" as const,
         repository: repo,
         ref: targetRef,
         commit: resolved.commit,
         objectFormat: resolved.objectFormat,
         builtFromSource: built.builtFromSource,
       },
-    }
+    })
     return {
       bytes: built.bytes,
       preview,
@@ -500,7 +502,7 @@ async function compileRendererSource(
 
   // Validate syntax without executing module body.
   try {
-    new Function("require", "module", "exports", bundle)
+    compileFunction(bundle, ["require", "module", "exports"])
   } catch (error) {
     throw new SourceError("invalidModule", `Compiled renderer syntax invalid: ${entry}`, { cause: error })
   }

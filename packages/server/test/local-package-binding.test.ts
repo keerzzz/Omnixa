@@ -1,16 +1,19 @@
 import { DatabaseSync } from "node:sqlite"
 import { randomUUID } from "node:crypto"
+import { rename, symlink } from "node:fs/promises"
 import { expect } from "bun:test"
 import { PackageStore } from "@omnixa/plugin/package-store"
 import { managementReadProof, packageProof } from "@omnixa/plugin/package-grant"
-import { grantManagementRead } from "../src/management-read"
+import { grantLeaseManagementRead, grantManagementRead } from "../src/management-read"
+import type { ManagementReadLease } from "../src/management-read"
 import { grantPackages } from "../src/package-grant"
 import { LocalPackage } from "@omnixa/schema/local-package"
 import { ManagedPackages } from "@omnixa/core/plugin/managed-packages"
 import { Rpc } from "@omnixa/core/rpc"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
-import { Context, Effect, Schema } from "effect"
+import { Plugin } from "@omnixa/core/plugin"
+import { Context, Deferred, Effect, Fiber, Schema } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { AssetHttpFixture } from "./fixture/asset-http"
 
@@ -184,3 +187,79 @@ it.live(
       expect((yield* f.request(f.base, { proof })).status).toBe(401)
     }),
 )
+
+for (const change of ["lease replaced", "target replaced"] as const) {
+  it.live("rejects a binding read invalidated while awaiting activation: " + change, () =>
+    Effect.gen(function* () {
+      const db = new DatabaseSync(":memory:")
+      yield* Effect.addFinalizer(() => Effect.sync(() => db.close()))
+      const store = new PackageStore(db, "test")
+      const entered = yield* Deferred.make<void>()
+      const lease: { current?: ManagementReadLease } = {}
+      const instance = randomUUID()
+      const oldKey = randomUUID()
+      const test = yield* AssetHttpFixture.setup({
+        ...fixture,
+        management: (directory) => {
+          lease.current = {
+            instance,
+            leaseID: randomUUID(),
+            readKey: oldKey,
+            directories: [directory],
+            expiresAt: Date.now() + 60_000,
+          }
+          const authority = grantLeaseManagementRead({
+            snapshot: () => ({ active: lease.current !== undefined, lease: lease.current }),
+            store,
+          })
+          let verifiedPaths = 0
+          return {
+            ...authority,
+            permitted(value) {
+              const allowed = authority.permitted(value)
+              // Observe the three successful entry checks before changing the lease or filesystem.
+              if (allowed && ++verifiedPaths === 3) Deferred.doneUnsafe(entered, Effect.void)
+              return allowed
+            },
+          }
+        },
+      })
+      const plugins = Context.get(test.local, Plugin.Service)
+      const release = yield* plugins.hold()
+      const input = { instance, directory: test.directory }
+      const proof = managementReadProof(oldKey, input)
+      const reading = yield* Effect.promise(() =>
+        test.handler(
+          new Request("http://omnixa.local/api/local-package-binding", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Basic ${btoa("omnixa:secret")}`,
+              "x-omnixa-management-proof": proof,
+            },
+            body: JSON.stringify(input),
+          }),
+        ),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(entered)
+      if (change === "lease replaced") {
+        lease.current = {
+          instance,
+          leaseID: randomUUID(),
+          readKey: randomUUID(),
+          directories: [test.directory],
+          expiresAt: Date.now() + 60_000,
+        }
+      }
+      if (change === "target replaced") {
+        yield* Effect.promise(async () => {
+          await rename(test.directory, test.directory + ".old")
+          await symlink(test.other, test.directory)
+        })
+      }
+      yield* release
+      const response = yield* Fiber.join(reading)
+      expect(response.status).toBe(change === "lease replaced" ? 401 : 400)
+    }),
+  )
+}

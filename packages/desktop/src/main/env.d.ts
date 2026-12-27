@@ -1,8 +1,12 @@
-interface ImportMetaEnv {
-  readonly OMNIXA_CHANNEL: string
-  readonly OMNIXA_VERSION?: string
-}
+export {}
 
-interface ImportMeta {
-  readonly env: ImportMetaEnv
+declare global {
+  interface ImportMetaEnv {
+    readonly OMNIXA_CHANNEL: string
+    readonly OMNIXA_VERSION?: string
+  }
+
+  interface ImportMeta {
+    readonly env: ImportMetaEnv
+  }
 }

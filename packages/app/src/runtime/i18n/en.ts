@@ -1404,6 +1404,29 @@ const dict = {
   "settings.extensionCenter.switch": "Switch to update",
   "settings.extensionCenter.restore": "Restore previous version",
   "settings.extensionCenter.export": "Export package",
+  "settings.extensionCenter.registerTarget": "Register target…",
+  "settings.extensionCenter.withdrawTarget": "Withdraw target…",
+  "settings.extensionCenter.registerTargetHint":
+    "Choose and confirm an exact target in the native dialog. Registering it again does not restore package approvals or enable packages.",
+  "settings.extensionCenter.inactiveTarget": "{{directory}} · Inactive",
+  "settings.extensionCenter.inactiveTargetHint":
+    "This target is inactive. You can withdraw its registration; package operations remain unavailable.",
+  "settings.extensionCenter.approvalAvailable":
+    "The native installation dialog checks approval for this exact target and SHA-256 digest. Previewing does not authorize execution.",
+  "settings.extensionCenter.approveInstall": "Request approval and install",
+  "settings.extensionCenter.revokeDigest": "Revoke approval for {{version}}…",
+  "settings.extensionCenter.storage.import": "Import a test backup for {{name}}…",
+  "settings.extensionCenter.storage.list": "View saved package data",
+  "settings.extensionCenter.storage.empty": "No packages have saved data in this folder.",
+  "settings.extensionCenter.storage.copy": "Copy all data to {{version}}…",
+  "settings.extensionCenter.storage.clear": "Delete saved data…",
+  "settings.extensionCenter.storage.copied": "Data copied. The original data is still available.",
+  "settings.extensionCenter.storage.cleared": "Saved data deleted for this version.",
+  "settings.extensionCenter.storage.canceled": "Canceled. Your data is unchanged.",
+  "settings.extensionCenter.storage.changed":
+    "The data or approval changed. Review the saved data again before continuing.",
+  "settings.extensionCenter.storage.quota": "There isn’t enough space to copy the data. No changes were made.",
+  "settings.extensionCenter.storage.failed": "Could not verify the result. Check the saved data before trying again.",
   "settings.extensionCenter.target": "Installation target",
   "settings.extensionCenter.chooseTarget": "Choose a project folder",
   "settings.extensionCenter.notConfirmed":
@@ -2783,7 +2806,7 @@ const dict = {
   "composer.executionSource.status.verifyFailed": "Verify failed",
   "settings.webPanel.title": "Isolated web panels (v2)",
   "settings.webPanel.description":
-    "Sandboxed side panels without main-process execution. Installs, capability grants, and storage changes require native confirmation.",
+    "Sandboxed side panels and management pages without main-process execution. Installs, capability grants, and storage changes require native confirmation.",
   "settings.webPanel.targetDirectory": "Confirmation target directory",
   "settings.webPanel.targetDirectoryPlaceholder": "Select or enter a local project path",
   "settings.webPanel.fileLabel": "Web panel archive (.ocdx / .zip)",
@@ -2825,6 +2848,7 @@ const dict = {
   "settings.webPanel.management.unavailable": "Management entry is unavailable ({{reason}}).",
   "settings.webPanel.management.noTarget": "Connect a server with a workspace directory to open the management page.",
   "settings.webPanel.management.mountFailed": "Could not open the management page.",
+  "settings.webPanel.management.switchCanceled": "Version switch canceled. The previous version is still selected.",
   "settings.webPanel.management.loadFailed": "The management page failed to load.",
   "settings.webPanel.management.portHandoffRejected": "The management page connection was rejected.",
   "settings.webPanel.management.invalidated": "The management page was disconnected ({{reason}}).",

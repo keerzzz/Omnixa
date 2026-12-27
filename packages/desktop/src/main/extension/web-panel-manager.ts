@@ -19,6 +19,8 @@ import {
   type WebPanelConfirmTarget,
 } from "./web-panel-confirmation"
 
+const parseStorageValue = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
+
 export const WEB_PANEL_STORAGE_LIMITS = {
   maxKeyLength: 128,
   maxValueBytes: 64 * 1024,
@@ -143,6 +145,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
   ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
     try {
       await mount(descriptor)
+
       return { ok: true }
     } catch (error) {
       return {
@@ -166,16 +169,20 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     manifest: GuiExtension.WebPanelManifest,
   ) => {
     const rows = db.select().from(webPanelArtifact).where(eq(webPanelArtifact.extension_id, extensionId)).all()
+
     for (const row of rows) {
       if (row.content_digest === contentDigest) continue
       const decoded = decodeStoredManifest(row.manifest_json)
+
       if (Option.isNone(decoded)) continue
       const other = decoded.value
+
       if ((other.webPanel.slot === "management_page") !== (manifest.webPanel.slot === "management_page")) {
         throw new ExtensionError("invalidManifest", {
           message: "An extension cannot mix side_panel and management_page slots across versions.",
         })
       }
+
       if (manifest.webPanel.slot === "management_page" && other.management?.page !== manifest.management?.page) {
         throw new ExtensionError("invalidManifest", {
           message: "An extension may register at most one management.page across versions.",
@@ -188,10 +195,13 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     const previous = queues.get(extensionId) ?? Promise.resolve()
     const next = previous.catch(() => undefined).then(run)
     queues.set(extensionId, next)
+
     const cleanup = () => {
       if (queues.get(extensionId) === next) queues.delete(extensionId)
     }
+
     void next.then(cleanup, cleanup)
+
     return next
   }
 
@@ -199,7 +209,9 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     if (!request.target.isValid()) throw new ExtensionError("aborted", { message: "Target window is unavailable." })
     const dialog = buildWebPanelConfirmDialog(request)
     const accepted = await options.confirm(request, dialog)
+
     if (!accepted) throw new ExtensionError("aborted", { message: "Operation canceled by user." })
+
     if (!request.target.isValid())
       throw new ExtensionError("contentChanged", { message: "Target changed during confirmation." })
   }
@@ -209,6 +221,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
   const captureActivation = (extensionId: string): ActivationSnapshot => {
     const row = getActivation(extensionId)
+
     if (!row) {
       return {
         exists: false,
@@ -218,6 +231,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         revision: 0,
       }
     }
+
     return {
       exists: true,
       activeDigest: row.active_digest,
@@ -250,6 +264,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
   const captureGrant = (extensionId: string, contentDigest: string): GrantSnapshot => {
     const row = getGrant(extensionId, contentDigest)
+
     if (!row) {
       return {
         exists: false,
@@ -258,6 +273,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         grantedCapabilitiesJson: null,
       }
     }
+
     return {
       exists: true,
       grantedAt: row.granted_at,
@@ -274,11 +290,14 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
   const verifyArtifactIntegrity = (extensionId: string, contentDigest: string) => {
     const artifact = getArtifact(extensionId, contentDigest)
+
     if (!artifact)
       throw new ExtensionError("notFound", { message: `Artifact ${extensionId}@${contentDigest} not found.` })
     const decoded = decodeStoredManifest(artifact.manifest_json)
+
     if (Option.isNone(decoded)) throw new ExtensionError("invalidManifest")
     const manifest = decoded.value
+
     if (manifest.id !== extensionId || manifest.version !== artifact.version) {
       throw new ExtensionError("contentChanged", {
         message: `Stored manifest identity mismatch for ${extensionId}@${contentDigest}`,
@@ -296,23 +315,30 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         ),
       )
       .get()
+
     if (!manifestFile) throw new ExtensionError("invalidManifest", { message: "manifest.json" })
     const actualManifestSha256 = createHash("sha256").update(manifestFile.data).digest("hex")
+
     if (actualManifestSha256 !== manifestFile.sha256 || manifestFile.data.byteLength !== manifestFile.byte_length) {
       throw new ExtensionError("contentChanged", {
         message: "Manifest integrity mismatch for manifest.json",
       })
     }
+
     const decodedFileManifest = decodeStoredManifest(manifestFile.data.toString("utf8"))
+
     if (Option.isNone(decodedFileManifest)) throw new ExtensionError("invalidManifest")
+
     const canonicalStored = JSON.stringify({
       ...manifest,
       capabilities: [...GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)],
     })
+
     const canonicalArchived = JSON.stringify({
       ...decodedFileManifest.value,
       capabilities: [...GuiExtension.normalizeWebPanelCapabilities(decodedFileManifest.value.capabilities)],
     })
+
     if (canonicalStored !== canonicalArchived) {
       throw new ExtensionError("contentChanged", {
         message: "Stored manifest does not match archived manifest.json.",
@@ -330,12 +356,15 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         ),
       )
       .get()
+
     if (!entryFile) throw new ExtensionError("missingEntry", { message: manifest.webPanel.entry })
     const actualSha256 = createHash("sha256").update(entryFile.data).digest("hex")
+
     if (actualSha256 !== entryFile.sha256 || entryFile.data.byteLength !== entryFile.byte_length)
       throw new ExtensionError("contentChanged", {
         message: `Entry integrity mismatch for ${manifest.webPanel.entry}`,
       })
+
     return { artifact, manifest, canonicalManifestJson: canonicalStored }
   }
 
@@ -345,19 +374,25 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     required: readonly GuiExtension.WebPanelCapability[],
   ) => {
     const grant = getGrant(extensionId, contentDigest)
+
     if (!grant || grant.revoked_at !== null) return false
     const decoded = decodeCapabilities(grant.granted_capabilities_json)
+
     if (Option.isNone(decoded)) return false
     const granted = new Set(decoded.value)
+
     return required.every((cap) => granted.has(cap))
   }
 
   const inspectRecoverableDigest = (extensionId: string, digest: string | null) => {
     if (!digest) return undefined
+
     try {
       const { manifest } = verifyArtifactIntegrity(extensionId, digest)
       const requiredCaps = GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)
+
       if (!hasValidGrant(extensionId, digest, requiredCaps)) return undefined
+
       return { digest, requiredCaps, manifest }
     } catch {
       return undefined
@@ -418,11 +453,13 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     const hash = createHash("sha256")
     let totalBytes = 0
+
     for (const row of rows) {
       totalBytes += row.byte_length
       hash.update(JSON.stringify([row.key, row.byte_length, row.value_json]))
       hash.update("\n")
     }
+
     return {
       rows,
       keyCount: rows.length,
@@ -433,6 +470,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
   const previewPurgeStorage = (extensionId: string, contentDigest: string): WebPanelPurgePreview => {
     const snapshot = computeStorageSnapshot(extensionId, contentDigest)
+
     return {
       extensionId,
       contentDigest,
@@ -456,8 +494,10 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       contentDigest: failedDigest,
       revision: expectedRevision,
     }
+
     const rollbackAction = await enqueue(extensionId, async () => {
       const latest = getActivation(extensionId)
+
       const stillCurrent =
         latest?.active_digest === failedDigest && latest.revision === expectedRevision && latest.enabled === 1
 
@@ -473,12 +513,14 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       const previousDigest = candidatePrevious === undefined ? (latest.previous_digest ?? null) : candidatePrevious
       const candidateA = previousDigest !== failedDigest ? previousDigest : null
       const recoverableA = target.isValid() ? inspectRecoverableDigest(extensionId, candidateA) : undefined
+
       if (recoverableA) {
         const r2 = expectedRevision + 1
         db.update(webPanelActivation)
           .set({ active_digest: recoverableA.digest, enabled: 1, revision: r2 })
           .where(eq(webPanelActivation.extension_id, extensionId))
           .run()
+
         return {
           kind: "recover" as const,
           activeDigest: recoverableA.digest,
@@ -492,6 +534,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         .set({ enabled: 0, revision: blockedRevision })
         .where(eq(webPanelActivation.extension_id, extensionId))
         .run()
+
       return {
         kind: "blocked" as const,
         revision: blockedRevision,
@@ -540,6 +583,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     if (recoveryOutcome.ok) {
       return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
         const latest = getActivation(extensionId)
+
         const stillOnRecovery =
           latest?.active_digest === rollbackAction.activeDigest &&
           latest.revision === rollbackAction.revision &&
@@ -559,6 +603,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         }
 
         await hooks.teardown?.(descriptorA)
+
         return {
           status: "discarded",
           extensionId,
@@ -569,9 +614,11 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     }
 
     const recoveryErrorMessage = recoveryOutcome.error
+
     return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
       await hooks.teardown?.(descriptorA)
       const latest = getActivation(extensionId)
+
       const stillOnRecovery =
         latest?.active_digest === rollbackAction.activeDigest &&
         latest.revision === rollbackAction.revision &&
@@ -615,9 +662,11 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       extensionId,
       contentDigest,
     )
+
     assertSurfaceCompatible(extensionId, contentDigest, manifest)
     const capabilities = GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)
     const capturedCapabilitiesJson = JSON.stringify(capabilities)
+
     if (mode === "enable" && !hasValidGrant(extensionId, contentDigest, capabilities)) {
       throw new ExtensionError("unavailable", {
         message: "Artifact lacks an active grant covering its capabilities.",
@@ -643,6 +692,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       if (!target.isValid()) throw new ExtensionError("contentChanged", { message: "Target is no longer valid." })
       const verified = verifyArtifactIntegrity(extensionId, contentDigest)
       const requiredCaps = GuiExtension.normalizeWebPanelCapabilities(verified.manifest.capabilities)
+
       if (
         verified.canonicalManifestJson !== capturedManifestJson ||
         JSON.stringify(requiredCaps) !== capturedCapabilitiesJson
@@ -655,6 +705,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       const currentActivation = captureActivation(extensionId)
       const currentGrant = captureGrant(extensionId, contentDigest)
       const currentRevocationEpoch = getRevocationEpoch(extensionId, contentDigest)
+
       if (
         !sameActivation(currentActivation, capturedActivation) ||
         !sameGrant(currentGrant, capturedGrant) ||
@@ -761,6 +812,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     if (mountOutcome.ok) {
       return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
         const latest = getActivation(extensionId)
+
         const stillCurrent =
           latest?.active_digest === contentDigest &&
           latest.revision === commitOutcome.r1 &&
@@ -778,6 +830,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         }
 
         await hooks.teardown?.(descriptorB)
+
         return {
           status: "discarded",
           extensionId,
@@ -801,9 +854,10 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
   return {
     /** Step 1: Read-only preview of local archive bytes. Zero DB writes, zero code execution. */
-    async preview(source: unknown): Promise<GuiExtension.WebPanelPreview> {
+    async preview(source: Parameters<typeof inspectWebPanelArchive>[0]): Promise<GuiExtension.WebPanelPreview> {
       const archive = await inspectWebPanelArchive(source)
       assertAllowedId(archive.manifest.id)
+
       return {
         manifest: archive.manifest,
         contentDigest: archive.contentDigest,
@@ -816,7 +870,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     },
 
     /** Step 2 + 3: Re-parse frozen bytes, run native install confirmation, and register immutable disabled candidate. */
-    async install(source: unknown, target: WebPanelConfirmTarget) {
+    async install(source: Parameters<typeof inspectWebPanelArchive>[0], target: WebPanelConfirmTarget) {
       const archive = await inspectWebPanelArchive(source)
       const id = archive.manifest.id
       assertAllowedId(id)
@@ -835,6 +889,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         if (!target.isValid()) throw new ExtensionError("contentChanged", { message: "Target is no longer valid." })
 
         const existing = getArtifact(id, archive.contentDigest)
+
         if (existing) {
           return {
             extensionId: id,
@@ -843,6 +898,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             alreadyInstalled: true,
           }
         }
+
         assertSurfaceCompatible(id, archive.contentDigest, archive.manifest)
 
         const timestamp = Date.now()
@@ -897,10 +953,12 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     /** Step 4: Exact content-bound capability grant. Rejects stale confirmation if activation, grant, or manifest changed. */
     async authorize(extensionId: string, contentDigest: string, target: WebPanelConfirmTarget) {
       assertAllowedId(extensionId)
+
       const { manifest, canonicalManifestJson: capturedManifestJson } = verifyArtifactIntegrity(
         extensionId,
         contentDigest,
       )
+
       assertSurfaceCompatible(extensionId, contentDigest, manifest)
       const capabilities = GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)
       const capturedCapabilitiesJson = JSON.stringify(capabilities)
@@ -921,6 +979,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         if (!target.isValid()) throw new ExtensionError("contentChanged", { message: "Target is no longer valid." })
         const verified = verifyArtifactIntegrity(extensionId, contentDigest)
         const currentCapabilities = GuiExtension.normalizeWebPanelCapabilities(verified.manifest.capabilities)
+
         if (
           verified.canonicalManifestJson !== capturedManifestJson ||
           JSON.stringify(currentCapabilities) !== capturedCapabilitiesJson
@@ -933,6 +992,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
         const currentActivation = captureActivation(extensionId)
         const currentGrant = captureGrant(extensionId, contentDigest)
         const currentRevocationEpoch = getRevocationEpoch(extensionId, contentDigest)
+
         if (
           !sameActivation(currentActivation, capturedActivation) ||
           !sameGrant(currentGrant, capturedGrant) ||
@@ -961,6 +1021,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             },
           })
           .run()
+
         return { extensionId, contentDigest, capabilities, grantedAt: timestamp }
       })
     },
@@ -996,6 +1057,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
           .run()
 
         const current = getActivation(extensionId)
+
         if (!current || current.active_digest !== contentDigest || current.enabled !== 1) {
           return {
             stoppedActive: false,
@@ -1026,6 +1088,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     async disable(extensionId: string, hooks?: WebPanelMountHooks) {
       return enqueue(extensionId, async () => {
         const current = getActivation(extensionId)
+
         if (!current) return { revision: 0 }
 
         const wasEnabled = current.enabled === 1
@@ -1053,6 +1116,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     async remove(extensionId: string, contentDigest?: string, hooks?: WebPanelMountHooks) {
       return enqueue(extensionId, async () => {
         const current = getActivation(extensionId)
+
         const stopsActive =
           current !== undefined &&
           current.enabled === 1 &&
@@ -1084,6 +1148,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             if (current) {
               const affectsActive = current.active_digest === contentDigest
               const affectsPrevious = current.previous_digest === contentDigest
+
               if (affectsActive || affectsPrevious) {
                 tx.update(webPanelActivation)
                   .set({
@@ -1096,6 +1161,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
                   .run()
               }
             }
+
             return
           }
 
@@ -1130,6 +1196,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     restoreOnStartup() {
       const rows = db.select().from(webPanelActivation).where(eq(webPanelActivation.enabled, 1)).all()
       const pending: WebPanelMountDescriptor[] = []
+
       const blocked: {
         readonly extensionId: string
         readonly contentDigest: string | null
@@ -1141,6 +1208,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
           blocked.push({ extensionId: row.extension_id, contentDigest: null, reason: "missing_active_digest" })
           continue
         }
+
         if (!inspectRecoverableDigest(row.extension_id, row.active_digest)) {
           blocked.push({
             extensionId: row.extension_id,
@@ -1149,6 +1217,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
           })
           continue
         }
+
         pending.push({
           extensionId: row.extension_id,
           contentDigest: row.active_digest,
@@ -1177,10 +1246,13 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     managementSurfaces(): readonly WebPanelManagementSurface[] {
       const rows = db.select().from(webPanelArtifact).all()
       const surfaces: WebPanelManagementSurface[] = []
+
       for (const row of rows) {
         const decoded = decodeStoredManifest(row.manifest_json)
+
         if (Option.isNone(decoded)) continue
         const manifest = decoded.value
+
         if (manifest.webPanel.slot !== "management_page" || !manifest.management) continue
         surfaces.push({
           extensionId: row.extension_id,
@@ -1191,6 +1263,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
           rpc: manifest.management.rpc,
         })
       }
+
       return surfaces
     },
 
@@ -1199,9 +1272,10 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       return inspectRecoverableDigest(extensionId, contentDigest)?.manifest.management
     },
 
-    storageGet(extensionId: string, contentDigest: string, key: string): unknown {
+    storageGet(extensionId: string, contentDigest: string, key: string) {
       assertStorageCapability(extensionId, contentDigest)
       assertStorageKey(key)
+
       const row = db
         .select()
         .from(webPanelStorage)
@@ -1213,17 +1287,21 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
           ),
         )
         .get()
+
       if (!row) return undefined
-      return JSON.parse(row.value_json) as unknown
+
+      return parseStorageValue(row.value_json)
     },
 
-    storageSet(extensionId: string, contentDigest: string, key: string, value: unknown) {
+    storageSet(extensionId: string, contentDigest: string, key: string, value: Schema.Json) {
       assertStorageCapability(extensionId, contentDigest)
       assertStorageKey(key)
       const valueJson = JSON.stringify(value)
+
       if (valueJson === undefined)
         throw new ExtensionError("input", { message: "Storage value must be JSON-serializable." })
       const byteLength = Buffer.byteLength(valueJson, "utf8")
+
       if (byteLength > WEB_PANEL_STORAGE_LIMITS.maxValueBytes)
         throw new ExtensionError("tooLarge", {
           message: `Storage value exceeds ${WEB_PANEL_STORAGE_LIMITS.maxValueBytes} bytes.`,
@@ -1241,11 +1319,14 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             ),
           )
           .get()
+
         const delta = byteLength - (existing?.byte_length ?? 0)
         const nextDigestBytes = digestStorageBytes(extensionId, contentDigest) + delta
+
         if (nextDigestBytes > WEB_PANEL_STORAGE_LIMITS.maxDigestBytes)
           throw new ExtensionError("tooLarge", { message: "Per-digest panel.storage quota exceeded." })
         const nextExtensionBytes = extensionStorageBytes(extensionId) + delta
+
         if (nextExtensionBytes > WEB_PANEL_STORAGE_LIMITS.maxExtensionBytes)
           throw new ExtensionError("tooLarge", { message: "Per-extension cross-digest panel.storage quota exceeded." })
 
@@ -1316,6 +1397,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
         const currentGrant = captureGrant(extensionId, toDigest)
         const currentSource = computeStorageSnapshot(extensionId, fromDigest, keys)
+
         if (!sameGrant(currentGrant, capturedGrant) || currentSource.snapshotDigest !== capturedSource.snapshotDigest) {
           throw new ExtensionError("contentChanged", {
             message: "Source storage or target grant changed during migration confirmation.",
@@ -1329,9 +1411,11 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             .from(webPanelStorage)
             .where(and(eq(webPanelStorage.extension_id, extensionId), eq(webPanelStorage.content_digest, toDigest)))
             .all()
+
           const targetByKey = new Map(existingTargetRows.map((row) => [row.key, row.byte_length]))
 
           let delta = 0
+
           for (const row of currentSource.rows) {
             delta += row.byte_length - (targetByKey.get(row.key) ?? 0)
           }
@@ -1340,6 +1424,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             throw new ExtensionError("tooLarge", {
               message: "Target digest panel.storage quota exceeded during migration.",
             })
+
           if (extensionStorageBytes(extensionId) + delta > WEB_PANEL_STORAGE_LIMITS.maxExtensionBytes)
             throw new ExtensionError("tooLarge", {
               message: "Cross-digest panel.storage quota exceeded during migration.",
@@ -1391,6 +1476,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
         db.transaction((tx) => {
           const current = computeStorageSnapshot(extensionId, contentDigest)
+
           if (current.snapshotDigest !== preview.snapshotDigest) {
             throw new ExtensionError("contentChanged", {
               message: "Panel storage changed after purge preview; re-preview and confirm again.",

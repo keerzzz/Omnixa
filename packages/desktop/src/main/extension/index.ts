@@ -11,6 +11,7 @@ const LEVELS = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" } as
 import { DesktopCli } from "../service/desktop-cli"
 import { DesktopStorage } from "../storage"
 import { setAppQuitting } from "../windows"
+import { rendererDevUrl } from "../windows/scheme"
 import { setExtensionAssets, setWebPanelAssets } from "../windows/protocol"
 import { extensionAsset } from "./assets"
 import type { ExtensionHost } from "./host"
@@ -50,12 +51,18 @@ export const layer = Layer.effect(
     const subscriptions = new Map<string, Set<number>>()
     const servers = new Map<number, readonly ExtensionEndpoint[]>()
     const current: LoadedHost = {}
+
     const webPanels = createWebPanelService({
       db: storage.db,
       servers,
       packaged: app.isPackaged,
-      rendererDevOrigin: process.env.ELECTRON_RENDERER_URL,
+      rendererDevOrigin: rendererDevUrl(),
       windows: createElectronWebPanelWindows(),
+      loadPackageMirror: async () => {
+        const { matchesOrdinarySelection } = await import("./package-dialog")
+
+        return matchesOrdinarySelection
+      },
     })
 
     setExtensionAssets((request, url) => extensionAsset(storage.db, request, url, app.isPackaged))
@@ -108,6 +115,7 @@ export const layer = Layer.effect(
     const stop = Effect.promise(async () => {
       setWebPanelAssets(() => new Response(null, { status: 404 }))
       webPanels.dispose()
+
       if (current.loading)
         await current.loading.then(
           (loaded) => loaded.dispose(),

@@ -13,11 +13,12 @@ import {
 import type { Agent } from "@omnixa/schema/agent"
 import { Model } from "@omnixa/schema/model"
 import { SessionAttempt } from "@omnixa/schema/session-attempt"
-import { Cause, Clock, Data, Effect, Exit, Fiber, Option, Schema, Stream } from "effect"
+import { Cause, Clock, Data, Effect, Exit, Fiber, Option, Schema, Stream, Struct } from "effect"
 import { and, eq } from "drizzle-orm"
 import { Hash } from "@omnixa/util/hash"
 import { SessionError } from "@omnixa/schema/session-error"
 import { Bus } from "../../bus.js"
+import { PluginHooks } from "../../plugin/hooks.js"
 import { Permission } from "../../permission.js"
 import { Snapshot } from "../../snapshot.js"
 import { Database } from "../../database/database.js"
@@ -272,108 +273,112 @@ export const make = Effect.gen(function* () {
     let streamModelRecorded = false
     let providerEndedAt: number | undefined
     // Read to the end, not just the finish event, so the next request can reuse this response.
-    const providerStream = llm
-      .stream(
-        input.prepared.request,
-        input.prepared.optionsForAttempt?.(observe, { attemptID }) ?? input.prepared.options,
-      )
-      .pipe(
-        (events) => (input.notebookReceived ? verifiedNotebookText(events, input.notebookReceived) : events),
-        Stream.runForEach((event) =>
-          Effect.gen(function* () {
-            if (
-              !firstTokenRecorded &&
-              (event.type === "text-delta" || event.type === "reasoning-delta" || event.type === "tool-input-delta") &&
-              event.text.length > 0
-            ) {
-              firstTokenRecorded = true
-              const time = yield* Clock.currentTimeMillis
-              yield* observe(
-                new SessionAttempt.Observation({ observedAt: time, firstTokenAt: time, delivery: "accepted" }),
-              )
-            }
-            if (
-              !streamModelRecorded &&
-              gatewayHeaderReport !== undefined &&
-              LLMEvent.is.stepFinish(event) &&
-              event.model !== undefined
-            ) {
-              streamModelRecorded = true
-              yield* observe(
-                new SessionAttempt.Observation({
-                  observedAt: yield* Clock.currentTimeMillis,
-                  gatewayReport: { source: "response-stream", model: event.model },
-                }),
-              )
-            }
-            if ((overflowFailure || publisher.hasProviderError()) && LLMEvent.is.stepFinish(event)) {
+    const providerStream = Effect.suspend(() =>
+      llm
+        .stream(
+          input.prepared.request,
+          input.prepared.optionsForAttempt?.(observe, { attemptID }) ?? input.prepared.options,
+        )
+        .pipe(
+          (events) => (input.notebookReceived ? verifiedNotebookText(events, input.notebookReceived) : events),
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              if (
+                !firstTokenRecorded &&
+                (event.type === "text-delta" ||
+                  event.type === "reasoning-delta" ||
+                  event.type === "tool-input-delta") &&
+                event.text.length > 0
+              ) {
+                firstTokenRecorded = true
+                const time = yield* Clock.currentTimeMillis
+                yield* observe(
+                  new SessionAttempt.Observation({ observedAt: time, firstTokenAt: time, delivery: "accepted" }),
+                )
+              }
+              if (
+                !streamModelRecorded &&
+                gatewayHeaderReport !== undefined &&
+                LLMEvent.is.stepFinish(event) &&
+                event.model !== undefined
+              ) {
+                streamModelRecorded = true
+                yield* observe(
+                  new SessionAttempt.Observation({
+                    observedAt: yield* Clock.currentTimeMillis,
+                    gatewayReport: { source: "response-stream", model: event.model },
+                  }),
+                )
+              }
+              if ((overflowFailure || publisher.hasProviderError()) && LLMEvent.is.stepFinish(event)) {
+                yield* publisher.publish(event)
+                return
+              }
+              if (overflowFailure || publisher.hasProviderError()) return
+              // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
+              if (!snapshotReady) {
+                yield* Fiber.join(pendingStartSnapshot)
+                snapshotReady = true
+              }
+              if (
+                LLMEvent.is.providerError(event) &&
+                isContextOverflowFailure(event) &&
+                !publisher.record().outputStarted
+              ) {
+                overflowFailure = event
+                return
+              }
               yield* publisher.publish(event)
-              return
-            }
-            if (overflowFailure || publisher.hasProviderError()) return
-            // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
-            if (!snapshotReady) {
-              yield* Fiber.join(pendingStartSnapshot)
-              snapshotReady = true
-            }
-            if (
-              LLMEvent.is.providerError(event) &&
-              isContextOverflowFailure(event) &&
-              !publisher.record().outputStarted
-            ) {
-              overflowFailure = event
-              return
-            }
-            yield* publisher.publish(event)
-            if (
-              !input.notebookReceived &&
-              !consumersObserved &&
-              publisher.hasStarted() &&
-              !publisher.hasProviderError()
-            ) {
-              consumersObserved = true
-              yield* SessionNotification.observeConsumption(database.db, tasks, fs, {
-                sessionID: input.sessionID,
-                assistantMessageID: input.assistantMessageID,
-                started,
-                messages: input.prepared.request.messages,
-              }).pipe(Effect.orDie)
-            }
-            if (event.type !== "tool-call" || event.providerExecuted) return
-            toolRuns.push({
-              call: event,
-              fiber: yield* Effect.uninterruptibleMask((restore) =>
-                restore(
-                  executeTool(event).pipe(
-                    Effect.catchCause((cause) => {
-                      if (Cause.hasInterrupts(cause) || Cause.hasFails(cause)) return Effect.failCause(cause)
-                      return publisher
-                        .failTool(event.id, toSessionError(Cause.squash(cause)))
-                        .pipe(Effect.as(undefined))
-                    }),
+              if (
+                !input.notebookReceived &&
+                !consumersObserved &&
+                publisher.hasStarted() &&
+                !publisher.hasProviderError()
+              ) {
+                consumersObserved = true
+                yield* SessionNotification.observeConsumption(database.db, tasks, fs, {
+                  sessionID: input.sessionID,
+                  assistantMessageID: input.assistantMessageID,
+                  started,
+                  messages: input.prepared.request.messages,
+                }).pipe(Effect.orDie)
+              }
+              if (event.type !== "tool-call" || event.providerExecuted) return
+              toolRuns.push({
+                call: event,
+                fiber: yield* Effect.uninterruptibleMask((restore) =>
+                  restore(
+                    executeTool(event).pipe(
+                      Effect.catchCause((cause) => {
+                        if (Cause.hasInterrupts(cause) || Cause.hasFails(cause)) return Effect.failCause(cause)
+                        return publisher
+                          .failTool(event.id, toSessionError(Cause.squash(cause)))
+                          .pipe(Effect.as(undefined))
+                      }),
+                    ),
+                  ).pipe(
+                    Effect.flatMap((outcome) =>
+                      outcome === undefined ? Effect.undefined : toolOutput.truncate(outcome),
+                    ),
+                    Effect.flatMap((outcome) =>
+                      outcome === undefined ? Effect.void : publisher.toolExecution(event.id, event.name, outcome),
+                    ),
+                    Effect.catchTag("Tool.Error", (error) =>
+                      publisher.failTool(event.id, toSessionError(error), error.metadata).pipe(Effect.asVoid),
+                    ),
                   ),
-                ).pipe(
-                  Effect.flatMap((outcome) =>
-                    outcome === undefined ? Effect.undefined : toolOutput.truncate(outcome),
-                  ),
-                  Effect.flatMap((outcome) =>
-                    outcome === undefined ? Effect.void : publisher.toolExecution(event.id, event.name, outcome),
-                  ),
-                  Effect.catchTag("Tool.Error", (error) =>
-                    publisher.failTool(event.id, toSessionError(error), error.metadata).pipe(Effect.asVoid),
-                  ),
-                ),
-              ).pipe(Effect.forkScoped),
-            })
-          }),
+                ).pipe(Effect.forkScoped),
+              })
+            }),
+          ),
+          Effect.ensuring(
+            Effect.gen(function* () {
+              providerEndedAt = yield* Clock.currentTimeMillis
+              yield* publisher.flush()
+            }),
+          ),
         ),
-        Effect.ensuring(
-          Effect.gen(function* () {
-            providerEndedAt = yield* Clock.currentTimeMillis
-            yield* publisher.flush()
-          }),
-        ),
-      )
+    )
 
     // Keep the final tool and Step events uninterruptible, even when the work itself is cancelled.
     return yield* Effect.uninterruptibleMask((restore) =>
@@ -609,6 +614,14 @@ export const make = Effect.gen(function* () {
         if (input.completeStep) yield* input.completeStep
         return Outcome.Completed({ needsContinuation })
       }),
+    ).pipe(
+      PluginHooks.withAttempt(
+        input.prepared.hooks,
+        input.sessionID,
+        input.model.ref.providerID,
+        input.model.connection,
+        attemptID,
+      ),
     )
   }, Effect.scoped)
 
@@ -746,7 +759,7 @@ export const reconcile = Effect.fn("SessionStep.reconcile")(function* (
             terminal,
           })
         yield* goals.settleAttempt({ refs: attempt.goalRefs, usage: terminal.usage }).pipe(Effect.orDie)
-        return new SessionAttempt.Info({ ...attempt, terminal })
+        return new SessionAttempt.Info(Struct.assign(attempt, { terminal }))
       }),
     )
     if (

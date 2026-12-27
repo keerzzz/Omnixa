@@ -18,7 +18,7 @@ import { Bus } from "../../src/bus"
 import { tempGlobalLayer } from "../fixture/global"
 import { isolatedLocation } from "../fixture/isolated-location"
 import { tmpdirScoped } from "../fixture/tmpdir"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const sourceLayer = Layer.succeed(
   ConfigPluginSource.Service,
@@ -108,6 +108,78 @@ async function writePlugin(root: string, name: string, content: string) {
 }
 
 describe("PluginSupervisor management registration snapshot", () => {
+  it.live("a failed activation immediately leaves managed inventory even without an RPC change", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const entryPath = yield* Effect.promise(() =>
+        writePlugin(
+          directory.path,
+          "failing",
+          `export default {
+            id: "mgmt.server",
+            async setup(ctx) {
+              let failed = false
+              await ctx.command.transform((editor) => {
+                if (failed) throw new Error("private detail")
+                editor.add({ name: "fail-runtime", execute: async () => {
+                  failed = true
+                  await ctx.command.reload()
+                } })
+              })
+            },
+          }`,
+        ),
+      )
+      const locations = yield* LocationServiceMap.Service
+      yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const managed = yield* ManagedPackages.Service
+        const commands = yield* Command.Service
+        yield* plugins.awaitActivation
+        const entry = {
+          id: "mgmt.pkg",
+          serverID: "mgmt.server",
+          digest: "a".repeat(64),
+          version: "1.0.0",
+          activationNonce: "initial",
+          entryPath,
+          current: () => true,
+        }
+        const active = Effect.sync(() => managed.statuses().find((row) => row.status === "active"))
+        yield* managed.select(entry.id, entry)
+        const before = yield* pollWithTimeout(active, "managed activation did not settle")
+        expect(before.activationGeneration).toBeDefined()
+        expect(Object.keys(before).sort()).toEqual(["activationGeneration", "digest", "id", "serverID", "status"])
+        yield* commands.execute({
+          name: "fail-runtime",
+          invocation: { sessionID: SessionSchema.ID.make("ses_test"), prompt: { text: "" }, delivery: "steer" },
+        })
+        expect(managed.statuses()).toEqual([
+          {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            status: "failed",
+            error: expect.stringContaining("command.transform"),
+          },
+        ])
+        yield* plugins.awaitActivation
+        expect(yield* plugins.activeManaged(entry.serverID)).toBeUndefined()
+        expect(yield* plugins.activationGeneration(entry.serverID)).toBeUndefined()
+        expect(yield* commands.get("fail-runtime")).toBeUndefined()
+        yield* managed.select(entry.id, { ...entry, activationNonce: "explicit-retry" })
+        const restored = yield* pollWithTimeout(active, "explicit activation did not recover")
+        expect(restored.activationGeneration).not.toBe(before.activationGeneration)
+        yield* managed.select(entry.id, undefined)
+        expect(managed.statuses()).toEqual([])
+        expect(yield* plugins.activeManaged(entry.serverID)).toBeUndefined()
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
+      )
+    }),
+  )
+
   it.live(
     "records registration identity and method snapshot, and fails closed on same-generation re-registration",
     () =>

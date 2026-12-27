@@ -1,6 +1,7 @@
 export * as SessionModelRequest from "./model-request.js"
 
 import {
+  Auth,
   GenerationOptions,
   type GenerationOptionsFields,
   HttpOptions,
@@ -24,7 +25,7 @@ import type {
 import type { Agent } from "@omnixa/schema/agent"
 import type { Content } from "@omnixa/schema/tool"
 import { isDeepStrictEqual } from "node:util"
-import { Cause, Clock, Context, Effect, Layer, Option, Result, Schema, Stream } from "effect"
+import { Cause, Clock, Context, Effect, Layer, Option, Result, Schema, Stream, Struct } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { Model } from "../model.js"
@@ -69,6 +70,7 @@ type ExecuteError = Tool.Error | Permission.DeclinedError | QuestionTool.Cancell
 
 export interface Prepared<Event = SessionRequest> {
   readonly event: Event
+  readonly hooks?: PluginHooks.Snapshot
   readonly request: LLMRequest
   readonly inputEstimate?: SessionAttempt.InputEstimate
   readonly options: StreamOptions
@@ -232,7 +234,7 @@ const replaceMedia = (
     })
     return content.every((part, index) => part === message.content[index])
       ? message
-      : new Message({ ...message, content })
+      : new Message(Struct.assign(message, { content }))
   })
 
 export const unsupportedParts = (
@@ -272,12 +274,14 @@ export const boundImages = (messages: LLMRequest["messages"]) => {
 
 type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
+type Prepare<Event extends SessionRequest> = (input: Input) => Effect.Effect<Prepared<Event>>
+
 /** Builds the model request for each session flow. Each entry runs its own plugin hook. */
 export interface Interface {
-  readonly primary: (input: Input) => Effect.Effect<Prepared<SessionContext>>
-  readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>>
-  readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>>
-  readonly title: (input: Input) => Effect.Effect<Prepared<SessionTitle>>
+  readonly primary: Prepare<SessionContext>
+  readonly compaction: Prepare<SessionCompaction>
+  readonly generate: Prepare<SessionGenerate>
+  readonly title: Prepare<SessionTitle>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/SessionModelRequest") {}
@@ -295,6 +299,10 @@ export const layer = Layer.effect(
       const capturedHooks = input.tools?.hooks ?? (yield* hooks.snapshot())
       const session = input.session
       const model = input.model
+      const isolated =
+        model.connection?.type === "credential" && model.connection.id.startsWith("isolated_")
+          ? model.connection.id
+          : undefined
       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, connection: model.connection, kind }
       const snapshot = yield* corrections.snapshot(session.id)
       const messages = input.messages.filter((message) => message.id === undefined || !snapshot.owned.has(message.id))
@@ -369,7 +377,7 @@ export const layer = Layer.effect(
       const hooked = new Map(
         Object.entries(shaped.tools ?? {}).flatMap(([name, d]) => {
           const t = given.get(d) ?? byName.get(name)
-          return t ? [[name, { ...t, description: d.description, inputSchema: d.input }] as const] : []
+          return t ? [[name, Struct.assign(t, { description: d.description, inputSchema: d.input })] as const] : []
         }),
       )
       // A context hook can remove or rename the loader after the durable instruction boundary.
@@ -435,21 +443,26 @@ export const layer = Layer.effect(
         )
 
       const baseURL = base.model.route.endpoint.baseURL
-      const modelHook = yield* capturedHooks.hooks.trigger("session", "model.request", {
-        ...scope,
-        baseURL: typeof baseURL === "string" ? baseURL : undefined,
-        headers: { ...base.http?.headers },
-      })
-      const route =
-        modelHook.baseURL !== undefined && modelHook.baseURL !== baseURL
+      const modelHook = isolated
+        ? { baseURL, headers: {} }
+        : yield* capturedHooks.hooks.trigger("session", "model.request", {
+            ...scope,
+            baseURL: typeof baseURL === "string" ? baseURL : undefined,
+            headers: { ...base.http?.headers },
+          })
+      // Only the guarded, request-local adapter supplies authentication for isolated connections.
+      const route = isolated
+        ? base.model.route.with({ auth: Auth.none })
+        : modelHook.baseURL !== undefined && modelHook.baseURL !== baseURL
           ? base.model.route.with({ endpoint: { baseURL: modelHook.baseURL } })
           : base.model.route
       const routed = LLMRequest.update(base, {
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
-        http: new HttpOptions({
-          ...base.http,
-          headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
-        }),
+        http: new HttpOptions(
+          Struct.assign(base.http ?? {}, {
+            headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
+          }),
+        ),
       })
       // History selects native windows against the catalog route before hooks run. A newly installed
       // routing hook must not send an existing opaque window to another deployment; `prepare` has no
@@ -478,11 +491,12 @@ export const layer = Layer.effect(
             messages: routed.messages.map((message) =>
               message.role === "user" || message.role === "system"
                 ? message
-                : new Message({
-                    ...message,
-                    providerMetadata: undefined,
-                    content: message.content.map((part) => ({ ...part, providerMetadata: undefined })),
-                  }),
+                : new Message(
+                    Struct.assign(message, {
+                      providerMetadata: undefined,
+                      content: message.content.map((part) => ({ ...part, providerMetadata: undefined })),
+                    }),
+                  ),
             ),
           })
       const hasOpaqueHistory = request.messages.some(
@@ -541,9 +555,41 @@ export const layer = Layer.effect(
                 )
               })
         const http: StreamOptions["http"] =
-          hasHttpHooks || observe !== undefined
+          isolated || hasHttpHooks || observe !== undefined
             ? (req, handler) =>
                 Effect.gen(function* () {
+                  if (isolated) {
+                    const route = yield* PluginHooks.currentRoute(
+                      capturedHooks,
+                      session.id,
+                      model.ref.providerID,
+                      isolated,
+                    )
+                    if (
+                      !route ||
+                      route.activationGeneration !== model.activationGeneration ||
+                      route.baseURL !== baseURL
+                    )
+                      return yield* Effect.fail(new Error("Managed model route is no longer available"))
+                    const web = yield* HttpClientRequest.toWeb(req)
+                    if (web.url !== route.baseURL + "/chat/completions" || web.method !== "POST")
+                      return yield* Effect.fail(new Error("Managed model endpoint is unavailable"))
+                    yield* recordTransport(web.url, "http", "unknown")
+                    const response = yield* Effect.tryPromise({
+                      try: () => route.accounts.chat({ connectionID: isolated, request: web, context: route.context }),
+                      catch: () => new Error("Managed model request failed"),
+                    })
+                    yield* recordTransport(
+                      web.url,
+                      "http",
+                      response.ok
+                        ? "accepted"
+                        : response.status >= 400 && response.status < 500
+                          ? "rejected"
+                          : "unknown",
+                    )
+                    return HttpClientResponse.fromWeb(req, response)
+                  }
                   const originalWeb = hasHttpHooks ? yield* HttpClientRequest.toWeb(req) : undefined
                   const originalBodyBytes =
                     originalWeb?.body !== undefined && originalWeb.body !== null
@@ -657,7 +703,7 @@ export const layer = Layer.effect(
             : undefined
         let handshakeURL: string | undefined
         const bound =
-          input.webSocket === "session" && model.transport === "websocket"
+          !isolated && input.webSocket === "session" && model.transport === "websocket"
             ? transport.bind(
                 session.id,
                 {
@@ -806,6 +852,7 @@ export const layer = Layer.effect(
 
       return {
         event: shaped,
+        hooks: capturedHooks,
         request,
         ...(inputEstimate === undefined ? {} : { inputEstimate }),
         options: optionsForAttempt(),

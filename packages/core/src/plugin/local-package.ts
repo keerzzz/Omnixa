@@ -1,6 +1,6 @@
 export * as LocalPackageRuntime from "./local-package.js"
 
-import { Effect } from "effect"
+import { Effect, Struct } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -20,6 +20,7 @@ import { CustomProfilePath } from "../custom-profile/path.js"
 import { SkillFile } from "../config/plugin/skill-file.js"
 import type { Skill } from "../skill.js"
 import type { ManagedPackages } from "./managed-packages.js"
+import type { IsolatedRuntime } from "./isolated-runtime.js"
 
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex")
 
@@ -98,11 +99,14 @@ export const apply = Effect.fnUntraced(function* (
   skills: Skill.Interface,
   agents: AgentAsset.Interface,
   command: LocalPackage.Command,
-  plan: Awaited<ReturnType<PackageStore["prepare"]>>,
+  plan: Pick<Awaited<ReturnType<PackageStore["prepare"]>>, "archive" | "after">,
   commit: () => void,
-  current: () => boolean,
+  current: (() => boolean) & { readonly signal?: AbortSignal },
   managedPackages?: ManagedPackages.Interface,
+  beforeUse?: () => void,
+  isolation?: IsolatedRuntime.Host,
 ) {
+  if (beforeUse && command.action !== "install") yield* Effect.try({ try: beforeUse, catch: () => "commit" as const })
   const archive = plan.archive
   const manifest = archive?.manifest
   const localManifest = manifest?.schema === "omnixa.local-package/1" ? manifest : undefined
@@ -125,13 +129,21 @@ export const apply = Effect.fnUntraced(function* (
       const root = path.resolve(path.parse(command.location.directory).root, ".omnixa-package", digest)
       const result = SkillFile.parse(root, path.join(root, file.path), file.data.toString("utf8"))
       if (result._tag !== "Parsed") return yield* Effect.fail("asset" as const)
-      documents.push({ ...result.skill, package: { id: command.id, digest, path: file.path } })
+      documents.push(Struct.assign(result.skill, { package: { id: command.id, digest, path: file.path } }))
     }
   }
-  const serverEntryPath =
-    digest && localManifest?.server && archive
+  // The two loaders have disjoint contracts. An isolated declaration is never an in-process module.
+  const isolated = localManifest?.server?.protocol
+  if (digest && localManifest?.server && (Boolean(isolated) !== Boolean(isolation) || (isolated && !current.signal)))
+    return yield* Effect.fail("asset" as const)
+  const serverEntryPath = isolated
+    ? localManifest.server?.entry
+    : digest && localManifest?.server && archive
       ? yield* Effect.tryPromise({
-          try: () => materializeServerPackage(command.id, digest, localManifest, archive.files),
+          try: () => {
+            beforeUse?.()
+            return materializeServerPackage(command.id, digest, localManifest, archive.files)
+          },
           catch: () => "asset" as const,
         })
       : undefined
@@ -149,6 +161,19 @@ export const apply = Effect.fnUntraced(function* (
         digest,
         serverID: localManifest.server.id,
         entryPath: serverEntryPath,
+        ...(isolated && isolation && current.signal && archive
+          ? {
+              isolated: {
+                host: isolation,
+                signal: current.signal,
+                entry: serverEntryPath,
+                capabilities: localManifest.capabilities,
+                files: archive.files.filter(
+                  (file) => file.path === serverEntryPath || localManifest.server?.files?.includes(file.path),
+                ),
+              },
+            }
+          : {}),
         activationNonce: randomUUID(),
         ...(localManifest.management
           ? {
@@ -229,11 +254,12 @@ function readCustom(
     relativePath: AgentAssetPath.validateRelativePath(prefix + md.path),
     revision: revision(md.path, original.revision),
   }
-  const linked = new Composition.AssetRoot({
-    ...root,
-    relativePath: agent.relativePath,
-    revision: Composition.Revision.make(agent.revision),
-  })
+  const linked = new Composition.AssetRoot(
+    Struct.assign(root, {
+      relativePath: agent.relativePath,
+      revision: Composition.Revision.make(agent.revision),
+    }),
+  )
   return {
     agent,
     current,
@@ -244,7 +270,7 @@ function readCustom(
       description: saved.description,
       relativePath: CustomProfilePath.validateRelativePath(prefix + yaml.path),
       revision: Revision.make(revision(yaml.path, saved.revision)),
-      profile: new Profile({ ...profile, root: linked }),
+      profile: new Profile(Struct.assign(profile, { root: linked })),
     },
   }
 }

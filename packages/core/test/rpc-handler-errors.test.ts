@@ -3,7 +3,7 @@ import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Location } from "@omnixa/core/location"
 import { Rpc } from "@omnixa/core/rpc"
 import { AbsolutePath } from "@omnixa/core/schema"
-import { Effect, Layer, Logger, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 
@@ -290,3 +290,171 @@ it.effect("rejects undeclared management DTO fields instead of silently dropping
     )
   }),
 )
+
+it.effect("requires a managed guard for a declared management RPC and reports host-side ownership", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    const calls: string[] = []
+    let current = true
+    let active = true
+    const owner = {
+      pluginID: "managed.server",
+      activationGeneration: "gen-1",
+      managedPackage: {
+        id: "managed.pkg",
+        digest: "f".repeat(64),
+        managementRpc: "managed.management.rpc",
+        current: () => current,
+      },
+      active: () => active,
+    }
+    const guard = {
+      packageID: "managed.pkg",
+      digest: "f".repeat(64),
+      pluginID: "managed.server",
+      activationGeneration: "gen-1",
+    }
+    const definition = Rpc.define({
+      id: "managed.management.rpc",
+      methods: {
+        read: { input: Schema.Undefined, output: Schema.String },
+        status: { input: Schema.Undefined, output: Schema.String },
+      },
+      events: {},
+    })
+    const handlers = {
+      read: () =>
+        Effect.sync(() => {
+          calls.push("read")
+          return "ok"
+        }),
+      status: () => Effect.succeed("idle"),
+    }
+    const registration = yield* rpc.registerOwned(definition, handlers, owner)
+    yield* rpc.recordManagedRegistration(definition.id, guard)
+
+    // The host classification comes from the actual registration, not from a caller-supplied guard.
+    expect(yield* rpc.isManagementRpc(definition.id)).toBe(true)
+    expect(yield* rpc.isManagementRpc(Encoded.id)).toBe(false)
+    expect(yield* rpc.managedOwnership(definition.id)).toEqual({
+      rpcID: definition.id,
+      packageID: "managed.pkg",
+      digest: "f".repeat(64),
+      pluginID: "managed.server",
+      activationGeneration: "gen-1",
+      managementRpc: definition.id,
+      registrationID: (yield* rpc.managedRegistration(definition.id, guard))?.registrationID,
+      methods: ["read", "status"],
+      active: true,
+    })
+
+    // Without the guard, even a currently active declared management RPC is refused with zero dispatch.
+    const unguarded = yield* rpc.call(definition.id, "read", undefined).pipe(Effect.flip)
+    expect(unguarded.type).toBe("rpc.management_authorization_required")
+    expect(calls).toEqual([])
+    // A wrong guard stays on the existing stale-target contract.
+    const wrongGuard = yield* rpc
+      .call(definition.id, "read", undefined, { ...guard, digest: "0".repeat(64) })
+      .pipe(Effect.flip)
+    expect(wrongGuard.type).toBe("rpc.stale_target")
+    expect(calls).toEqual([])
+
+    // The correct guard dispatches and lets the caller re-verify immediately before the handler runs.
+    expect(
+      yield* rpc.call(
+        definition.id,
+        "read",
+        undefined,
+        guard,
+        Effect.suspend(() => (active ? Effect.void : Effect.fail({ type: "rpc.stale_target", message: "stale" }))),
+      ),
+    ).toBe("ok")
+    expect(calls).toEqual(["read"])
+
+    // Disposed registrations stay classified as management RPCs so a later ordinary registration cannot
+    // silently downgrade the same RPC ID.
+    yield* registration.dispose
+    expect(yield* rpc.isManagementRpc(definition.id)).toBe(true)
+    expect(yield* rpc.managedOwnership(definition.id)).toMatchObject({
+      rpcID: definition.id,
+      packageID: "managed.pkg",
+      active: false,
+    })
+    expect((yield* rpc.managedOwnership(definition.id))?.registrationID).toBeUndefined()
+    yield* rpc.register(definition, handlers)
+    const shadowed = yield* rpc.call(definition.id, "read", undefined).pipe(Effect.flip)
+    expect(shadowed.type).toBe("rpc.management_authorization_required")
+    expect(calls).toEqual(["read"])
+    expect(yield* rpc.managedOwnership(definition.id)).toMatchObject({ active: false })
+  }),
+)
+
+it.effect("keeps undeclared unmanaged RPCs callable without a guard", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    const definition = Rpc.define({
+      id: "plain.rpc",
+      methods: { ping: { input: Schema.Undefined, output: Schema.String } },
+      events: {},
+    })
+    yield* rpc.registerOwned(
+      definition,
+      { ping: () => Effect.succeed("pong") },
+      { ...managementOwner, managedPackage: { ...managementOwner.managedPackage, managementRpc: "other.rpc" } },
+    )
+    expect(yield* rpc.isManagementRpc(definition.id)).toBe(false)
+    expect(yield* rpc.call(definition.id, "ping", undefined)).toBe("pong")
+    expect(yield* rpc.managedOwnership(definition.id)).toMatchObject({
+      rpcID: definition.id,
+      managementRpc: "other.rpc",
+      active: true,
+    })
+  }),
+)
+
+for (const change of ["registration disposed", "selection revoked"] as const) {
+  it.effect("rejects a managed call invalidated during its dispatch authorization: " + change, () =>
+    Effect.gen(function* () {
+      const rpc = yield* Rpc.Service
+      const entered = yield* Deferred.make<void>()
+      const released = yield* Deferred.make<void>()
+      const calls: string[] = []
+      let current = true
+      const definition = Rpc.define({
+        id: "managed.authorization.wait",
+        methods: { read: { input: Schema.Undefined, output: Schema.String } },
+        events: {},
+      })
+      const registration = yield* rpc.registerOwned(
+        definition,
+        {
+          read: () =>
+            Effect.sync(() => {
+              calls.push("read")
+              return "ok"
+            }),
+        },
+        {
+          ...managementOwner,
+          managedPackage: { ...managementOwner.managedPackage, current: () => current },
+        },
+      )
+      const call = yield* rpc
+        .call(
+          definition.id,
+          "read",
+          undefined,
+          managementGuard,
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(released))),
+        )
+        .pipe(Effect.exit, Effect.forkChild)
+      yield* Deferred.await(entered)
+      if (change === "registration disposed") yield* registration.dispose
+      if (change === "selection revoked") current = false
+      yield* Deferred.succeed(released, undefined)
+      const result = yield* Fiber.join(call)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(calls).toEqual([])
+    }),
+  )
+}

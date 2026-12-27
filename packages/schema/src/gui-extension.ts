@@ -1,6 +1,6 @@
 export * as GuiExtension from "./gui-extension.js"
 
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Struct } from "effect"
 import { optional } from "./schema.js"
 
 /** Maximum local GUI archive size before expansion, and maximum total expanded file bytes. */
@@ -121,6 +121,7 @@ export const LocalPackage = Schema.Struct({
   server: Schema.Struct({
     id: text(256),
     entry: path,
+    protocol: Schema.Literal("omnixa.plugin-host/1").pipe(optional),
     imports: Schema.Array(text(256)),
     files: Schema.Array(path).pipe(optional),
   }).pipe(optional),
@@ -194,12 +195,13 @@ export function composerKind(manifest: LocalPackage): boolean {
   )
     return false
   return (
-    documentKind({
-      ...manifest,
-      renderer: undefined,
-      imports: undefined,
-      capabilities: manifest.capabilities.filter((capability) => !composerCapabilities.includes(capability)),
-    }) === "custom"
+    documentKind(
+      Struct.assign(manifest, {
+        renderer: undefined,
+        imports: undefined,
+        capabilities: manifest.capabilities.filter((capability) => !composerCapabilities.includes(capability)),
+      }),
+    ) === "custom"
   )
 }
 
@@ -234,6 +236,14 @@ export function executableKind(manifest: LocalPackage): "composer" | "managed" |
   if (manifest.style && !capabilities.includes("window.style")) return undefined
   if (manifest.server) {
     if (
+      manifest.server.protocol &&
+      (manifest.renderer ||
+        manifest.assets.length ||
+        manifest.server.imports.length ||
+        capabilities.some((cap) => !cap.startsWith("server.") || cap === "server.network.external"))
+    )
+      return undefined
+    if (
       manifest.server.id.startsWith("omnixa") ||
       manifest.server.imports.length !== new Set(manifest.server.imports).size ||
       manifest.server.imports.some((name) => !isServerImportAllowed(name))
@@ -246,15 +256,16 @@ export function executableKind(manifest: LocalPackage): "composer" | "managed" |
       return undefined
   }
   if (manifest.assets.length > 0) {
-    const doc = documentKind({
-      ...manifest,
-      renderer: undefined,
-      style: undefined,
-      imports: undefined,
-      server: undefined,
-      management: undefined,
-      capabilities: capabilities.filter((cap) => cap.startsWith("asset.") || cap === "tool.read:notes/*"),
-    })
+    const doc = documentKind(
+      Struct.assign(manifest, {
+        renderer: undefined,
+        style: undefined,
+        imports: undefined,
+        server: undefined,
+        management: undefined,
+        capabilities: capabilities.filter((cap) => cap.startsWith("asset.") || cap === "tool.read:notes/*"),
+      }),
+    )
     if (!doc) return undefined
   }
   return "managed"

@@ -40,6 +40,7 @@ import { locationRefForRoute } from "../../src/middleware/workspace-routing"
 import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import type { PackageAuthority } from "../../src/package-grant"
 import type { ManagementRead } from "../../src/management-read"
+import type { ManagementExecution } from "../../src/management-execution"
 import { createRoutes } from "../../src/routes"
 
 // Share only real HTTP/runtime bootstrapping. Asset schemas, native readers and assertions stay with each suite.
@@ -47,6 +48,7 @@ export const setup = Effect.fnUntraced(function* (input: {
   policy?: ManagedPolicy.Interface
   packages?: (directory: string, other: string) => PackageAuthority["Service"]
   management?: (directory: string, other: string) => ManagementRead["Service"]
+  execution?: (directory: string, other: string) => ManagementExecution["Service"]
   prefix: string
   assetDirectory: string
   model: Model.Ref
@@ -140,6 +142,7 @@ export const setup = Effect.fnUntraced(function* (input: {
       ],
       input.packages?.(directory, other),
       input.management?.(directory, other),
+      input.execution?.(directory, other),
     ).pipe(Layer.provide(HttpServer.layerServices)),
   )
   const router = Context.get(context, HttpRouter.HttpRouter)

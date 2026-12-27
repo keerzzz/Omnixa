@@ -47,10 +47,28 @@ export function resolveServerEndpoint(
   }
 }
 
+export type AttemptBoundManagementRead = {
+  readonly instance: string
+  readonly key: string
+  readonly directories?: readonly string[]
+  /** Present for a lease-bound ordinary service; absent for the standalone pilot. */
+  readonly leaseID?: string
+  readonly expiresAt?: number
+}
+
+export type AttemptBoundManagementExecution = {
+  readonly instance: string
+  readonly leaseID: string
+  readonly key: string
+  readonly expiresAt: number
+}
+
 export type AttemptBoundServerEndpoint = ServerEndpoint & {
   readonly attempt: number
-  /** Host-only management read credential; only present for the pilot sidecar origin. */
-  readonly managementRead?: { readonly instance: string; readonly key: string }
+  /** Host-only management read credential; never exposed to the renderer. */
+  readonly managementRead?: AttemptBoundManagementRead
+  /** Host-only per-call execution key; only present for a lease-bound ordinary service. */
+  readonly managementExecution?: AttemptBoundManagementExecution
 }
 
 function sameOrigin(a: string, b: string): boolean {
@@ -73,26 +91,40 @@ export function resolveAttemptBoundServerEndpoint(
 ): AttemptBoundServerEndpoint | undefined {
   if (!isWindowAlive(input.windowID)) {
     servers.delete(input.windowID)
+
     return undefined
   }
 
   const endpoint = servers.get(input.windowID)?.find((item) => item.id === input.serverID)
+
   if (!endpoint || endpoint.attempt !== input.serverAttempt) return undefined
 
   const sidecar = SidecarCredentials.get()
+
   if (input.serverID === "sidecar") {
     if (!sidecar || !sameOrigin(endpoint.url, sidecar.url)) return undefined
     const authorization = SidecarCredentials.authorization(sidecar, sidecar.url)
     const managementRead = SidecarCredentials.managementRead(sidecar, sidecar.url)
+    const managementExecution = SidecarCredentials.managementExecution(sidecar, sidecar.url)
 
-    return {
+    type EndpointDraft = Omit<AttemptBoundServerEndpoint, "managementRead" | "managementExecution"> & {
+      managementRead?: AttemptBoundManagementRead
+      managementExecution?: AttemptBoundManagementExecution
+    }
+
+    const resolved: EndpointDraft = {
       id: input.serverID,
       url: sidecar.url,
       headers: authorization ? { authorization } : {},
       local: true,
       attempt: endpoint.attempt,
-      ...(managementRead ? { managementRead } : {}),
     }
+
+    if (managementRead) resolved.managementRead = managementRead
+
+    if (managementExecution) resolved.managementExecution = managementExecution
+
+    return resolved
   }
 
   const authorization = endpoint.password

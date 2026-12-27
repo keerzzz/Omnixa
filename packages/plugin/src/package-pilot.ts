@@ -3,7 +3,10 @@ import path from "node:path"
 
 // A reviewed artifact is identified by its complete archive, never by a renderer-supplied id or flag.
 const reviewedComposer = "5cbce949f8aa2eebf2e45a41836686519fa4cfc53ac3f5fbf4d4d3e3725f112f"
-const reviewedPilotDigests: ReadonlySet<string> = new Set([reviewedComposer])
+// Exact test-only closure fixture archive for the packaged pilot; revocable and not an ordinary-service
+// or production admission.
+const reviewedPilotFixture = "6f714e19a1b94caff9f4927070db8aa7cb6ea4543305850d2eb94e76833c4a6e"
+const reviewedPilotDigests: ReadonlySet<string> = new Set([reviewedComposer, reviewedPilotFixture])
 
 function parsePilotDigests(env: Readonly<Record<string, string | undefined>>) {
   const requested: string[] = []

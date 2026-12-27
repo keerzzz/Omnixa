@@ -21,6 +21,7 @@ import { WebPanelManagementEntry, type ManagementTargetOption } from "./web-pane
  */
 export function WebPanelCenterSection() {
   const runtime = useWebPanelRuntime()
+
   if (!runtime.bridge) return null
 
   return <WebPanelCenterContent bridge={runtime.bridge} runtime={runtime} />
@@ -38,12 +39,15 @@ function WebPanelCenterContent(props: { readonly bridge: WebPanelBridgeClient; r
   const knownDirectories = createMemo(() => {
     const dirs = new Set<string>()
     const selected = layout.home.selection()?.directory
+
     if (selected) dirs.add(selected)
+
     for (const conn of servers.list) {
       for (const project of servers.projects.forServer(ServerConnection.key(conn)).list()) {
         if (project.worktree) dirs.add(project.worktree)
       }
     }
+
     return [...dirs]
   })
 
@@ -63,15 +67,20 @@ function WebPanelCenterContent(props: { readonly bridge: WebPanelBridgeClient; r
   const managementTargets = createMemo<readonly ManagementTargetOption[]>(() => {
     const selection = layout.home.selection()
     const targets: ManagementTargetOption[] = []
+
     for (const conn of servers.list) {
       const serverID = ServerConnection.key(conn)
       const attempt = global.serverCtx(serverID)?.sdk.connection.attempt()
+
       if (attempt === undefined) continue
       const directories = new Set<string>()
+
       if (selection?.server === serverID && selection.directory) directories.add(selection.directory)
+
       for (const project of servers.projects.forServer(serverID).list()) {
         if (project.worktree) directories.add(project.worktree)
       }
+
       for (const directory of directories) {
         targets.push({
           key: `${serverID}\n${attempt}\n${directory}`,
@@ -81,15 +90,18 @@ function WebPanelCenterContent(props: { readonly bridge: WebPanelBridgeClient; r
         })
       }
     }
+
     return targets
   })
 
   const runPreview = async () => {
     const selected = file()
+
     if (!selected || busy()) return
     setBusy(true)
     setError("")
     setPreview(undefined)
+
     try {
       const bytes = new Uint8Array(await selected.arrayBuffer())
       const result = await bridge.preview(bytes)
@@ -102,10 +114,11 @@ function WebPanelCenterContent(props: { readonly bridge: WebPanelBridgeClient; r
     }
   }
 
-  const runMutation = async (fn: () => Promise<unknown>) => {
+  const runMutation = async (fn: () => Promise<void | object>) => {
     if (busy()) return
     setBusy(true)
     setError("")
+
     try {
       await fn()
       await runtime.refresh()
@@ -119,19 +132,23 @@ function WebPanelCenterContent(props: { readonly bridge: WebPanelBridgeClient; r
   const installPreviewed = () => {
     const bytes = sourceBytes()
     const directory = effectiveDir()
+
     if (!bytes || !directory) return
     void runMutation(async () => {
       await bridge.install({ directory, source: bytes })
       setPreview(undefined)
       setSourceBytes(undefined)
       setFile(undefined)
+
       if (fileInput) fileInput.value = ""
     })
   }
 
   const statusLabel = (panel: WebPanelInstalledSummary) => {
     if (panel.blockedReason) return language.t("settings.webPanel.status.blocked", { reason: panel.blockedReason })
+
     if (panel.enabled) return language.t("settings.webPanel.status.enabled")
+
     return language.t("settings.webPanel.status.disabled")
   }
 

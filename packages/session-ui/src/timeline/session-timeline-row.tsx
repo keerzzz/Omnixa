@@ -1218,7 +1218,7 @@ export function createSessionTimelineRowRenderer(input: {
       return (
         <Frame row={current()}>
           <div data-slot="session-turn-message-container" class={`w-full ${padding()}`}>
-            <div data-slot="session-turn-assistant-content" aria-hidden={workingTurn(current().userMessageID)}>
+            <div data-slot="session-turn-assistant-content" aria-live="off">
               {content}
             </div>
           </div>

@@ -5,17 +5,22 @@ export * as Plugin from "./service.js"
 import { Plugin } from "@omnixa/schema/plugin"
 import type { Plugin as PluginDefinition } from "@omnixa/plugin/effect/plugin"
 import { Context, type Effect, type Exit, Schema } from "effect"
+import type { IsolatedRuntime } from "./isolated-runtime.js"
 
 export interface ManagedPackageOrigin {
   readonly id: string
   readonly version: string
   readonly digest: string
+  /** Declared management RPC ID from the managed package manifest, when the package exposes one. */
+  readonly managementRpc?: string
   readonly current: () => boolean
 }
 
 export interface ActiveManagedInfo {
   readonly generation: string
   readonly managedPackage?: ManagedPackageOrigin
+  /** Read the health of this exact activation, even after the supervisor captured its RPC snapshot. */
+  readonly unavailable: () => string | undefined
 }
 
 export interface Interface {
@@ -38,7 +43,10 @@ export class Producer extends Schema.Class<Producer>("Plugin.Producer")({
   revision: Schema.String,
 }) {}
 
-export type Generation = PluginDefinition & {
+export type Generation = (
+  | PluginDefinition
+  | { readonly id: string; readonly isolated: IsolatedRuntime.Installation }
+) & {
   readonly revision: string
   readonly source?: Plugin.Source
   readonly features?: Plugin.Features

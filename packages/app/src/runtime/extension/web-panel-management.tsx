@@ -27,25 +27,32 @@ export function WebPanelManagementEntry(props: {
   readonly targets: readonly ManagementTargetOption[]
 }) {
   const language = useLanguage()
+
   const [state, setState] = createStore<{
     selected: string
     opening?: string
     error: string
     session?: { key: string; target: WebPanelMountTarget }
   }>({ selected: "", error: "" })
+
   const currentTarget = () => props.targets.find((item) => item.key === state.selected) ?? props.targets[0]
   let generation = 0
+
   const close = () => {
     generation++
     setState({ opening: undefined, session: undefined, error: "" })
   }
+
   createEffect(() => {
     const key = state.session?.key ?? state.opening
+
     if (key && currentTarget()?.key !== key) close()
   })
+
   const hide = () => {
     if (document.hidden) close()
   }
+
   document.addEventListener("visibilitychange", hide)
   onCleanup(() => {
     generation++
@@ -55,24 +62,32 @@ export function WebPanelManagementEntry(props: {
   const open = async () => {
     if (state.opening || state.session || document.hidden) return
     const target = currentTarget()
+
     if (!target) return
     const ticket = ++generation
+
     const captured = {
       serverID: target.serverID,
       serverAttempt: target.serverAttempt,
       locationDirectory: target.locationDirectory,
     }
+
     setState({ opening: target.key, error: "" })
+
     try {
       const status = await props.bridge.managementStatus(props.panel.id, captured)
+
       if (ticket !== generation || currentTarget()?.key !== target.key) return
+
       if (!status.available) {
         setState(
           "error",
           language.t("settings.webPanel.management.unavailable", { reason: status.reason ?? "unknown" }),
         )
+
         return
       }
+
       setState("session", { key: target.key, target: captured })
     } catch {
       if (ticket === generation) setState("error", language.t("settings.webPanel.management.mountFailed"))
@@ -171,6 +186,7 @@ function WebPanelManagementView(props: {
     const active = currentMount
     currentMount = undefined
     setView({ mount: undefined, error: message })
+
     if (active) void props.bridge.unmount(active.mountID).catch(() => undefined)
   }
 
@@ -183,35 +199,51 @@ function WebPanelManagementView(props: {
       .then((created) => {
         if (disposed || gen !== generation) {
           void props.bridge.unmount(created.mountID).catch(() => undefined)
+
           return
         }
+
         currentMount = created
         setView("mount", created)
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         if (disposed || gen !== generation) return
-        fail(language.t("settings.webPanel.management.mountFailed"))
+        fail(
+          cause instanceof Error && "code" in cause && cause.code === "aborted"
+            ? language.t("settings.webPanel.management.switchCanceled")
+            : language.t("settings.webPanel.management.mountFailed"),
+        )
       })
   }
 
   const stopPort = props.bridge.onPort((transfer) => {
     const active = currentMount
+
     if (!active || transfer.mountID !== active.mountID) return
+
     if (transfer.epoch !== active.epoch || transfer.entryUrl !== active.entryUrl) {
       transfer.port.close()
+
       return
     }
+
     const key = `${active.mountID}:${active.epoch}`
+
     if (handedOffEpoch === key) {
       transfer.port.close()
+
       return
     }
+
     const targetWindow = iframeEl?.contentWindow
+
     if (!targetWindow) {
       transfer.port.close()
       fail(language.t("settings.webPanel.management.portHandoffRejected"))
+
       return
     }
+
     handedOffEpoch = key
     targetWindow.postMessage({ type: "omnixa:panel:init", mountID: active.mountID, epoch: active.epoch }, "*", [
       transfer.port,
@@ -220,6 +252,7 @@ function WebPanelManagementView(props: {
 
   const stopInvalidated = props.bridge.onMountInvalidated((event) => {
     const active = currentMount
+
     if (!active || event.mountID !== active.mountID || event.epoch !== active.epoch) return
     currentMount = undefined
     fail(language.t("settings.webPanel.management.invalidated", { reason: event.reason }))
@@ -229,6 +262,7 @@ function WebPanelManagementView(props: {
     disposed = true
     stopPort()
     stopInvalidated()
+
     if (currentMount) void props.bridge.unmount(currentMount.mountID).catch(() => undefined)
   })
 
@@ -237,10 +271,13 @@ function WebPanelManagementView(props: {
 
   const handleLoad = () => {
     const active = currentMount
+
     if (!active || !active.entryUrl) return
+
     const rejected = () => {
       if (!disposed && currentMount === active) fail(language.t("settings.webPanel.management.portHandoffRejected"))
     }
+
     void props.bridge
       .handoffPort(active.mountID, active.epoch)
       .then((res) => {

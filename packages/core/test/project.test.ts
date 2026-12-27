@@ -12,6 +12,10 @@ import { ProjectSchema } from "@omnixa/core/project/schema"
 import { ProjectTable } from "@omnixa/core/project/sql"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Hash } from "@omnixa/util/hash"
+import { FSUtil } from "@omnixa/util/fs-util"
+import { AppProcess } from "@omnixa/util/process"
+import { Worktree } from "@omnixa/schema/worktree"
+import { WorktreeTable } from "@omnixa/core/worktree/sql"
 import { tmpdir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -169,6 +173,173 @@ async function initRepo(dir: string, opts?: { commit?: boolean; remote?: string 
 async function rootCommit(dir: string) {
   return (await $`git rev-list --max-parents=0 HEAD`.cwd(dir).text()).trim()
 }
+
+const discoveryLayer = LayerNode.compile(LayerNode.group([FSUtil.node, AppProcess.node]))
+const inspection = testEffect(discoveryLayer)
+
+// Reading files may update access times; content, mode, modification time and entries must stay unchanged.
+async function snapshot(directory: string): Promise<string[]> {
+  const current = await fs.lstat(directory)
+  const entries = await Promise.all(
+    (await fs.readdir(directory, { withFileTypes: true })).map(async (entry) => {
+      const filename = path.join(directory, entry.name)
+      const stat = await fs.lstat(filename)
+      if (entry.isDirectory()) return snapshot(filename)
+      return [
+        JSON.stringify([
+          filename,
+          stat.mode,
+          stat.mtimeMs,
+          entry.isSymbolicLink() ? await fs.readlink(filename) : (await fs.readFile(filename)).toString("base64"),
+        ]),
+      ]
+    }),
+  )
+  return [JSON.stringify([directory, current.mode, current.mtimeMs]), ...entries.flat()].toSorted()
+}
+
+describe("Project.discover", () => {
+  inspection.live("discovers markerless targets without a Project, Database or Location service", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      const nested = path.join(tmp.path, "notes", "drafts")
+      yield* Effect.promise(() => fs.mkdir(nested, { recursive: true }))
+      const before = yield* Effect.promise(() => snapshot(tmp.path))
+
+      const result = yield* Project.discover(abs(nested))
+      const repeated = yield* Project.discover(abs(path.join(nested, ".")))
+
+      expect(result).toEqual({
+        id: Project.ID.make(Hash.fast(`directory:${nested}`)),
+        directory: abs(nested),
+        canonical: abs(nested),
+        vcs: undefined,
+      })
+      expect(repeated).toEqual(result)
+      expect(yield* Effect.promise(() => snapshot(tmp.path))).toEqual(before)
+    }),
+  )
+
+  it.live("previews linked Git identity without persisting or publishing and preserves resolve behavior", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      const main = path.join(tmp.path, "repo")
+      const linked = path.join(tmp.path, "linked")
+      const nested = path.join(linked, "packages", "app")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(main)
+        await initRepo(main, { commit: true, remote: "git@github.com:owner/repo.git" })
+        await Bun.write(path.join(main, ".git", "omnixa"), "cached-project")
+        await $`git worktree add ${linked} -b linked`.cwd(main).quiet()
+        await fs.mkdir(nested, { recursive: true })
+      })
+      const before = yield* Effect.promise(() => snapshot(tmp.path))
+      const db = (yield* Database.Service).db
+      const project = yield* Project.Service
+      const bus = yield* Bus.Service
+      const updates: Project.Info[] = []
+      const resolved: string[] = []
+      yield* bus.subscribe(ProjectSchema.Event.Updated).pipe(
+        Stream.runForEach((event) => Effect.sync(() => updates.push(event.data))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      yield* bus.subscribe(Worktree.Event.Resolved).pipe(
+        Stream.runForEach((event) => Effect.sync(() => resolved.push(event.data.directory))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+
+      const result = yield* Project.discover(abs(nested)).pipe(Effect.provide(discoveryLayer))
+      expect(yield* Project.discover(abs(nested)).pipe(Effect.provide(discoveryLayer))).toEqual(result)
+      yield* Effect.yieldNow
+
+      expect(result).toEqual({
+        id: remoteID("github.com/owner/repo"),
+        previous: Project.ID.make("cached-project"),
+        directory: abs(linked),
+        canonical: abs(main),
+        vcs: { type: "git", store: abs(path.join(main, ".git")) },
+      })
+      expect(yield* db.select().from(ProjectTable).all()).toEqual([])
+      expect(yield* db.select().from(WorktreeTable).all()).toEqual([])
+      expect(updates).toEqual([])
+      expect(resolved).toEqual([])
+      expect(yield* Effect.promise(() => snapshot(tmp.path))).toEqual(before)
+      expect(yield* project.resolve(abs(nested))).toEqual(result)
+      expect(yield* project.list()).toHaveLength(1)
+    }),
+  )
+
+  inspection.live("refuses Mercurial history before local extensions or caches can execute", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      const marker = path.join(tmp.path, "executed")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(tmp.path, ".hg"))
+        await fs.writeFile(
+          path.join(tmp.path, "extension.py"),
+          `from pathlib import Path\nPath(${JSON.stringify(marker)}).write_text("executed")\n`,
+        )
+        await fs.writeFile(
+          path.join(tmp.path, ".hg", "hgrc"),
+          `[extensions]\nsideeffect=${path.join(tmp.path, "extension.py")}\n`,
+        )
+      })
+      const before = yield* Effect.promise(() => snapshot(tmp.path))
+
+      expect(yield* Project.discover(abs(tmp.path)).pipe(Effect.flip)).toMatchObject({
+        _tag: "Project.DiscoveryError",
+        directory: abs(tmp.path),
+        reason: "hg_history_unavailable",
+      })
+      expect(yield* Effect.promise(() => snapshot(tmp.path))).toEqual(before)
+      expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+
+      yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, ".hg", "omnixa"), "cached-hg"))
+      const cached = yield* Effect.promise(() => snapshot(tmp.path))
+      expect(yield* Project.discover(abs(tmp.path))).toEqual({
+        previous: Project.ID.make("cached-hg"),
+        id: Project.ID.make("cached-hg"),
+        directory: abs(tmp.path),
+        canonical: abs(tmp.path),
+        vcs: { type: "hg", store: abs(path.join(tmp.path, ".hg")) },
+      })
+      expect(yield* Effect.promise(() => snapshot(tmp.path))).toEqual(cached)
+    }),
+  )
+
+  inspection.live("refuses incomplete Git history without lazy-fetching or changing metadata", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      yield* Effect.promise(async () => {
+        await initRepo(tmp.path, { commit: true, remote: `file://${path.join(tmp.path, "remote")}` })
+        await $`git config core.repositoryformatversion 1`.cwd(tmp.path).quiet()
+        await $`git config extensions.partialClone origin`.cwd(tmp.path).quiet()
+        await $`git config remote.origin.promisor true`.cwd(tmp.path).quiet()
+        const root = await rootCommit(tmp.path)
+        await fs.rm(path.join(tmp.path, ".git", "objects", root.slice(0, 2), root.slice(2)))
+      })
+      const before = yield* Effect.promise(() => snapshot(tmp.path))
+
+      expect(yield* Project.discover(abs(tmp.path)).pipe(Effect.flip)).toMatchObject({
+        _tag: "Project.DiscoveryError",
+        reason: "git_history_unavailable",
+      })
+      expect(yield* Effect.promise(() => snapshot(tmp.path))).toEqual(before)
+    }),
+  )
+})
 
 describe("Project.resolve", () => {
   it.live("creates distinct deterministic projects for exact markerless directories", () =>

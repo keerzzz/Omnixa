@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
+import type { Types } from "effect"
 import type { MountedSession } from "@omnixa/gui-extensions/sdk"
 import type { WebPanelMountInfo, WebPanelMountTarget, WebPanelProposalEvent } from "@omnixa/gui-extensions/sdk/bridge"
 import { Button } from "@omnixa/ui/button"
@@ -7,6 +8,7 @@ import { useWebPanelRuntime } from "./web-panel-host"
 
 function sameTarget(a: WebPanelMountTarget | undefined, b: WebPanelMountTarget | undefined) {
   if (!a || !b) return a === b
+
   return (
     a.serverID === b.serverID &&
     a.serverAttempt === b.serverAttempt &&
@@ -32,16 +34,22 @@ export function WebPanelFrame(props: {
 
   const target = createMemo<WebPanelMountTarget | undefined>(() => {
     const directory = props.session.location?.directory
+
     if (!directory) return undefined
-    return {
+
+    const value: Types.Mutable<WebPanelMountTarget> = {
       serverID: props.session.server.id,
       serverAttempt: props.session.server.attempt,
       locationDirectory: directory,
-      ...(props.session.location?.workspaceID === undefined
-        ? {}
-        : { locationWorkspaceID: props.session.location.workspaceID }),
-      ...(props.session.id === undefined ? {} : { sessionID: props.session.id }),
     }
+
+    const workspaceID = props.session.location?.workspaceID
+
+    if (workspaceID !== undefined) value.locationWorkspaceID = workspaceID
+
+    if (props.session.id !== undefined) value.sessionID = props.session.id
+
+    return value
   })
 
   const [mount, setMount] = createSignal<WebPanelMountInfo>()
@@ -61,6 +69,7 @@ export function WebPanelFrame(props: {
     setProposals([])
     setPanelHeight(undefined)
     handedOffEpoch = undefined
+
     if (reason) setInvalidatedReason(reason)
   }
 
@@ -75,22 +84,32 @@ export function WebPanelFrame(props: {
   if (bridge) {
     const stopPort = bridge.onPort((transfer) => {
       const active = currentMount
+
       // The host fans out one transferable port to all listeners in the window. Only its owner may close it.
       if (!active || transfer.mountID !== active.mountID) return
+
       if (transfer.epoch !== active.epoch || transfer.entryUrl !== active.entryUrl) {
         transfer.port.close()
+
         return
       }
+
       const key = `${active.mountID}:${active.epoch}`
+
       if (handedOffEpoch === key) {
         transfer.port.close()
+
         return
       }
+
       const targetWindow = iframeEl?.contentWindow
+
       if (!targetWindow) {
         transfer.port.close()
+
         return
       }
+
       handedOffEpoch = key
       targetWindow.postMessage({ type: "omnixa:panel:init", mountID: active.mountID, epoch: active.epoch }, "*", [
         transfer.port,
@@ -99,7 +118,9 @@ export function WebPanelFrame(props: {
 
     const stopInvalidated = bridge.onMountInvalidated((event) => {
       const active = currentMount
+
       if (!active || event.mountID !== active.mountID) return
+
       if (event.reason === "target_changed" || event.reason === "hidden") return
       currentMount = undefined
       setMount(undefined)
@@ -108,12 +129,14 @@ export function WebPanelFrame(props: {
 
     const stopResized = bridge.onResized((event) => {
       const active = currentMount
+
       if (!active || event.mountID !== active.mountID) return
       setPanelHeight(Math.max(0, Math.min(10_000, event.height)))
     })
 
     const stopProposal = bridge.onProposalPending((proposal) => {
       const active = currentMount
+
       if (!active || proposal.mountID !== active.mountID || proposal.epoch !== active.epoch) return
       setProposals((prev) => [...prev.filter((item) => item.proposalID !== proposal.proposalID), proposal])
     })
@@ -133,9 +156,11 @@ export function WebPanelFrame(props: {
     void reloadNonce()
     const nextTarget = target()
     const isVisible = props.visible()
+
     if (!bridge || !nextTarget) {
       if (currentMount) doUnmount(currentMount)
       lastTarget = nextTarget
+
       return
     }
 
@@ -149,16 +174,19 @@ export function WebPanelFrame(props: {
         .then((created) => {
           if (disposed || gen !== mountGen) {
             void bridge.unmount(created.mountID).catch(() => undefined)
+
             return
           }
+
           currentMount = created
           handedOffEpoch = undefined
           setMount(created)
         })
-        .catch((error: unknown) => {
+        .catch((cause: unknown) => {
           if (disposed || gen !== mountGen) return
-          setInvalidatedReason(error instanceof Error ? error.message : "unavailable")
+          setInvalidatedReason(cause instanceof Error ? cause.message : "unavailable")
         })
+
       return
     }
 
@@ -173,6 +201,7 @@ export function WebPanelFrame(props: {
           }
         })
         .catch(() => undefined)
+
       return
     }
 
@@ -182,17 +211,21 @@ export function WebPanelFrame(props: {
         .setHidden(active.mountID, false)
         .then((shown) => {
           if (disposed || currentMount?.mountID !== active.mountID) return
+
           if (!shown) {
             currentMount = undefined
             setMount(undefined)
             setReloadNonce((n) => n + 1)
+
             return
           }
+
           currentMount = shown
           handedOffEpoch = undefined
           setMount(shown)
         })
         .catch(() => undefined)
+
       return
     }
 
@@ -204,12 +237,15 @@ export function WebPanelFrame(props: {
         .updateTarget(active.mountID, nextTarget)
         .then((updated) => {
           if (disposed || currentMount?.mountID !== active.mountID) return
+
           if (!updated) {
             currentMount = undefined
             setMount(undefined)
             setInvalidatedReason("target_changed")
+
             return
           }
+
           currentMount = updated
           handedOffEpoch = undefined
           setMount(updated)
@@ -220,6 +256,7 @@ export function WebPanelFrame(props: {
 
   const handleLoad = () => {
     const active = currentMount
+
     if (!bridge || !active || !active.entryUrl) return
     void bridge
       .handoffPort(active.mountID, active.epoch)
@@ -243,6 +280,7 @@ export function WebPanelFrame(props: {
 
   const handleError = () => {
     const active = currentMount
+
     if (!bridge || !active) return
     void bridge
       .reportMountFailure({

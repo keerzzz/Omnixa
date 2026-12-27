@@ -17,6 +17,15 @@ if [[ ! -x "$candidate/ai.omnixa.desktop.dev" || ! -s "$candidate/resources/app.
   echo 'Expected the packaged dev-channel Linux candidate and bundled CLI' >&2
   exit 65
 fi
+pilot_mode=${OMNIXA_WEBPANEL_PILOT:-0}
+if [[ "$pilot_mode" != "0" && "$pilot_mode" != "1" ]]; then
+  echo 'OMNIXA_WEBPANEL_PILOT must be 0 or 1' >&2
+  exit 64
+fi
+if [[ "$pilot_mode" == "1" || -v OMNIXA_PACKAGE_PILOT ]]; then
+  echo 'The package pilot requires the bwrap wrapper; the direct fallback is not pilot evidence' >&2
+  exit 69
+fi
 mkdir -- "$2"
 results=$(realpath "$2")
 if [[ "${OMNIXA_ELECTRON_ALLOW_UNSANDBOXED_DEV:-}" == "1" ]]; then
@@ -56,6 +65,7 @@ cat > "$results/host-environment.json" <<EOF
     "available": false,
     "note": "bwrap user namespaces were unavailable on this host (AppArmor restriction); this run used the direct fallback with isolated HOME/XDG/userData, not bwrap."
   },
+  "pilot": { "requested": false, "fixtureDigest": "" },
   "osSandbox": {
     "enabled": $os_sandbox_enabled,
     "note": "Electron OS sandbox depends on chrome-sandbox; --no-sandbox is only passed when OMNIXA_ELECTRON_ALLOW_UNSANDBOXED_DEV=1 is set explicitly."
@@ -65,6 +75,7 @@ EOF
 
 set +e
 env -u ELECTRON_RUN_AS_NODE -u LANGUAGE \
+  -u OMNIXA_WEBPANEL_PILOT -u OMNIXA_PACKAGE_PILOT_SHA256 -u OMNIXA_PACKAGE_COMPOSER_SHA256 \
   HOME="$profile/home" \
   XDG_RUNTIME_DIR="$profile/runtime" \
   XDG_CONFIG_HOME="$profile/config" \

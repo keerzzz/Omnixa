@@ -61,6 +61,15 @@ const APP_IDS = {
 } as const
 
 const getBase = (appId: string): Configuration => ({
+  // Only builds with an explicit Linux management identity use this startup contract.
+  electronFuses: process.env.OMNIXA_MANAGEMENT_BUILD_CONFIG
+    ? {
+        runAsNode: false,
+        enableNodeOptionsEnvironmentVariable: false,
+        enableNodeCliInspectArguments: false,
+        onlyLoadAppFromAsar: true,
+      }
+    : undefined,
   artifactName: "omnixa-desktop-${os}-${arch}.${ext}",
   directories: {
     output: "dist",

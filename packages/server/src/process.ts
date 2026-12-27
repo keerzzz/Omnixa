@@ -2,6 +2,7 @@ export * as ServerProcess from "./process"
 
 import { NodeHttpServer } from "@effect/platform-node"
 import { Bus } from "@omnixa/core/bus"
+import { Database } from "@omnixa/core/database/database"
 import { SessionRestart } from "@omnixa/core/session/execution/restart"
 import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
 import { InstallationEvent } from "@omnixa/schema/installation-event"
@@ -13,8 +14,13 @@ import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
+import type { ManagementLeaseOptions } from "./management-lease"
+import { createPackageControl } from "./package-control"
 import type { PackageAuthority } from "./package-grant"
 import type { ManagementRead } from "./management-read"
+import type { ManagementExecution } from "./management-execution"
+import { PackageRecovery } from "@omnixa/core/plugin/package-recovery"
+import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
 import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
@@ -25,6 +31,10 @@ import { Status } from "./service-status"
 import type { ServerOptions } from "./options"
 
 export interface Lifecycle<E = never, R = never> {
+  readonly packageControl?: {
+    readonly instance: string
+    readonly ready: (control: NonNullable<ManagementLeaseOptions["control"]>) => void
+  }
   readonly onListen: (
     address: NetAddress.SocketAddress,
     shutdown: Effect.Effect<void>,
@@ -54,6 +64,8 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   remoteURLs?: () => ReadonlyArray<string>,
   packages?: PackageAuthority["Service"],
   management?: ManagementRead["Service"],
+  recovery?: PackageRecovery.Input,
+  execution?: ManagementExecution["Service"],
 ) {
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
@@ -89,6 +101,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       Effect.uninterruptible,
     )
 
+  let recoveryReport: PackageRecovery.Report | undefined
   const parentScope = yield* Scope.Scope
   const applicationScope = yield* Scope.fork(parentScope)
   yield* Effect.addFinalizer(() =>
@@ -109,6 +122,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
         [],
         packages,
         management,
+        execution,
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )
@@ -124,6 +138,29 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
         Effect.provideService(Scope.Scope, applicationScope),
       )
     }
+    if (recovery) {
+      // Recovery failures are sanitized and never prevent ordinary service startup.
+      recoveryReport = yield* PackageRecovery.recover(recovery).pipe(
+        Effect.tap((report) => Effect.logInfo("package recovery completed", { targets: report.targets.length })),
+        Effect.catchCause(() =>
+          Effect.logWarning("package recovery failed; ordinary service continues", {
+            reason: "recovery_failed",
+          }).pipe(Effect.as(undefined)),
+        ),
+        Effect.provideService(LocationServiceMap.Service, Context.get(context, LocationServiceMap.Service)),
+      )
+    }
+    if (lifecycle?.packageControl && recovery && packages?.lifecycle) {
+      lifecycle.packageControl.ready(
+        createPackageControl({
+          instance: lifecycle.packageControl.instance,
+          database: recovery.database,
+          storage: Context.get(context, Database.Service),
+          grant: packages.lifecycle,
+          locations: Context.get(context, LocationServiceMap.Service),
+        }),
+      )
+    }
     yield* Ref.set(application, Option.some(Context.get(context, HttpRouter.HttpRouter).asHttpEffect()))
     yield* status.ready
     const bus = Context.get(context, Bus.Service)
@@ -133,6 +170,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       updateAvailable: (version: string) =>
         bus.publish(InstallationEvent.UpdateAvailable, { version }).pipe(Effect.asVoid),
       updated: (version: string) => bus.publish(InstallationEvent.Updated, { version }).pipe(Effect.asVoid),
+      ...(recoveryReport ? { recovery: recoveryReport } : {}),
     }
   }).pipe(
     Effect.catchCause((cause) => {

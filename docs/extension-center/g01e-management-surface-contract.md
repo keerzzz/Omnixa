@@ -431,9 +431,9 @@ location.directory   = target.locationDirectory
 
 ### 10.3 当前阻断与缺口
 
-- **普通 `serve --service` 生产路径**：尚未创建持久化 `PackageStore` 与 `ManagementRead` 授权，非 pilot sidecar 目标的管理读取授权不可用，管理入口按 `management_read_unavailable` 关闭；该路径需后续批准并实现。
+- **普通 `serve --service` 生产路径**：按渠道持久化 `PackageStore`，并创建管理租约及 lease-bound 的 `ManagementRead` 与独立执行授权；Desktop 只有通过构建内嵌信任根、打包产物身份、活连接与租约核验才能取得这些授权，已批准、已启用的记录本身不授权执行。没有内嵌信任的构建不签发管理读取授权，管理入口按 `management_read_unavailable` 关闭。S4-2/S4-3 已在隔离 dev 构建与第一方 `closure.ronly` 夹具上验证登记、安装、启用、停用、撤回、卸载、重装、A/B 更新恢复、双目标、冷重启与管理页只读（`docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/`）；模型池与第三方后台未取得正式验收。重启激活的离线对照另见 S4-1a（`docs/review/evidence/stage4-sandbox/s4-1a-r1/`）。
 - **具名 workspace**：首批保持关闭（`workspace_not_supported`），权威只读查询尚未支持 `target.locationWorkspaceID`。
-- **真实打包管理页正向**：Linux 打包应用已验证普通服务无权限时拒绝打开，尚无获准提供管理 RPC 的实际后端样本。真实应用中授权、读写与撤回的完整正向流程仍待验证；本机 direct runner 不提供 OS 沙箱证据。
+- **真实打包管理页**：v17 在受控 Linux VM 中用获准的 `closure.backend` 测试包完成一次 pilot 安装、启用、管理页授权和读写（Desktop/Server 两端包元数据、选择和待定记录的查询结果一致；管理页 `content_digest`、`management.rpc` 授权与 activation revision 1→2 已核对）。s43 在隔离 dev 构建上用第一方 `closure.ronly` 夹具在普通 `serve --service` 上验证管理页只读与写方法拒绝、撤回、卸载、重装、双目标与冷重启恢复；模型池、第三方后台和具名 workspace 未取得正式验收。
 - **语言复核**：新增 `zh`/`zht` 管理面文案未经独立语言/术语复核。
 
 ### 10.4 验证范围
@@ -441,4 +441,4 @@ location.directory   = target.locationDirectory
 - 真实 CLI 的 `serve --stdio` 测试检查 fd3 同实例、独立读写密钥与目录约束。Server 测试验证交叉授权拒绝以及注册失效后的实时快照。
 - 开发态和合成打包态 Electron 通过真实 Desktop Service、MessagePort、生成客户端、HTTP Server 和 Core 调用测试专用后端，覆盖管理读写、未授权方法、同版重启、旧页失效、旧资源 404 与重新打开无重放。后端摘要仅在测试夹具内准入。
 - App 的 `extension-host.spec.ts` 在浏览器中覆盖目标变化、迟到响应、端口失败和重试、两个管理页并存与清理，使用模拟 IPC。
-- 实际打包应用的无授权路径及其证据边界见 [G01-c 审计 §4](./g01c-threat-model-and-audit.md#4-证据边界)。
+- 实际打包应用的 pilot 与普通模式对照及其证据边界见 [G01-c 审计 §4](./g01c-threat-model-and-audit.md#4-证据边界)。

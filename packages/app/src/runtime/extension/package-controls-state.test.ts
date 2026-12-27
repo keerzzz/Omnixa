@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { AbsolutePath } from "@omnixa/schema/schema"
+import type { GuiExtension } from "@omnixa/schema/gui-extension"
 import type { LocalPackage } from "@omnixa/schema/local-package"
 import { Project } from "@omnixa/schema/project"
 import enDict from "@/runtime/i18n/en"
 import zhDict from "@/runtime/i18n/zh"
 import { dict as zhtDict } from "@/runtime/i18n/zht"
-import { applyRevocationToStatus, resolvePendingControls } from "./package-controls-state"
+import { applyRevocationToStatus, packageInstallAction, resolvePendingControls } from "./package-controls-state"
 
 const location = {
   directory: AbsolutePath.make("/proj/a"),
@@ -53,6 +54,7 @@ describe("resolvePendingControls", () => {
       phase: "window",
       error: "renderer_mount_failed",
     }
+
     const desktop: LocalPackage.Selection = { selected: releaseB, enabled: true, recovery: releaseA }
     const controls = resolvePendingControls(item, desktop, [releaseA.digest, releaseB.digest])
     expect(controls.canResume).toBe(true)
@@ -78,12 +80,18 @@ describe("resolvePendingControls", () => {
       phase: "backend",
       error: "backend_inactive",
     }
+
     const desktop: LocalPackage.Selection = { selected: releaseB, enabled: true, recovery: releaseA }
     const controls = resolvePendingControls(item, desktop, [releaseB.digest])
     expect(controls.canResume).toBe(true)
     expect(controls.restoreRelease).toBeUndefined()
     expect(controls.restoreBlockedRelease).toEqual(releaseA)
     expect(controls.disableRelease).toEqual(releaseB)
+
+    const native = resolvePendingControls(item, desktop, [], undefined, true)
+    expect(native.needsApproval).toBe(true)
+    expect(native.canResume).toBe(true)
+    expect(native.restoreRelease).toEqual(releaseA)
     expect(controls.waitingForWindow).toBe(false)
     expect(controls.error).toBe("backend_inactive")
   })
@@ -103,6 +111,7 @@ describe("resolvePendingControls", () => {
       phase: "backend",
       error: "backend_inactive",
     }
+
     const desktop: LocalPackage.Selection = { selected: releaseA, enabled: true, recovery: releaseB }
 
     const approvedControls = resolvePendingControls(item, desktop, [releaseA.digest])
@@ -134,6 +143,7 @@ describe("resolvePendingControls", () => {
       phase: "window",
       error: "window_version_conflict:1.0.0:2.0.0",
     }
+
     const desktop: LocalPackage.Selection = { selected: releaseB, enabled: true }
     const controls = resolvePendingControls(conflictItem, desktop, [releaseB.digest])
     expect(controls.canResume).toBe(true)
@@ -154,11 +164,13 @@ describe("resolvePendingControls", () => {
         },
       ],
     )
+
     expect(liveOverride.windowConflict).toEqual({ currentVersion: "1.1.0", targetVersion: "2.0.0" })
 
     const otherControls = resolvePendingControls({ ...conflictItem, error: "renderer_mount_failed" }, desktop, [
       releaseB.digest,
     ])
+
     expect(otherControls.windowConflict).toBeUndefined()
   })
 })
@@ -204,5 +216,102 @@ describe("P1-C window version conflict i18n copy", () => {
       expect(dict["settings.extensionCenter.windowVersionConflictKept"]).toContain("{{current}}")
       expect(dict["settings.extensionCenter.switchWindowVersion"].length).toBeGreaterThan(0)
     }
+  })
+})
+
+describe("native installation request eligibility", () => {
+  const preview = {
+    manifest: {
+      schema: "omnixa.local-package/1",
+      id: "acme.pool",
+      name: "Pool",
+      version: "1",
+      hostVersion: "0.0.30",
+      capabilities: ["server.rpc"],
+      assets: [],
+      server: { id: "acme.pool.server", entry: "server.cjs", imports: ["@omnixa/plugin"] },
+    },
+    contentDigest: "d".repeat(64),
+    issues: ["executable"],
+    files: [],
+  } satisfies GuiExtension.Preview
+
+  test("refuses same-version replacements in either inventory, including staged and recovery releases", () => {
+    const known = { ...releaseA, id: preview.manifest.id, version: preview.manifest.version }
+    const other = { ...known, version: "2" }
+    const selected = { selected: other, enabled: true }
+
+    for (const row of [
+      { ...selected, selected: known },
+      { ...selected, candidate: known },
+      { ...selected, recovery: known },
+    ]) {
+      for (const status of [
+        { desktop: [row], packages: [] },
+        { desktop: [], packages: [row] },
+      ]) {
+        expect(packageInstallAction(preview, [], true, status)).toBe("conflict")
+        expect(packageInstallAction(preview, [preview.contentDigest], true, status)).toBe("conflict")
+        expect(packageInstallAction({ ...preview, contentDigest: known.digest }, [], true, status)).toBe("approve")
+      }
+    }
+
+    expect(packageInstallAction(preview, [], true, { desktop: [selected], packages: [] })).toBe("approve")
+  })
+
+  test.each([
+    {
+      name: "ordinary unapproved server-only package can request native approval",
+      lifecycle: true,
+      approved: [],
+      expected: "approve",
+    },
+    {
+      name: "ordinary approved digest can install after fresh confirmation",
+      lifecycle: true,
+      approved: [preview.contentDigest],
+      expected: "install",
+    },
+    {
+      name: "old host still requires a previously approved digest",
+      lifecycle: false,
+      approved: [],
+      expected: undefined,
+    },
+    {
+      name: "pilot approved digest behavior remains",
+      lifecycle: false,
+      approved: [preview.contentDigest],
+      expected: "install",
+    },
+  ])("$name", ({ lifecycle, approved, expected }) => {
+    expect(packageInstallAction(preview, approved, lifecycle)).toBe(expected)
+  })
+  test("ordinary native approval never opens legacy renderer or third-party main execution", () => {
+    for (const manifest of [
+      { ...preview.manifest, renderer: "renderer.cjs", imports: { renderer: ["@omnixa/gui-extensions/sdk"] } },
+      { ...preview.manifest, main: "main.cjs" },
+    ])
+      expect(packageInstallAction({ ...preview, manifest }, [preview.contentDigest], true)).toBeUndefined()
+
+    for (const changed of [
+      { ...preview, installedVersion: "1" },
+      { ...preview, issues: ["executable", "hostMismatch"] as const },
+      { ...preview, issues: undefined },
+    ])
+      expect(packageInstallAction(changed, [], true)).toBeUndefined()
+  })
+  test("pure documents remain installable without an execution approval", () => {
+    const manifest: GuiExtension.LocalPackage = {
+      schema: "omnixa.local-package/1",
+      id: "acme.notes",
+      name: "Notes",
+      version: "1",
+      hostVersion: "0.0.30",
+      capabilities: ["asset.skill"],
+      assets: [{ kind: "skill", path: "skills/notes/SKILL.md" }],
+    }
+
+    expect(packageInstallAction({ ...preview, manifest, issues: [] }, [], true)).toBe("install")
   })
 })

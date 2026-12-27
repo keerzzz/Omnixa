@@ -2,6 +2,7 @@ export * as ServerProcess from "./server-process"
 
 import { NodeServices } from "@effect/platform-node"
 import { Service } from "@omnixa/client/effect/service"
+import type { ManagementLeaseOptions, ManagementLeaseSource } from "@omnixa/server/management-lease"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Flock } from "@omnixa/util/flock"
 import { Global } from "@omnixa/util/global"
@@ -9,7 +10,7 @@ import { OMNIXA_ARTIFACT, OMNIXA_CHANNEL, OMNIXA_VERSION } from "./version"
 import { AppProcess } from "@omnixa/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
 import path from "node:path"
-import { Effect, FileSystem, Option, Redacted, Schema } from "effect"
+import { Effect, FileSystem, Option, Redacted, Result, Schema } from "effect"
 import { PersistentPty } from "@omnixa/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -20,6 +21,7 @@ import { ServiceRegistration } from "./services/service-registration"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
 import { databasePath } from "./database-path"
+import { admitPackagedDesktop, managementBuildTrust } from "./management-identity"
 
 export type Mode = "default" | "service" | "stdio"
 
@@ -153,7 +155,73 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               }),
           )
         : undefined
+      // The ordinary service owns its channel package database. Failure to open it degrades package
+      // management only; the service still starts and never falls back to an in-memory or global allowlist.
+      const packageDatabase =
+        options.mode === "service" && pilot === undefined
+          ? yield* Effect.acquireRelease(
+              Effect.tryPromise(async () => {
+                const { PackageDatabase } = await import("@omnixa/plugin/package-database")
+                return PackageDatabase.open({ data: global.data, channel: OMNIXA_CHANNEL, version: OMNIXA_VERSION })
+              }).pipe(
+                Effect.catch(() =>
+                  Effect.logWarning("package database unavailable; package management is disabled").pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
+              ),
+              (database) => Effect.sync(() => database?.close()),
+            )
+          : undefined
       const instanceID = randomUUID()
+      // Recovery runs before a Desktop connects. Only a local service built with its own sealed host
+      // can recover approved isolated packages. The method policy controls RPC, not package admission.
+      const isolatedPolicy = managementBuildTrust?.isolated
+      const address = NetAddress.ipFromString(hostname)
+      const isolation =
+        packageDatabase &&
+        isolatedPolicy &&
+        config.remote === undefined &&
+        Result.isSuccess(address) &&
+        NetAddress.isLoopback(address.success)
+          ? yield* Effect.acquireRelease(
+              Effect.promise(async () => {
+                const { isolatedHost } = await import("./isolated-host")
+                return isolatedHost(global.cache, isolatedPolicy)
+              }),
+              (host) => Effect.promise(() => host?.close() ?? Promise.resolve()),
+            )
+          : undefined
+      // Ordinary services always carry an execution authority (closed unless a lease is active), so a
+      // managed management RPC can never fall back to guard-only dispatch. The pilot keeps its own path.
+      const management = pilot
+        ? undefined
+        : yield* Effect.promise(async () => {
+            const { grantManagementExecution } = await import("@omnixa/server/management-execution")
+            const { grantLeaseManagementRead } = await import("@omnixa/server/management-read")
+            const { grantLeasePackages } = await import("@omnixa/server/package-grant")
+            const leaseRef: { current?: ManagementLeaseSource; control?: ManagementLeaseOptions["control"] } = {}
+            const snapshot = () => leaseRef.current?.snapshot()
+            return {
+              leaseRef,
+              grant: packageDatabase
+                ? grantLeasePackages({ snapshot, database: packageDatabase, instance: instanceID, isolation })
+                : undefined,
+              read: packageDatabase
+                ? grantLeaseManagementRead({
+                    snapshot,
+                    database: packageDatabase,
+                    store: packageDatabase.store,
+                    databaseOwned: () => packageDatabase.owns(),
+                  })
+                : undefined,
+              execution: grantManagementExecution({
+                source: snapshot,
+                policy: isolation?.policy.packages ?? [],
+                database: packageDatabase,
+              }),
+            }
+          })
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
       const launchAt = (candidatePort: number | undefined) =>
@@ -198,6 +266,16 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           serviceOptions === undefined
             ? undefined
             : {
+                ...(management?.grant
+                  ? {
+                      packageControl: {
+                        instance: instanceID,
+                        ready: (control: NonNullable<ManagementLeaseOptions["control"]>) => {
+                          management.leaseRef.control = control
+                        },
+                      },
+                    }
+                  : {}),
                 onListen: (address, shutdown) =>
                   Effect.gen(function* () {
                     if (!config.password) yield* ServiceConfig.password(password)
@@ -208,14 +286,62 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                       file: serviceOptions.file,
                       shutdown,
                     })
+                    // Start the private lease socket only for an ordinary loopback-only service that owns its
+                    // package database. Any failure closes management without affecting the ordinary service.
+                    if (
+                      management !== undefined &&
+                      packageDatabase !== undefined &&
+                      config.remote === undefined &&
+                      NetAddress.isInetAddress(address) &&
+                      NetAddress.isLoopback(address.address) &&
+                      packageDatabase.owns() &&
+                      packageDatabase.lockHeld()
+                    ) {
+                      const { createManagementLease } = yield* Effect.promise(
+                        () => import("@omnixa/server/management-lease"),
+                      )
+                      // Socket callbacks run outside the CLI fiber. Keep diagnostics on the configured service logger.
+                      const runFork = Effect.runForkWith(yield* Effect.context())
+                      management.leaseRef.current = createManagementLease({
+                        registrationFile: serviceOptions.file,
+                        password,
+                        instance: instanceID,
+                        version: OMNIXA_VERSION,
+                        serverURL: HttpServer.formatAddress(address),
+                        database: packageDatabase,
+                        control: (command, assertCurrent, retire) => {
+                          const control = management.leaseRef.control
+                          if (!control) return Promise.reject(new Error("notReady"))
+                          return control(command, assertCurrent, retire)
+                        },
+                        admitDesktop: (peer) =>
+                          admitPackagedDesktop(peer, (reason) => {
+                            runFork(
+                              Effect.logWarning("management build rejected").pipe(Effect.annotateLogs({ reason })),
+                            )
+                            return false
+                          }),
+                        log: (message, data) =>
+                          void runFork(Effect.logInfo(message).pipe(Effect.annotateLogs(data ?? {}))),
+                      })
+                    }
                     yield* releaseStartupLease
-                    return cleanup
+                    return Effect.sync(() => {
+                      management?.leaseRef.current?.stop()
+                      management?.grant?.revoke()
+                      if (management !== undefined) {
+                        management.leaseRef.current = undefined
+                        management.leaseRef.control = undefined
+                      }
+                    }).pipe(Effect.andThen(cleanup))
                   }),
               },
           transform,
           () => remote.urls,
-          packages?.grant,
-          packages?.management,
+          packages?.grant ?? management?.grant,
+          pilot ? packages?.management : management?.read,
+          packageDatabase ? { database: packageDatabase, isolation } : undefined,
+          pilot === undefined ? management?.execution : undefined,
         )
       const launchImplicitService = Effect.gen(function* () {
         const base = preferredPort ?? ServiceConfig.defaultPort()

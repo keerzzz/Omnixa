@@ -73,6 +73,7 @@ import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
 import { PackageAuthority } from "./package-grant"
 import { ManagementRead } from "./management-read"
+import { ManagementExecution } from "./management-execution"
 import { ServerInfo } from "./server-info"
 import type { ServerOptions } from "./options"
 
@@ -131,6 +132,7 @@ export function createRoutes(
   overrides: LayerNode.Replacements = [],
   packages?: PackageAuthority["Service"],
   management?: ManagementRead["Service"],
+  execution?: ManagementExecution["Service"],
 ) {
   return makeRoutes(
     options.password
@@ -142,6 +144,7 @@ export function createRoutes(
     undefined,
     packages,
     management,
+    execution,
   )
 }
 
@@ -166,6 +169,7 @@ function makeRoutes<AuthError, AuthServices>(
   instances?: InstanceNode,
   packages?: PackageAuthority["Service"],
   management?: ManagementRead["Service"],
+  execution?: ManagementExecution["Service"],
 ) {
   const adoptionSecret = randomBytes(32).toString("base64url")
   const standard: LayerNode.Replacements = [
@@ -241,6 +245,7 @@ function makeRoutes<AuthError, AuthServices>(
             Layer.provide(Layer.succeed(AdoptionGrant.Secret, adoptionSecret)),
             Layer.provide(Layer.succeed(PackageAuthority, packages)),
             Layer.provide(Layer.succeed(ManagementRead, management)),
+            Layer.provide(Layer.succeed(ManagementExecution, execution)),
           ),
         ),
         Layer.provide(formLocationLayer),

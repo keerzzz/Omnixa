@@ -16,8 +16,11 @@ import path from "node:path"
 import { Schema } from "effect"
 
 const require = createRequire(import.meta.url)
+
 const desktopDir = path.resolve(import.meta.dir, "..")
+
 const electronDist = path.dirname(String(require("electron")))
+
 const fixtureEntry = path.join(desktopDir, "src/main/extension/web-panel-isolation.electron.ts")
 
 const EvidenceSchema = Schema.Struct({
@@ -112,6 +115,7 @@ const EvidenceSchema = Schema.Struct({
     coexistMountStillLive: Schema.Boolean,
   }),
 })
+
 function decodeEvidence(data: string) {
   const evidence = Schema.decodeUnknownSync(Schema.fromJsonString(EvidenceSchema))(data)
   expect(evidence.management).toEqual({
@@ -126,6 +130,7 @@ function decodeEvidence(data: string) {
     disabled: 404,
     newGeneration: true,
   })
+
   return evidence
 }
 
@@ -135,17 +140,22 @@ function buildElectronLayout(root: string, fixtureScript: string, packaged: bool
   const binary = path.join(root, binaryName)
   cpSync(path.join(electronDist, "electron"), binary)
   chmodSync(binary, 0o755)
+
   for (const entry of readdirSync(electronDist)) {
     // Write the fixture only under the temporary root, never through a symlink into node_modules.
     if (entry === "electron" || entry === "resources") continue
     symlinkSync(path.join(electronDist, entry), path.join(root, entry))
   }
+
   const resources = path.join(root, "resources")
   mkdirSync(resources)
+
   if (!packaged) {
     cpSync(path.join(electronDist, "resources", "default_app.asar"), path.join(resources, "default_app.asar"))
+
     return binary
   }
+
   const appDir = path.join(resources, "app")
   mkdirSync(appDir)
   cpSync(fixtureScript, path.join(appDir, "fixture.mjs"))
@@ -153,6 +163,7 @@ function buildElectronLayout(root: string, fixtureScript: string, packaged: bool
     path.join(appDir, "package.json"),
     JSON.stringify({ name: "omnixa-packaged-fixture", version: "0.0.0", type: "module", main: "fixture.mjs" }),
   )
+
   return binary
 }
 
@@ -162,6 +173,7 @@ export async function verifyIsolation(packaged: boolean) {
 
   const buildDir = mkdtempSync(path.join(os.tmpdir(), "omnixa-g01d-packaged-"))
   const xdgDir = path.join(buildDir, "xdg")
+
   try {
     const built = await Bun.build({
       entrypoints: [fixtureEntry],
@@ -171,6 +183,7 @@ export async function verifyIsolation(packaged: boolean) {
       naming: "fixture.mjs",
       external: ["electron"],
     })
+
     expect(built.success, built.logs.map((log) => log.message).join("\n")).toBe(true)
     const builtScript = path.join(buildDir, "fixture.mjs")
 
@@ -179,15 +192,17 @@ export async function verifyIsolation(packaged: boolean) {
     const packagedBinary = buildElectronLayout(packagedRoot, builtScript, packaged)
 
     const allowUnsandboxedDev = process.env.OMNIXA_ELECTRON_ALLOW_UNSANDBOXED_DEV === "1"
+
     const electronArgs = [
       ...(allowUnsandboxedDev ? ["--no-sandbox"] : []),
       "--disable-gpu",
       ...(packaged ? [] : [builtScript]),
     ]
+
     const needsXvfb = process.platform === "linux" && !process.env.DISPLAY && Bun.which("xvfb-run") !== null
     const cmd = needsXvfb ? ["xvfb-run", "-a", packagedBinary, ...electronArgs] : [packagedBinary, ...electronArgs]
 
-    const env: Record<string, string | undefined> = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       FIXTURE_BUN: process.execPath,
       HOME: xdgDir,
@@ -195,13 +210,16 @@ export async function verifyIsolation(packaged: boolean) {
       XDG_CACHE_HOME: path.join(xdgDir, "cache"),
       XDG_DATA_HOME: path.join(xdgDir, "data"),
     }
+
     delete env.ELECTRON_RUN_AS_NODE
+
     const proc = Bun.spawn(cmd, {
       cwd: desktopDir,
       env,
       stdout: "pipe",
       stderr: "pipe",
     })
+
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
@@ -216,6 +234,7 @@ export async function verifyIsolation(packaged: boolean) {
     const marker = "ELECTRON_ISOLATION_EVIDENCE="
     const line = stdout.split("\n").find((entry) => entry.startsWith(marker))
     expect(line, `Missing evidence marker in stdout:\n${stdout}`).toBeDefined()
+
     if (!line) throw new Error("Missing evidence marker")
 
     const evidence = decodeEvidence(line.slice(marker.length))

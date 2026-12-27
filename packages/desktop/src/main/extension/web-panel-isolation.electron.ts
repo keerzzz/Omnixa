@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { Readable } from "node:stream"
@@ -22,10 +23,12 @@ import { createWebPanelRegistry } from "./web-panel-protocol"
 dialog.showErrorBox = (title, content) => {
   console.error("[electron dialog.showErrorBox]", title, content)
 }
+
 process.on("uncaughtException", (error) => {
   console.error("[electron uncaughtException]", error)
   process.exit(1)
 })
+
 process.on("unhandledRejection", (error) => {
   console.error("[electron unhandledRejection]", error)
   process.exit(1)
@@ -50,15 +53,18 @@ const PNG_1X1 = Buffer.from(
 )
 
 const INTER_FONT_PATH = path.resolve(process.cwd(), "../ui/src/assets/fonts/Inter.ttf")
+
 if (!fs.existsSync(INTER_FONT_PATH)) {
   throw new Error(`Expected valid repository font fixture at ${INTER_FONT_PATH}`)
 }
+
 const VALID_FONT_BYTES = fs.readFileSync(INTER_FONT_PATH)
 
 async function packZip(files: Record<string, string | Uint8Array>) {
   const writer = new ZipWriter(new Uint8ArrayWriter())
+
   for (const [name, content] of Object.entries(files)) {
-    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content
+    const bytes = Predicate.isString(content) ? new TextEncoder().encode(content) : content
     await writer.add(
       name,
       new ReadableStream<Uint8Array>({
@@ -69,6 +75,7 @@ async function packZip(files: Record<string, string | Uint8Array>) {
       }),
     )
   }
+
   return writer.close()
 }
 
@@ -100,8 +107,10 @@ function makePanelFiles(id: string, probeOrigin: string, otherNoncePlaceholder: 
   font-family: "PanelTestFont", sans-serif;
 }
 `
+
   const classicJs = `window.__classicLoaded = true;`
   const modJs = `window.__moduleLoaded = true;`
+
   const probeJs = `
 (async () => {
   const probeScript = document.currentScript || document.querySelector("script[data-probe]")
@@ -365,17 +374,21 @@ function makeSimpleStoragePanelFiles(id: string) {
 
 async function waitUntil(label: string, predicate: () => Promise<boolean> | boolean, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs
+
   while (Date.now() < deadline) {
     const remaining = Math.max(1, deadline - Date.now())
+
     const matched = await Promise.race([
       Promise.resolve()
         .then(() => predicate())
         .catch(() => false),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), remaining)),
     ])
+
     if (matched) return
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
+
   throw new Error(`Timed out waiting for condition: ${label}`)
 }
 
@@ -451,6 +464,7 @@ const managementHost = `<!doctype html><body><script>
 async function managementJourney(preload: string, probeOrigin: string) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omnixa-g01e-")))
   const directory = path.join(root, "project")
+
   const child = spawn(process.env.FIXTURE_BUN!, [path.resolve("../server/test/fixture/web-panel-management.ts")], {
     cwd: root,
     env: {
@@ -467,16 +481,21 @@ async function managementJourney(preload: string, probeOrigin: string) {
     stdio: ["pipe", "ignore", "inherit", "pipe"],
     timeout: 25_000,
   })
+
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()))
   const { db, close } = openDatabase(":memory:")
+
   const win = new BrowserWindow({
     show: false,
     webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
+
   let channel: ReturnType<typeof openPackageChannel> | undefined
   let service: ReturnType<typeof createWebPanelService> | undefined
+
   try {
     const pipe = child.stdio[3]
+
     if (!(pipe instanceof Readable)) throw new Error("No fixture pipe")
     const handoff: unknown = JSON.parse(await text(pipe))
     const archive = fs.readFileSync(path.join(root, "backend.zip"))
@@ -484,29 +503,35 @@ async function managementJourney(preload: string, probeOrigin: string) {
     const backend = openPackageChannel(handoff, [directory], fetch, digest)
     channel = backend
     const connection = backend.connection()
+
     if (!connection) throw new Error("Missing test grant")
     SidecarCredentials.set(backend.sidecar)
     const base = { directory, instance: connection.instance }
+
     const apply = async (action: "install" | "enable" | "disable") => {
       const view = await backend.request(base)
-      return backend.request({
-        ...base,
-        command: {
-          action,
-          operation: randomUUID(),
-          confirmed: Date.now(),
-          window: win.id,
-          port: 1,
-          before: view.packages[0] ?? null,
-          location: view.location,
-          id: "acme.backend",
-          version: "1",
-          digest,
-        },
-        ...(action === "install" ? { source: archive.toString("base64") } : {}),
-      })
+
+      const command = {
+        action,
+        operation: randomUUID(),
+        confirmed: Date.now(),
+        window: win.id,
+        port: 1,
+        before: view.packages[0] ?? null,
+        location: view.location,
+        id: "acme.backend",
+        version: "1",
+        digest,
+      }
+
+      const request =
+        action === "install" ? { ...base, command, source: archive.toString("base64") } : { ...base, command }
+
+      return backend.request(request)
     }
+
     const target = { serverID: "sidecar", serverAttempt: 1, locationDirectory: directory }
+
     const panels = createWebPanelService({
       db,
       packaged: app.isPackaged,
@@ -520,6 +545,7 @@ async function managementJourney(preload: string, probeOrigin: string) {
         handoffPort: (input) => handoffWebPanelPort({ ...input, win, portChannel: "fixture:panel-port" }),
       },
     })
+
     service = panels
     const extension = "acme.controls"
     const front = await panels.install(win.id, directory, await packZip(managementFiles(extension, probeOrigin)))
@@ -528,18 +554,24 @@ async function managementJourney(preload: string, probeOrigin: string) {
     const beforeEnable = await panels.managementStatus(win.id, extension, target)
     const first = await apply("enable")
     const state = first.serverPackages?.[0]
+
     if (state?.status !== "active") throw new Error("Management backend did not activate: " + state?.error)
     ipcMain.handle("fixture:handoff", (_event, payload) => panels.handoffPort(win.id, payload.mountID, payload.epoch))
+
     const open = async () => {
       const mount = await panels.mountManagement(win.id, extension, target)
       await win.webContents.executeJavaScript("window.openPanel(" + JSON.stringify(mount) + ")")
       await waitUntil("management handshake", () => win.webContents.executeJavaScript("window.ready === true"))
+
       return mount
     }
+
     session.defaultSession.protocol.handle("oc", (request) => {
       const url = new URL(request.url)
+
       if (url.href === "oc://renderer/management.html")
         return new Response(managementHost, { headers: { "Content-Type": "text/html" } })
+
       return panels.serveAsset(request, url)
     })
     await win.loadURL("oc://renderer/management.html")
@@ -557,6 +589,7 @@ async function managementJourney(preload: string, probeOrigin: string) {
     await panels.disable(extension)
     const disabled = panels.serveAsset(new Request(fresh.entryUrl), new URL(fresh.entryUrl)).status
     await apply("disable")
+
     return {
       beforeEnable: beforeEnable.available,
       handshake,
@@ -585,14 +618,17 @@ async function managementJourney(preload: string, probeOrigin: string) {
 
 async function run() {
   const probeHits: string[] = []
+
   const server = http.createServer((req, res) => {
     probeHits.push(`${req.method} ${req.url}`)
     res.writeHead(200, { "Content-Type": "text/plain" })
     res.end("ok")
   })
+
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()
-  if (!address || typeof address === "string") throw new Error("Failed to bind loopback probe server.")
+
+  if (!address || Predicate.isString(address)) throw new Error("Failed to bind loopback probe server.")
   const probeOrigin = `http://127.0.0.1:${address.port}`
 
   const preloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "omnixa-g01b-preload-"))
@@ -615,6 +651,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
   const { db, close } = openDatabase(":memory:")
 
   let activeWin: BrowserWindow | undefined
+
   try {
     const manager = createWebPanelManager(db, { confirm: () => true })
     const registry = createWebPanelRegistry(db)
@@ -625,10 +662,13 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       await packZip(makePanelFiles("acme.mainport", probeOrigin, "unused")),
       confirmTarget,
     )
+
     const mainEnabled = await manager.authorizeAndEnable("acme.mainport", mainInstalled.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (mainEnabled.status !== "ready") throw new Error("Expected acme.mainport ready")
+
     const mainMount = registry.createMount({
       extensionID: "acme.mainport",
       contentDigest: mainInstalled.contentDigest,
@@ -641,20 +681,24 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         sessionID: "sess-1",
       },
     })
+
     const mainChannel = new MessageChannelMain()
+
     const mainBridge = attachWebPanelBridge(mainChannel.port1, mainMount.mountID, mainMount.epoch, {
       registry,
       manager,
       host: { getTheme: () => "dark", getLocale: () => "en" },
     })
+
     const mainResponses = new Map<string, (frame: BridgeResponse) => void>()
+
     const isBridgeResponse = (value: unknown): value is BridgeResponse =>
-      typeof value === "object" &&
-      value !== null &&
+      Predicate.isObjectOrArray(value) &&
       "id" in value &&
-      typeof value.id === "string" &&
+      Predicate.isString(value.id) &&
       "ok" in value &&
-      typeof value.ok === "boolean"
+      Predicate.isBoolean(value.ok)
+
     mainChannel.port2.on("message", (event) => {
       if (isBridgeResponse(event.data)) {
         mainResponses.get(event.data.id)?.(event.data)
@@ -662,23 +706,27 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       }
     })
     mainChannel.port2.start()
-    const sendMain = (frame: Record<string, unknown>) =>
+
+    const sendMain = (frame: { mountID: string; epoch: number; id: string; method: string }) =>
       new Promise<BridgeResponse>((resolve) => {
-        mainResponses.set(String(frame.id), resolve)
+        mainResponses.set(frame.id, resolve)
         mainChannel.port2.postMessage(frame)
       })
+
     const mainReady = await sendMain({
       mountID: mainMount.mountID,
       epoch: mainMount.epoch,
       id: "m-ready",
       method: "host.ready",
     })
+
     const mainUnauth = await sendMain({
       mountID: mainMount.mountID,
       epoch: mainMount.epoch,
       id: "m-unauth",
       method: "session.context.read",
     })
+
     registry.revokeMount(mainMount.mountID, "test_revoke")
     const mainClosedAfterRevoke = mainBridge.closed
     mainChannel.port2.close()
@@ -693,6 +741,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         nodeIntegration: false,
       },
     })
+
     activeWin = win
     win.webContents.on("console-message", (details) => {
       if (details.level === "error") console.error("[renderer console]", details.message)
@@ -704,10 +753,13 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       await packZip(makePanelFiles("acme.panelb", probeOrigin, "nonexistent")),
       confirmTarget,
     )
+
     const enableB = await manager.authorizeAndEnable("acme.panelb", installB.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (enableB.status !== "ready") throw new Error("Expected acme.panelb ready")
+
     const mountB = registry.createMount({
       extensionID: "acme.panelb",
       contentDigest: installB.contentDigest,
@@ -725,10 +777,13 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       await packZip(makePanelFiles("acme.panela", probeOrigin, mountB.nonce)),
       confirmTarget,
     )
+
     const enableA = await manager.authorizeAndEnable("acme.panela", installA.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (enableA.status !== "ready") throw new Error("Expected acme.panela ready")
+
     const mountA = registry.createMount({
       extensionID: "acme.panela",
       contentDigest: installA.contentDigest,
@@ -751,7 +806,9 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
 
     ipcMain.handle("fixture:handoff", (_event, payload: { readonly mountID: string; readonly epoch: number }) => {
       const targetWin = windowsByMount.get(payload.mountID)
+
       if (!targetWin) return { granted: false }
+
       const res = handoffWebPanelPort({
         win: targetWin,
         registry,
@@ -764,8 +821,10 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
           host: { getTheme: () => "dark", getLocale: () => "en" },
         },
       })
+
       if (!res.granted) return { granted: false }
       bridgesByMount.set(payload.mountID, res.bridge)
+
       return { granted: true, frameToken: res.frameToken, frameTreeNodeId: res.frameTreeNodeId }
     })
 
@@ -820,15 +879,21 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
 
     session.defaultSession.protocol.handle("oc", (request) => {
       const url = new URL(request.url)
+
       if (url.host === "renderer") {
         const html = hostPages.get(url.pathname)
+
         if (html) return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })
       }
+
       if (url.host === "ext-panel") {
         const response = registry.serveAsset(request, url)
+
         if (url.pathname.endsWith("/panel.ttf") && response.status === 200) fontAssetServed200 = true
+
         return response
       }
+
       return new Response(null, { status: 404 })
     })
 
@@ -842,6 +907,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       const diag = await win.webContents.executeJavaScript(
         "({ hostPreloadPresent: window.__hostPreloadPresent, handoffResult: window.__handoffResult, snap: window.__latestPanelSnapshot })",
       )
+
       throw new Error(`${String(err)} | diag=${JSON.stringify(diag)}`)
     })
 
@@ -854,6 +920,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
     const frameA = win.webContents.mainFrame.framesInSubtree.find(
       (f) => f !== win.webContents.mainFrame && f.url.includes(mountA.nonce),
     )
+
     if (!frameA) throw new Error("Failed to locate panel A subframe in BrowserWindow.")
     await frameA.executeJavaScript(`document.getElementById("dl-link")?.click()`).catch(() => {})
     await frameA.executeJavaScript(`location.href = ${JSON.stringify(probeOrigin + "/escape")}`).catch(() => {})
@@ -891,14 +958,18 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         nodeIntegration: false,
       },
     })
+
     activeWin = winN1
     const securityN1 = wireWebPanelWindowSecurity(winN1, registry)
 
     const installN1B = await manager.install(await packZip(makeSimpleStoragePanelFiles("acme.n1b")), confirmTarget)
+
     const enableN1B = await manager.authorizeAndEnable("acme.n1b", installN1B.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (enableN1B.status !== "ready") throw new Error("Expected acme.n1b ready")
+
     const mountN1B = registry.createMount({
       extensionID: "acme.n1b",
       contentDigest: installN1B.contentDigest,
@@ -916,10 +987,13 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       await packZip(makeRedirectingPanelFiles("acme.n1a", mountN1B.entryUrl)),
       confirmTarget,
     )
+
     const enableN1A = await manager.authorizeAndEnable("acme.n1a", installN1A.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (enableN1A.status !== "ready") throw new Error("Expected acme.n1a ready")
+
     const mountN1A = registry.createMount({
       extensionID: "acme.n1a",
       contentDigest: installN1A.contentDigest,
@@ -935,10 +1009,13 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
 
     // Defense-in-depth mountC: never loaded in any iframe in winN1 -> handoffWebPanelPort must reject it.
     const installN1C = await manager.install(await packZip(makeSimpleStoragePanelFiles("acme.n1c")), confirmTarget)
+
     const enableN1C = await manager.authorizeAndEnable("acme.n1c", installN1C.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (enableN1C.status !== "ready") throw new Error("Expected acme.n1c ready")
+
     const mountN1C = registry.createMount({
       extensionID: "acme.n1c",
       contentDigest: installN1C.contentDigest,
@@ -1016,6 +1093,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       portChannel: "fixture:panel-port",
       bridgeDeps: { registry, manager, host: { getTheme: () => "dark", getLocale: () => "en" } },
     })
+
     const n1HandoffUnloadedC = handoffWebPanelPort({
       win: winN1,
       registry,
@@ -1024,6 +1102,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       portChannel: "fixture:panel-port",
       bridgeDeps: { registry, manager, host: { getTheme: () => "dark", getLocale: () => "en" } },
     })
+
     const n1Evidence = {
       navBlocked: securityN1.stats.blockedNavigations.includes(mountN1B.entryUrl),
       mountAAlive: registry.isLive(mountN1A.mountID),
@@ -1034,6 +1113,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       portForwarded: Boolean(await winN1.webContents.executeJavaScript("window.__n1PortForwarded")),
       storageAValueInDb: manager.storageGet("acme.n1a", installN1A.contentDigest, "hello") ?? null,
     }
+
     securityN1.dispose()
     winN1.destroy()
 
@@ -1048,14 +1128,18 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         nodeIntegration: false,
       },
     })
+
     activeWin = winN2
     const securityN2 = wireWebPanelWindowSecurity(winN2, registry)
 
     const installN2 = await manager.install(await packZip(makeSimpleStoragePanelFiles("acme.n2")), confirmTarget)
+
     const enableN2 = await manager.authorizeAndEnable("acme.n2", installN2.contentDigest, confirmTarget, {
       mount: () => undefined,
     })
+
     if (enableN2.status !== "ready") throw new Error("Expected acme.n2 ready")
+
     const mountN2 = registry.createMount({
       extensionID: "acme.n2",
       contentDigest: installN2.contentDigest,
@@ -1068,6 +1152,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         sessionID: "sess-1",
       },
     })
+
     windowsByMount.set(mountN2.mountID, winN2)
 
     hostPages.set(
@@ -1106,9 +1191,11 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
     await waitUntil("N2 panel initial handoff and ready", () =>
       winN2.webContents.executeJavaScript("Boolean(window.__n2Ready)"),
     )
+
     const frameN2 = winN2.webContents.mainFrame.framesInSubtree.find(
       (f) => f !== winN2.webContents.mainFrame && f.url === mountN2.entryUrl,
     )
+
     if (!frameN2) throw new Error("Failed to locate N2 panel subframe.")
     await frameN2.executeJavaScript("location.href = location.href").catch(() => {})
     await waitUntil("N2 same-entry reload blocked and bridge closed", () =>
@@ -1127,6 +1214,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       portChannel: "fixture:panel-port",
       bridgeDeps: { registry, manager, host: { getTheme: () => "dark", getLocale: () => "en" } },
     })
+
     const n2Evidence = {
       initialReady: Boolean(await winN2.webContents.executeJavaScript("window.__n2Ready")),
       reloadBlocked: securityN2.stats.blockedNavigations.includes(mountN2.entryUrl),
@@ -1150,22 +1238,26 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         sandbox: true,
       },
     })
+
     activeWin = winCoexist
     const hostExternalUrls: string[] = []
     wireNavigationPolicy(winCoexist, (url) => hostExternalUrls.push(url))
     const securityCoexist = wireWebPanelWindowSecurity(winCoexist, registry)
 
     const panelCoexistArchive = await packZip(makeSimpleStoragePanelFiles("acme.coexist"))
+
     const installedCoexist = await manager.install(panelCoexistArchive, {
       windowId: winCoexist.id,
       directory: "/synthetic/workspace",
       isValid: () => !winCoexist.isDestroyed(),
     })
+
     const enableCoexist = await manager.authorizeAndEnable("acme.coexist", installedCoexist.contentDigest, {
       windowId: winCoexist.id,
       directory: "/synthetic/workspace",
       isValid: () => !winCoexist.isDestroyed(),
     })
+
     const mountCoexist = registry.createMount({
       extensionID: "acme.coexist",
       contentDigest: installedCoexist.contentDigest,
@@ -1205,6 +1297,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
 
     let hostDownloadObserved = false
     let hostDownloadPrevented = false
+
     const onCoexistDownload = (event: Electron.Event, item: Electron.DownloadItem) => {
       if (item.getFilename() === "host.txt" || item.getURL().startsWith("data:text/plain")) {
         hostDownloadObserved = true
@@ -1212,6 +1305,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
         event.preventDefault()
       }
     }
+
     winCoexist.webContents.session.on("will-download", onCoexistDownload)
 
     await winCoexist.loadURL("oc://renderer/host-coexist.html")
@@ -1223,6 +1317,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
     await waitUntil("host download event observed", () => hostDownloadObserved)
 
     winCoexist.webContents.session.off("will-download", onCoexistDownload)
+
     const coexistEvidence = {
       panelLoaded: Boolean(await winCoexist.webContents.executeJavaScript("window.__panelLoaded")),
       hostBlobFrameLoaded: Boolean(await winCoexist.webContents.executeJavaScript("window.__blobLoaded")),
@@ -1274,6 +1369,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
     server.close()
     fs.rmSync(preloadDir, { recursive: true, force: true })
   }
+
   process.exit(0)
 }
 

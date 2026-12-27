@@ -92,10 +92,20 @@ export const Connection = Schema.Struct({
   server: text(16384),
   instance: text(64),
   directories: Schema.Array(text(16384)),
+  lifecycle: optional(Schema.Boolean),
+  inactiveDirectories: optional(Schema.Array(text(16384))),
+  storageImportDigests: optional(Schema.Array(identity.digest)),
   approvedDigest: optional(identity.digest),
   approvedDigests: optional(Schema.Array(identity.digest)),
 })
 export type Connection = typeof Connection.Type
+/** Requests a native target/approval confirmation; the main process owns target discovery and authority. */
+export const TargetAction = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("register") }),
+  Schema.Struct({ action: Schema.Literal("withdraw"), directory: text(16384) }),
+  Schema.Struct({ action: Schema.Literal("revoke"), directory: text(16384), id: identity.id, digest: identity.digest }),
+]).annotate({ identifier: "LocalPackage.TargetAction" })
+export type TargetAction = typeof TargetAction.Type
 export const DirectorySnapshot = Schema.Struct({
   directory: text(16384),
   sourceDigest: identity.digest,

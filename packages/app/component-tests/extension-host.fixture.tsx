@@ -31,7 +31,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import { createStore, produce } from "solid-js/store"
-import { Schema } from "effect"
+import { Schema, type Types } from "effect"
 import { render } from "solid-js/web"
 import { PlatformProvider, type Platform } from "@/runtime/platform/platform"
 import { Persist, persisted } from "@/runtime/persistence/storage"
@@ -56,6 +56,7 @@ import { persistedHandle } from "../src/runtime/extension/stores"
 import { LanguageProvider } from "../src/runtime/i18n/language"
 import { createSettingsPages } from "../src/runtime/extension/settings-pages"
 import { GuiExtensionsSettings } from "../src/runtime/extension/settings-page-dev"
+import { PackageControls } from "../src/runtime/extension/package-controls"
 
 export {
   bindExtension,
@@ -69,7 +70,9 @@ export {
   ToolRenderer,
   WorkspaceView,
 } from "@omnixa/gui-extensions/sdk"
+
 export { toolResults, toolResultsSetup }
+
 export const workspaceViewDefinitions: readonly Definition[] = builtins.filter((definition) =>
   ["work-workbench", "assistant-notebook", "session-navigation", "asset-prompts", "asset-skills"].includes(
     definition.id,
@@ -77,7 +80,9 @@ export const workspaceViewDefinitions: readonly Definition[] = builtins.filter((
 )
 
 export { Schema }
+
 export { LanguageProvider }
+
 export { WebPanelManagementEntry } from "../src/runtime/extension/web-panel-management"
 
 type ExtensionHost = ReturnType<typeof useExtensionHost>
@@ -259,6 +264,8 @@ export function mountExtensions(input: {
   stored?: Readonly<Record<string, Json>>
   /** Shows the production extension center for package preview and status-label contracts. */
   settings?: boolean
+  /** Renders the production package lifecycle controls with immutable synthetic preview bytes. */
+  packageControls?: Parameters<typeof PackageControls>[0]
   toolResults?: { label: string; directory: string }
   workspaceViews?: { label: string; disposed: string[] }
   responseActions?: () => Parameters<typeof ExtensionSlot<"session.response.actions">>[0]["input"]
@@ -280,16 +287,34 @@ export function mountExtensions(input: {
 
   /** The Composer slot's structural fields; a test supplies only the target and the action it observes. */
   const composerActionsInput = (position: NonNullable<typeof input.composerActions>) => ({
-    // SAFETY: the pilot contribution reads only `session` and `active`; the screen and source are
-    // never dereferenced, and the fixture supplies them because the slot contract requires the fields.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see SAFETY above
-    screen: { route: "session" } as unknown as SessionScreen,
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see SAFETY above
-    source: { target: position.session } as unknown as MountedSession,
+    // Make an unexpected dependency on a screen model fail at the point of use.
+    screen: {
+      get file(): never {
+        throw new Error("No file model in this fixture")
+      },
+      get comment(): never {
+        throw new Error("No comments in this fixture")
+      },
+      get composer(): never {
+        throw new Error("No composer in this fixture")
+      },
+    } satisfies SessionScreen,
+    source: {
+      ...position.session,
+      tab: position.session.key,
+      pending: false,
+      visit: {},
+      directory: position.session.location?.directory ?? "/repo",
+      local: true,
+      project: undefined,
+      listedProject: undefined,
+      background: [],
+    } satisfies MountedSession,
     session: position.session,
     active: position.active ?? true,
     draftAgent: position.draftAgent,
   })
+
   const [disabled, setDisabled] = createSignal<ReadonlySet<string>>(new Set(input.disabled ?? []))
   const hosts: ExtensionHost[] = []
   const container = document.createElement("div")
@@ -346,9 +371,11 @@ export function mountExtensions(input: {
     open(key, target) {
       const sk = sessionKeyFor(target)
       const existing = panelTabs.tabsBySession[sk] ?? []
+
       if (!existing.includes(key)) {
         setPanelTabs("tabsBySession", sk, [...existing, key])
       }
+
       setPanelTabs("activeBySession", sk, key)
       setPanelTabs("sideOpened", true)
     },
@@ -356,22 +383,29 @@ export function mountExtensions(input: {
       const sk = sessionKeyFor(target)
       const next = (panelTabs.tabsBySession[sk] ?? []).filter((item) => item !== key)
       setPanelTabs("tabsBySession", sk, next)
+
       if (panelTabs.activeBySession[sk] === key) {
         setPanelTabs("activeBySession", sk, next.at(-1))
+
         if (next.length === 0) setPanelTabs("sideOpened", false)
       }
     },
     toggle(key, target) {
       if (fixtureLayout.state(key, target) === "active") {
         fixtureLayout.close(key, target)
+
         return
       }
+
       fixtureLayout.open(key, target)
     },
     state(key, target) {
       const sk = sessionKeyFor(target)
+
       if (panelTabs.sideOpened && panelTabs.activeBySession[sk] === key) return "active"
+
       if ((panelTabs.tabsBySession[sk] ?? []).includes(key)) return "open"
+
       return "closed"
     },
     stored(target) {
@@ -415,12 +449,14 @@ export function mountExtensions(input: {
   function FixtureResponseActions(props: { getInput: NonNullable<typeof input.responseActions> }) {
     const view = () => props.getInput().source
     const screen = props.getInput().screen
+
     const region = createRegion({
       region: "side",
       view,
       screen,
       tabs: () => {
         const sk = view().key
+
         return {
           all: () => panelTabs.tabsBySession[sk] ?? [],
           active: () => panelTabs.activeBySession[sk],
@@ -430,6 +466,7 @@ export function mountExtensions(input: {
           remap: (rewrite) => {
             const current = panelTabs.tabsBySession[sk] ?? []
             const rewritten = Array.from(new Set(current.map(rewrite)))
+
             if (rewritten.length !== current.length || rewritten.some((k, idx) => k !== current[idx])) {
               setPanelTabs("tabsBySession", sk, rewritten)
             }
@@ -465,6 +502,7 @@ export function mountExtensions(input: {
   }
 
   const navigation: ReturnType<typeof createSettingsPages>[] = []
+
   function Capture() {
     const host = useExtensionHost()
     navigation.push(createSettingsPages())
@@ -474,6 +512,9 @@ export function mountExtensions(input: {
       <Show when={host.ready()}>
         <Show when={input.settings}>
           <GuiExtensionsSettings />
+        </Show>
+        <Show when={input.packageControls} keyed>
+          {(props) => <PackageControls {...props} />}
         </Show>
         <Show when={input.toolResults} keyed>
           {(target) => <FixtureToolResults target={target} />}
@@ -539,10 +580,13 @@ function FixtureWorkspaceViews(props: { state: { label: string; disposed: string
   const projects = useWorkspaceView("session-projects")
   const prompts = useWorkspaceView("prompt-assets")
   const skills = useWorkspaceView("skill-assets")
+
   function Content(props: { kind: string }) {
     onCleanup(() => state.disposed.push(props.kind))
+
     return <p>{state.label + " " + props.kind}</p>
   }
+
   const state = props.state
 
   return (
@@ -562,6 +606,7 @@ function FixtureWorkspaceViews(props: { state: { label: string; disposed: string
 
 function FixtureToolResults(props: { target: { label: string; directory: string } }) {
   const toolRenderer = useToolRenderers()
+
   const tools = [
     storyTool("recorded-read", "read", "completed", { path: "notes/readme.md" }, { output: "Recorded read result" }),
     storyTool(
@@ -948,6 +993,7 @@ export function mountComposerPackage(approvedDigest?: string) {
       "window.session.compose",
     ],
   }
+
   const target = { instance: "synthetic-instance", location: packageLocation("/approved/a") }
   const calls: string[] = []
   const operations: LocalPackage.Action[] = []
@@ -955,9 +1001,11 @@ export function mountComposerPackage(approvedDigest?: string) {
   let failNextError: string | undefined
   let revoke: ((instance: string, directory?: string) => void) | undefined
   let held: ReturnType<typeof Promise.withResolvers<void>> | undefined
+
   const legacy = () => {
     throw new Error("Unexpected legacy manager call")
   }
+
   const bridge: Bridge = {
     packaged: true,
     call: async () => undefined,
@@ -1004,6 +1052,7 @@ export function mountComposerPackage(approvedDigest?: string) {
       }),
       onPackageRevoked(listener) {
         revoke = listener
+
         return () => {
           revoke = undefined
         }
@@ -1011,18 +1060,24 @@ export function mountComposerPackage(approvedDigest?: string) {
       async managePackage({ operation }) {
         calls.push(operation.action)
         operations.push(operation)
+
         if (failNextError && operation.action !== "list") {
           const message = failNextError
           failNextError = undefined
           throw new Error(message)
         }
+
         const reply = status
+
         if (held) await held.promise
+
         return reply
       },
     },
   }
+
   const mounted = mountExtensions({ settings: true, bridge, definitions: [] })
+
   return {
     calls,
     operations,
@@ -1057,7 +1112,8 @@ export function mountComposerPackage(approvedDigest?: string) {
     }) {
       const selected = input.version ? { ...release, version: input.version } : release
       const before = input.action === "enable" || input.update ? { selected, enabled: false } : null
-      const command: LocalPackage.Command = {
+
+      const command: Types.Mutable<LocalPackage.Command> = {
         id: selected.id,
         version: selected.version,
         digest: input.digest ?? selected.digest,
@@ -1068,9 +1124,12 @@ export function mountComposerPackage(approvedDigest?: string) {
         confirmed: 1,
         location: target.location,
         before,
-        ...(input.phase ? { phase: input.phase } : {}),
-        ...(input.error ? { error: input.error } : {}),
       }
+
+      if (input.phase) command.phase = input.phase
+
+      if (input.error) command.error = input.error
+
       status = {
         ...target,
         packages: before ? [before] : [],

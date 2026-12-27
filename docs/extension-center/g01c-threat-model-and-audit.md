@@ -64,7 +64,25 @@ G01-c 将 G01-a（不可变存储、分层原生确认、回退状态机与摘�
 
 ## 4. 证据边界
 
-### 本批候选 v11（Linux，Electron 44.4.5）
+### s43 candidate2（2026-12-25，受控 Linux VM）
+
+- **来源**：`ff6ddf694c` 加冻结工作树 `s43-frozen-2`；buildID `32aa3ce4f6dea5ecd61541695834c56007b733b35bb7147d997b9ae6a74f661e.7afc9730-b377-465c-8fcd-abb1ae2b69e3`、keyID `isolated-b952590c-96e0-445f-8974-10ceb210934e`；app.asar `8727ecfc778b3aff6617b0cd76a63c75ce21db0842164c746fdbd7e4270fe716`、omnixa-cli `57a18f9c18f92833aa72b591548797e30a6a895745189b9db3506bef58867ee7`、manifest `c8f914cb1ac778a7a4cb9e5189da24953430a75708910863e5893d85f2fa3c84`。完整记录见 `docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/README.md`。
+- **普通服务与格式**：17 个 UI 阶段（`s43-final2`–`s43-final5`，1952 条断言）与 deb/rpm/AppImage AppRun/AppImage FUSE 四个格式旅程通过。普通 `serve --service` 在无 pilot 下完成第一方 `closure.ronly` 后端的登记、安装、启用、停用、撤回、卸载、重装、A/B 更新切换恢复、单端中断恢复、双目标与冷重启恢复；管理页只读 `read` 两次，`increment`/`other` 均被拒绝且 handler 计数为 0。构建内嵌精确 isolated 策略（`closure.ronly`、digest `9ecbd0f327e05d072779528afaf2fc0d2f44a2937026fdddd99e90c02c2d367e`、`read` only），不是通用生产白名单。
+- **证据范围**：仅 Linux x64、隔离 dev 构建与第一方夹具；模型池 M1–M6、R1–R6、AC06/AC07 与 S01-b/S01-c 未覆盖；当前工作树全量 lint/format 未干净通过。该证据不签发 G01-d、G01-e 或 S01，不构成第三方后台隔离证明。
+
+### v17 候选（2026-12-21，受控 Linux VM）
+
+- **来源**：`ff6ddf694c` 加冻结补丁 `b459db99…`；`filesFingerprint=8c8a5f39…`、`buildInputsFingerprint=265ed6e4…`、`harnessFingerprint=ed278f3a…`。两次运行的 5 项产物记录相同；`provenance.verified=true`。构建回执 `eda84ef6…`、pilot 回执 `cb532275…`、普通回执 `60055a90…`。完整哈希见本地归档 `docs/review/evidence/stage4-sandbox/README.md` §11。后续文档勘误不追写冻结补丁。
+- **授权 pilot**：在隔离目录用精确批准的 `closure.backend` 归档（1163 字节，SHA-256 `6f714e19…`）验证安装停用、启用（Desktop/Server 两端的选择、待定记录和包元数据查询结果相等；`package_blob` 核对登记摘要和字节数，未比较库文件或 BLOB 原文）和 `closure.management` 授权（`content_digest`/`granted_capabilities_json`/activation revision 1→2）。原生确认框由测试驱动代答。项目 A 的唯一管理 iframe 使用 `allow-scripts` 和 `no-referrer`，只获 `management.rpc`，页内读取 0、递增至 1、再读取 1；目标下拉三段 value 校验通过。普通模式同产物返回 `management_read_unavailable`，无管理 iframe。两次页面观测均无面板 HTTP 请求或外联请求；pilot 的 66 条页面请求中，顶层 renderer 各发起 1 次 `POST /api/session` 和 `POST /api/worktree/refresh`；普通负向的 49 条中只有 2 次工作树刷新为写请求。
+- **证据范围**：两次回执均为 bwrap，主进程未带 `--no-sandbox`；renderer 采样的 user/net 命名空间与主进程不同，`Seccomp=2`、`NoNewPrivs=1`。不据此签发 G01-d 或推断第三方 Server 已受 S01 隔离。pilot 仅覆盖单次启动，未验证普通服务授权、真实重启水合、旧管理页撤回或跨平台行为。撤回临时夹具时，从 `package-pilot.ts` 移除 `reviewedPilotFixture` 和集合项，同步更新相关测试、脚本及文档，保留普通模式与未审摘要拒绝回归。
+
+### v16 候选（2026-12-20，受控 Linux VM）
+
+- **来源**：`ff6ddf694c` 加冻结补丁 `9226e857…`，构建回执 `0f3d3bd3…`，测试脚本指纹 `78d5da8a…`。两次运行的 5 项产物记录相同。该证据仅对应冻结版本；脚本修订后应重新构建并复验。
+- **授权 pilot**：在隔离目录用精确批准的 `closure.backend` 归档（1163 字节，SHA-256 `6f714e19…`）验证安装停用、启用和 `closure.management` 授权。原生确认框由测试驱动代答。项目 A 的唯一管理 iframe 使用 `allow-scripts` 和 `no-referrer`，只获 `management.rpc`，页内读取 0、递增至 1、再读取 1。普通模式同产物返回 `management_read_unavailable`，无管理 iframe。两次页面观测均无面板 HTTP 请求或外联请求。
+- **证据范围**：两次回执均为 bwrap，主进程未带 `--no-sandbox`；renderer 采样的 user/net 命名空间与主进程不同，`Seccomp=2`、`NoNewPrivs=1`。不据此签发 G01-d 或推断第三方 Server 已受 S01 隔离。pilot 仅覆盖单次启动，未验证普通服务授权、真实重启水合、旧管理页撤回或跨平台行为。
+
+### 历史候选 v11（Linux，Electron 44.4.5）
 
 - **实际打包应用**：`build-web-panel-packaged-linux.cjs` 从 `7ea0614f7f` 加工作树候选构建。构建使用独立 Electron 目录，排除旧测试应用。运行时核对 `app.getAppPath()` 指向本次 `resources/app.asar`，确认未设置 pilot。`inputsUnchanged`、`cliBinaryMatchesPackagedCli`、`passed`、`provenance.verified` 均为 true。冻结与运行时的源码身份仅采集时间不同；5 项产物逐项核对通过。
 - **侧栏与管理入口**：完成侧栏包预览、安装、授权、启用、真实会话挂载、桥握手和存储读写；停用后旧 nonce 返回 404，复开无挂载。旧 `/1` 与携带 `main` 的 `/2` 仍拒绝。另安装并启用 `closure.management`，从扩展详情对实际项目点击管理，普通服务显示 `management_read_unavailable`，管理 iframe 数为 0；停用后入口消失、存储未变化。面板 HTTP 请求、外联和页面异常均为 0。原生确认框由测试驱动代答。

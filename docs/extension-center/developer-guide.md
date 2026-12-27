@@ -277,13 +277,13 @@ export default setup
 }
 ```
 
-- **候选实现的运行范围**：普通 `serve --service` 未签发管理读取授权，显示 `management_read_unavailable`，不会挂载管理页。pilot 仅对已批准的后端摘要和授权目录生效，普通登录与安装前端均不授予后端权限。
+- **候选实现的运行范围**：普通 `serve --service` 创建按渠道持久化的包库、管理租约与 lease-bound 管理读取/执行授权；Desktop 必须通过构建内嵌信任根与打包产物的实际身份核验才能取得租约，没有内嵌信任的构建不签发管理读取授权，管理页保持 `management_read_unavailable`。pilot 仅对已批准的后端摘要和授权目录生效，普通登录与安装前端均不授予后端权限。
 - **槽位与清单**：`webPanel.slot = "management_page"` 与 `side_panel` 互斥，`side_panel` 不得声明 `management`。`management_page` 必须声明 `management` 块 `{ server: { id, packageID }, page, rpc: { id, methods } }` 与能力 `management.rpc`。`management.page` 是逻辑页面标识，不是路径、URL 或 `SettingsPage.id`；一个扩展至多登记一个管理页。`management.server`/`management.rpc` 显式指向后端 `/1` LocalPackage 的 `id`/`server.id`/`management.rpc`，宿主不以 `/2` `id` 与后端 `id` 相等推断绑定。
 - **入口与呈现**：`/2` 管理页不注册 `SettingsPage`，不进入 `createSettingsPages()`、普通设置侧栏、设置搜索、全局命令面板或侧栏启动器；唯一入口是扩展中心已安装项详情中的「管理」按钮。宿主在扩展详情专用管理视图内渲染 `<iframe sandbox="allow-scripts">`（无 preload、无 `window.electron`、CSP `connect-src 'none'`），由宿主发起挂载（`WebPanelManagementMount`），加载 `oc://ext-panel/<nonce>/<entry>` 后完成 `handoffPort` 与 `host.ready`。
 - **入口可用状态与挂载状态分离**：入口可用不依赖页面是否已挂载；宿主从目标 Location 权威只读绑定视图（`POST /api/local-package-binding`，独立管理读取授权，普通登录不等于管理读取授权）读取 `LocalPackage.Inventory` 与 `ServerPackageState`（含 `registrationID`、`managementRpc`、`methods`），校验活动选择、`ServerPackageState.status === "active"`、摘要、代次、注册身份与方法集合完全一致后才开放入口。挂载失败或失效时显示错误与重试入口，不自动重挂或重放；换版、停用、撤销、卸载、同版重启、后端包变化、同代次注册变化、目标切换、隐藏/关闭或 nonce 过期均使旧 epoch/旧页面写入在分派前被拒绝（零管理 `Rpc.call`/handler 分派）。
 - **受限管理桥**：唯一管理桥方法为 `management.rpc.call`，参数 `{ method, input? }`，成功 `{ output? }`。方法必须在 `/2` `management.rpc.methods` 白名单且在当前权威快照内；请求/响应受 256 KiB、在途 8、30 请求/秒、请求 ID ≤128 限制，输出 ≤256 KiB；30 秒超时，不自动重试；输出须为有界 JSON，出现已知凭据字段名（`authorization`、`password`、`token`、`secret`、`cookie`、`apiKey`、`set-cookie` 等，大小写不敏感）时整次拒绝；错误映射见 G01-e 合同 §6.4。每方法输入/输出 Schema 仍由 Core 的 `Rpc.define` 拥有，`/2` 清单只声明方法白名单。
 - **身份链与 `ManagedGuard`**：`/2` `contentDigest` 不进入 `ManagedGuard.digest`；后端 guard 使用 `packageID`、`digest`（即 `packageDigest`）、`pluginID`、`activationGeneration`，另以 `registrationID` 绑定同代次注册身份。`management.rpc.id` 是 RPC ID，不是 `pluginID`；`target.serverID` 是应用侧连接 ID，不是 `pluginID`。
-- **当前限制**：普通 `serve --service` 尚未创建持久化 `PackageStore` 与管理读取授权，因此对非 pilot sidecar 目标的管理读取授权不可用，入口按不可用关闭；具名 workspace 目标首批保持关闭；真实打包环境的管理面 journey 证据尚未补齐。
+- **当前限制**：普通 `serve --service` 的管理读取、执行与包生命周期都绑定租约和构建内嵌的精确 buildID/策略；仅有批准和启用记录不会加载后端，策略外的包和方法继续拒绝。隔离 dev 构建与第一方 `closure.ronly` 夹具已在普通服务上验证管理页只读、写方法拒绝、停用/撤回/卸载/重装、双目标与冷重启恢复（S4-2/S4-3，`docs/review/evidence/stage4-sandbox/s43-closure-2026-12-25/`）；模型池与第三方后台的正式验收仍未取得。Linux 打包 pilot 证据与普通服务证据分别保留；具名 workspace 目标仍关闭。
 
 ## 5. 纯声明式包（Skill / Custom Agent）
 

@@ -804,8 +804,15 @@ export interface Bridge {
       /** Immutable archive bytes produced from the pinned Git commit snapshot. */
       readonly source: Uint8Array
     }>
-    /** An ordinary sidecar exposes no management grant. */
+    /** Available confirmed targets and a credential-free signal for native lifecycle confirmation. */
     readonly connection?: () => Promise<LocalPackage.Connection | null>
+    /**
+     * Requests native target registration, withdrawal, or an exact package digest approval revocation.
+     * Registration chooses its directory in main. Success never retries a package action or restores approvals.
+     *
+     * @param input - Target action with only the exact directory and package digest when required.
+     */
+    readonly target?: (input: LocalPackage.TargetAction) => Promise<void>
     /**
      * Only the window host receives a confirmed renderer. Omitting the entry withdraws that target (or a single package on that target when `packageID` is given).
      *

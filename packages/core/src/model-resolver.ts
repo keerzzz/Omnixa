@@ -125,6 +125,8 @@ export interface Resolved {
   readonly quoteOrigin?: ModelSource.Origin
   readonly quota?: ModelSource.Quota
   readonly connection?: ModelSource.ConnectionRef
+  /** A live selection must not silently retry against a reactivated package. */
+  readonly activationGeneration?: string
   readonly connectionAlias?: string
   readonly sourceRevision?: string
   readonly effortVariants?: readonly Model.VariantID[]
@@ -183,12 +185,11 @@ export const withVariant = (
     )
   return Effect.succeed(
     variant
-      ? {
-          ...model,
+      ? Struct.assign(model, {
           settings: Provider.mergeOverlay(model.settings, Provider.modelSettings(variant.settings)),
           headers: Provider.mergeHeaders(model.headers, variant.headers),
           body: Provider.mergeOverlay(model.body, variant.body),
-        }
+        })
       : model,
   )
 }
@@ -271,10 +272,9 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
           ? Object.assign({}, runtime.compatibility, resolved.compatibility)
           : runtime.compatibility,
         // Timeouts are transport policy, so they land on the route's HTTP defaults instead of package settings.
-        defaults: {
-          ...runtime.defaults,
+        defaults: Struct.assign(runtime.defaults ?? {}, {
           http: mergeHttpOptions(runtime.defaults?.http, new HttpOptions(Provider.timeouts(configured))),
-        },
+        }),
       })
     },
     catch: (cause) =>
@@ -415,6 +415,8 @@ export const layer = Layer.effect(
           package: selected.package ?? provider?.package ?? "unknown",
           detail: "The selected connection is unavailable for this integration",
         })
+      const isolated = connection?.type === "credential" && connection.id.startsWith("isolated_")
+      const managed = isolated ? integrations.connection.managed?.(integrationID, connection.id) : undefined
       const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
       if (selected.sourceRevision !== undefined) {
         const current = yield* models.get(selected.providerID, selected.id, requested)
@@ -440,10 +442,32 @@ export const layer = Layer.effect(
             ? { type: "env", name: connection.name }
             : undefined
       const selectedVariant = yield* withVariant(selected, variant)
-      const runtimeInfo: RuntimeInfo = {
-        ...selectedVariant,
+      const runtimeInfo: RuntimeInfo = Struct.assign(selectedVariant, {
         settings: Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings)),
-      }
+      })
+      // Config and later transforms may alter a projected catalog. Only the host-bound, active
+      // route can cross this boundary, including when resolving a previously captured model.
+      if (
+        isolated &&
+        (!managed ||
+          !managed.current() ||
+          managed.providerID !== selected.providerID ||
+          credential?.type !== "external" ||
+          credential.methodID !== managed.methodID ||
+          provider?.package !== "@omnixa/ai/providers/openai-compatible" ||
+          runtimeInfo.package !== provider.package ||
+          runtimeInfo.settings?.baseURL !== managed.baseURL ||
+          Object.keys(runtimeInfo.settings).length !== 1 ||
+          runtimeInfo.canonical !== undefined ||
+          runtimeInfo.headers !== undefined ||
+          runtimeInfo.body !== undefined)
+      )
+        return yield* new ModelConfigurationError({
+          providerID: selected.providerID,
+          modelID: selected.id,
+          package: selected.package ?? "unknown",
+          detail: "The managed route is unavailable or its configuration changed",
+        })
       if (
         provider?.activation === "auto" &&
         credential === undefined &&
@@ -480,6 +504,7 @@ export const layer = Layer.effect(
         quoteOrigin: selected.origins?.quote,
         quota: selected.metadata?.quota,
         connection: connectionRef,
+        ...(managed ? { activationGeneration: managed.activationGeneration } : {}),
         connectionAlias: connection?.type === "credential" ? connection.label : connection?.name,
         sourceRevision: selected.sourceRevision,
         effortVariants:

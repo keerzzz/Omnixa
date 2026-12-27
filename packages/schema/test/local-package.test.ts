@@ -81,3 +81,46 @@ describe("LocalPackage management decoupling and activation snapshot", () => {
     })
   })
 })
+
+describe("LocalPackage native lifecycle requests", () => {
+  test("Connection omits lifecycle scope on old hosts and carries inactive targets without credentials", () => {
+    const base = { server: "http://127.0.0.1:4111", instance: "service-1", directories: [] }
+    const encode = Schema.encodeSync(LocalPackage.Connection)
+    const decode = Schema.decodeUnknownSync(LocalPackage.Connection)
+    expect(encode(decode(base))).toEqual(base)
+    const lifecycle = { ...base, lifecycle: true, inactiveDirectories: ["/retired/project"] }
+    expect(encode(decode(lifecycle))).toEqual(lifecycle)
+    expect(
+      Option.isNone(
+        Schema.decodeUnknownOption(LocalPackage.Connection, { onExcessProperty: "error" })({
+          ...lifecycle,
+          lifecycleKey: "secret",
+        }),
+      ),
+    ).toBe(true)
+  })
+
+  test("TargetAction accepts only native-confirmable fields and rejects renderer confirmation claims", () => {
+    const decode = Schema.decodeUnknownOption(LocalPackage.TargetAction, { onExcessProperty: "error" })
+    const valid = [
+      { action: "register" },
+      { action: "withdraw", directory: "/missing/project" },
+      { action: "revoke", directory: "/project", id: "acme.pool", digest },
+    ] as const
+    for (const input of valid) {
+      const decoded = decode(input)
+      expect(Option.isSome(decoded)).toBe(true)
+      if (Option.isSome(decoded)) expect(Schema.encodeSync(LocalPackage.TargetAction)(decoded.value)).toEqual(input)
+    }
+    for (const input of [
+      { action: "register", directory: "/renderer/chosen" },
+      { action: "withdraw" },
+      { action: "withdraw", directory: "" },
+      { action: "revoke", directory: "/project", id: "acme.pool" },
+      { action: "revoke", directory: "/project", id: "acme.pool", digest: "invalid" },
+      { action: "revoke", directory: "/project", id: "acme.pool", digest, confirmed: 1 },
+      { action: "approve", directory: "/project", id: "acme.pool", digest },
+    ])
+      expect(Option.isNone(decode(input))).toBe(true)
+  })
+})

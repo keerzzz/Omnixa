@@ -47,7 +47,7 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
         Effect.fn(function* (ctx) {
           const request = yield* HttpServerRequest.HttpServerRequest
           // Browser navigations ask for HTML; everything else is an API client that wants the token.
-          const browser = request.headers.accept?.includes("text/html") === true
+          const browser = request.headers.accept?.includes("text/html") ?? false
           const token = (yield* pairing.consume(ctx.params.code)) ? ServerAuth.issueSession(auth) : undefined
           if (token === undefined) {
             if (!browser) return yield* new UnauthorizedError({ message: "Pairing link expired or already used" })

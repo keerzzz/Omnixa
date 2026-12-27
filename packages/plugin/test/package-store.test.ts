@@ -70,7 +70,7 @@ const assets = { "agents/reader.md": agent, "custom-profiles/team/notes.yaml": p
 const files = { ...assets, [composer.renderer]: source }
 
 async function pack(manifest: GuiExtension.LocalPackage = composer, contents: Record<string, string> = files) {
-  const writer = new ZipWriter(new Uint8ArrayWriter())
+  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false })
   await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
   for (const [path, text] of Object.entries(contents)) await writer.add(path, new TextReader(text))
   const bytes = await writer.close()
@@ -212,6 +212,26 @@ test("Composer archives reject unreviewed capabilities, imports, entrypoints, an
   )
 })
 
+test.each(["disable", "remove"] as const)("a failed %s write cannot revive a withdrawn runtime", async (action) => {
+  const store = new PackageStore(db, "test")
+  const item = await pack(documents, assets)
+  const install = await prepare(store, item, "install")
+  install.commit()
+  const current = store.capture(location, item.key.id, item.key.digest)
+  expect(current()).toBe(false)
+  const enable = await prepare(store, item, "enable")
+  enable.commit()
+  expect(current()).toBe(true)
+  const withdrawal = await prepare(store, item, action)
+  expect(current.signal.aborted).toBe(false)
+  db.exec(`CREATE TEMP TRIGGER reject_selection BEFORE ${action === "remove" ? "DELETE" : "INSERT"}
+    ON package_selection BEGIN SELECT RAISE(ABORT,'selectionFailed'); END`)
+  expect(() => withdrawal.commit()).toThrow("selectionFailed")
+  expect(store.list(location)[0]?.enabled).toBe(true)
+  expect(current.signal.reason).toBe(action)
+  expect(current()).toBe(false)
+})
+
 test("selection, recovery, and target checks remain scoped to the requested location", async () => {
   const store = new PackageStore(db, "test")
   const first = await pack({ ...documents, version: "1" }, assets)
@@ -227,14 +247,21 @@ test("selection, recovery, and target checks remain scoped to the requested loca
     candidate: { digest: second.key.digest },
     enabled: true,
   })
+  const active = store.capture(location, first.key.id, first.key.digest)
+  const candidate = store.capture(location, second.key.id, second.key.digest)
   const switchToSecond = await prepare(store, second, "switch")
   switchToSecond.commit()
+  expect(active.signal.reason).toBe("switch")
+  expect(candidate()).toBe(true)
   expect(store.list(location)[0]).toMatchObject({
     selected: { digest: second.key.digest },
     recovery: { digest: first.key.digest },
   })
   const restoreFirst = await prepare(store, first, "restore")
   restoreFirst.commit()
+  expect(candidate.signal.reason).toBe("restore")
+  expect(active()).toBe(false)
+  expect(store.capture(location, first.key.id, first.key.digest)()).toBe(true)
   expect(store.list(location)[0]).toMatchObject({
     selected: { digest: first.key.digest },
     recovery: { digest: second.key.digest },

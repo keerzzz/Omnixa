@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Option, Schema } from "effect"
+import { Option, Predicate, Schema } from "effect"
 import type { JsonValue } from "@omnixa/client/promise"
 import type { GuiExtension } from "@omnixa/schema/gui-extension"
 import { ExtensionError } from "./error"
@@ -75,15 +75,19 @@ export type BridgeEvent = {
   readonly payload: unknown
 }
 
+// Electron wraps the data while Node sends the raw structured clone, including malformed frames.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- SAFETY: validate the untrusted clone before dispatch.
+type PortListener = (eventOrData: unknown) => void
+
 export type BridgePort = {
-  postMessage(message: unknown): void
+  postMessage(message: BridgeEvent | BridgeResponse): void
   close(): void
   start?: () => void
   addEventListener?: (type: "message", listener: (event: { readonly data: unknown }) => void) => void
   removeEventListener?: (type: "message", listener: (event: { readonly data: unknown }) => void) => void
   // Compatible with both Electron MessagePortMain (`event: { data, ports }`) and Node worker_threads MessagePort (`data`).
-  on?: (event: "message", listener: (eventOrData: unknown) => void) => void
-  off?: (event: "message", listener: (eventOrData: unknown) => void) => void
+  on?: (event: "message", listener: PortListener) => void
+  off?: (event: "message", listener: PortListener) => void
 }
 
 export type RawSessionMessage = {
@@ -170,17 +174,23 @@ const normalizedCredentialKeys = new Set([
   "privatekey",
 ])
 
-function isPlainJsonObject(value: object) {
+function isPlainJsonObject(value: unknown): value is object {
+  if (!Predicate.isObject(value)) return false
   const prototype = Object.getPrototypeOf(value)
+
   return prototype === Object.prototype || prototype === null
 }
 
 function isJsonValue(value: unknown, depth: number, active: Set<object>, output = false): value is JsonValue {
-  if (value === null || typeof value === "boolean" || typeof value === "string") return true
-  if (typeof value === "number") return Number.isFinite(value)
-  if (depth > WEB_PANEL_BRIDGE_LIMITS.maxManagementJsonDepth || typeof value !== "object") return false
+  if (value === null || Predicate.isBoolean(value) || Predicate.isString(value)) return true
+
+  if (Predicate.isNumber(value)) return Number.isFinite(value)
+
+  if (depth > WEB_PANEL_BRIDGE_LIMITS.maxManagementJsonDepth || !Predicate.isObjectOrArray(value)) return false
+
   if (active.has(value)) return false
   active.add(value)
+
   const ok = Array.isArray(value)
     ? value.every((item) => isJsonValue(item, depth + 1, active, output))
     : isPlainJsonObject(value) &&
@@ -189,33 +199,45 @@ function isJsonValue(value: unknown, depth: number, active: Set<object>, output 
           !(output && normalizedCredentialKeys.has(key.toLowerCase().replaceAll(/[-_]/g, ""))) &&
           isJsonValue(item, depth + 1, active, output),
       )
+
   active.delete(value)
+
   return ok
 }
 
 /** Validates an untrusted `management.rpc.call` input as bounded JSON before host dispatch. */
-export function inspectManagementInput(
+function inspectManagementInput(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- SAFETY: raw panel input is validated here before dispatch.
   value: unknown,
 ):
   | { readonly ok: true; readonly value: JsonValue | undefined }
   | { readonly ok: false; readonly code: "invalid_input" | "payload_too_large" } {
   if (value === undefined) return { ok: true, value: undefined }
+
   if (!isJsonValue(value, 0, new Set())) return { ok: false, code: "invalid_input" }
   const bytes = Buffer.byteLength(JSON.stringify(value) ?? "", "utf8")
+
   if (bytes > WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes) return { ok: false, code: "payload_too_large" }
+
   return { ok: true, value }
 }
 
 /** Validates an RPC output as bounded JSON with no known credential field names, before it reaches the iframe. */
 export function inspectManagementOutput(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- SAFETY: raw RPC results must pass bounded JSON and credential checks here.
   value: unknown,
-): { readonly ok: true } | { readonly ok: false; readonly code: "invalid_output" | "payload_too_large" } {
-  if (value === undefined) return { ok: true }
+):
+  | { readonly ok: true; readonly value: JsonValue | undefined }
+  | { readonly ok: false; readonly code: "invalid_output" | "payload_too_large" } {
+  if (value === undefined) return { ok: true, value }
+
   if (!isJsonValue(value, 0, new Set(), true)) return { ok: false, code: "invalid_output" }
+
   if (Buffer.byteLength(JSON.stringify(value), "utf8") > WEB_PANEL_BRIDGE_LIMITS.maxManagementOutputBytes) {
     return { ok: false, code: "payload_too_large" }
   }
-  return { ok: true }
+
+  return { ok: true, value }
 }
 
 const BridgeMethodSchema = Schema.Literals([
@@ -266,7 +288,7 @@ const StorageKeyParamsSchema = Schema.Struct({
 
 const StorageSetParamsSchema = Schema.Struct({
   key: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
-  value: Schema.Unknown,
+  value: Schema.Json,
 })
 
 const ManagementRpcCallParamsSchema = Schema.Struct({
@@ -304,43 +326,40 @@ const LocalePayloadSchema = Schema.String.check(
 )
 
 const decodeRequest = Schema.decodeUnknownOption(BridgeRequestSchema, { onExcessProperty: "error" })
+
 const decodeResize = Schema.decodeUnknownOption(ResizeParamsSchema, { onExcessProperty: "error" })
+
 const decodeContextRead = Schema.decodeUnknownOption(ContextReadParamsSchema, { onExcessProperty: "error" })
+
 const decodeIntentPropose = Schema.decodeUnknownOption(IntentProposeParamsSchema, { onExcessProperty: "error" })
+
 const decodeStorageKey = Schema.decodeUnknownOption(StorageKeyParamsSchema, { onExcessProperty: "error" })
+
 const decodeStorageSet = Schema.decodeUnknownOption(StorageSetParamsSchema, { onExcessProperty: "error" })
+
 const decodeManagementRpcCall = Schema.decodeUnknownOption(ManagementRpcCallParamsSchema, {
   onExcessProperty: "error",
 })
+
 const decodeRawSessionContext = Schema.decodeUnknownOption(RawSessionContextSchema, { onExcessProperty: "error" })
+
 const decodeThemePayload = Schema.decodeUnknownOption(ThemePayloadSchema)
+
 const decodeLocalePayload = Schema.decodeUnknownOption(LocalePayloadSchema)
 
-function unwrapPortPayload(eventOrData: unknown): unknown {
-  if (
-    typeof eventOrData === "object" &&
-    eventOrData !== null &&
-    "data" in eventOrData &&
-    !("mountID" in eventOrData) &&
-    !("method" in eventOrData)
-  ) {
-    return (eventOrData as { readonly data: unknown }).data
-  }
-  return eventOrData
-}
+const decodeRawId = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(WEB_PANEL_BRIDGE_LIMITS.maxIdChars)),
+  }),
+)
 
-function sanitizeRawId(raw: unknown): string {
-  if (typeof raw !== "object" || raw === null || !("id" in raw)) return ""
-  const candidate = (raw as { readonly id?: unknown }).id
-  if (typeof candidate !== "string") return ""
-  if (candidate.length === 0 || candidate.length > WEB_PANEL_BRIDGE_LIMITS.maxIdChars) return ""
-  return candidate
-}
-
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- SAFETY: cap raw structured clones before decoding requests.
 function frameByteLength(raw: unknown): number | undefined {
   try {
     const encoded = JSON.stringify(raw)
+
     if (encoded === undefined) return undefined
+
     return Buffer.byteLength(encoded, "utf8")
   } catch {
     return undefined
@@ -364,8 +383,10 @@ function boundSessionContext(raw: RawSessionContext, maxMessages: number): Bound
 
   for (const item of raw.messages) {
     if (messages.length >= limit) break
+
     if (item.role !== "user" && item.role !== "assistant") continue
     const remaining = WEB_PANEL_BRIDGE_LIMITS.maxTotalContextChars - totalChars
+
     if (remaining <= 0) break
     const boundedText = item.text.slice(0, Math.min(WEB_PANEL_BRIDGE_LIMITS.maxMessageChars, remaining))
     totalChars += boundedText.length
@@ -409,6 +430,7 @@ export function attachWebPanelBridge(
   const safePost = (frame: BridgeResponse | BridgeEvent): boolean => {
     if (closed) return false
     const bytes = frameByteLength(frame)
+
     if (bytes === undefined || bytes > WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes) {
       if ("id" in frame) {
         const fallback: BridgeResponse = {
@@ -421,16 +443,20 @@ export function attachWebPanelBridge(
             message: `Outbound frame exceeds ${WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes} bytes.`,
           },
         }
+
         try {
           port.postMessage(fallback)
         } catch {
           // Ignore postMessage failure if the remote end already disconnected.
         }
       }
+
       return false
     }
+
     try {
       port.postMessage(frame)
+
       return true
     } catch {
       // Ignore postMessage failure if the remote end already disconnected.
@@ -448,7 +474,7 @@ export function attachWebPanelBridge(
     })
   }
 
-  const sendOk = (id: string, result: unknown) => {
+  const sendOk = (id: string, result: Schema.JsonObject | BoundedSessionContext) => {
     return safePost({
       mountID,
       epoch,
@@ -460,62 +486,79 @@ export function attachWebPanelBridge(
 
   const getLiveMount = (): PanelMount | undefined => {
     if (closed) return undefined
+
     if (!deps.registry.isLive(mountID, epoch)) return undefined
+
     return deps.registry.getMount(mountID)
   }
 
   const hasCapability = (mount: PanelMount, capability: GuiExtension.WebPanelCapability) =>
     mount.grantedCapabilities.includes(capability)
 
-  const handleMessage = async (raw: unknown) => {
+  const handleMessage = async (event: { readonly data: unknown }) => {
     if (closed) return
-
-    const rawId = sanitizeRawId(raw)
-
+    const raw = event.data
+    const rawId = () => Option.match(decodeRawId(raw), { onNone: () => "", onSome: (frame) => frame.id })
     const bytes = frameByteLength(raw)
+
     if (bytes === undefined) {
-      sendError(rawId, "invalid_input", "Message frame is not JSON-serializable.")
+      sendError(rawId(), "invalid_input", "Message frame is not JSON-serializable.")
+
       return
     }
+
     if (bytes > WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes) {
-      sendError(rawId, "payload_too_large", `Frame exceeds ${WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes} bytes.`)
+      sendError(rawId(), "payload_too_large", `Frame exceeds ${WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes} bytes.`)
+
       return
     }
 
     const decoded = decodeRequest(raw)
+
     if (Option.isNone(decoded)) {
-      sendError(rawId, "invalid_input", "Invalid bridge request frame.")
+      sendError(rawId(), "invalid_input", "Invalid bridge request frame.")
+
       return
     }
+
     const request = decoded.value
 
     if (request.mountID !== mountID || request.epoch !== epoch) {
       sendError(request.id, "unauthorized", "Stale or mismatched mount identity.")
+
       return
     }
 
     const now = Date.now()
+
     while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= 1_000) {
       requestTimestamps.shift()
     }
+
     if (requestTimestamps.length >= WEB_PANEL_BRIDGE_LIMITS.maxRequestsPerSecond) {
       sendError(request.id, "rate_limited", "Bridge request rate limit exceeded.")
+
       return
     }
+
     if (inFlight >= WEB_PANEL_BRIDGE_LIMITS.maxInFlight) {
       sendError(request.id, "rate_limited", "Too many concurrent in-flight bridge requests.")
+
       return
     }
 
     const mount = getLiveMount()
+
     if (!mount) {
       sendError(request.id, "unavailable", "Panel mount is no longer active.")
       dispose("inactive")
+
       return
     }
 
     requestTimestamps.push(now)
     inFlight += 1
+
     try {
       await dispatchRequest(request, mount)
     } catch {
@@ -537,46 +580,59 @@ export function attachWebPanelBridge(
   ) => {
     if (request.method === "host.ready") {
       const params = request.params
-      if (
-        params !== undefined &&
-        (!params || typeof params !== "object" || !isPlainJsonObject(params) || Object.keys(params).length !== 0)
-      ) {
+
+      if (params !== undefined && (!isPlainJsonObject(params) || Object.keys(params).length !== 0)) {
         sendError(request.id, "invalid_input", "host.ready takes no parameters.")
+
         if (mount.management) deps.registry.revokeMount(mountID, "handshake_failed")
+
         return
       }
+
       ready = sendOk(request.id, {
         theme: deps.host.getTheme(),
         locale: deps.host.getLocale(),
         capabilities: mount.grantedCapabilities,
       })
+
       if (!ready && mount.management) deps.registry.revokeMount(mountID, "handshake_failed")
+
       return
     }
 
     if (request.method === "host.resize") {
       const parsed = decodeResize(request.params)
+
       if (Option.isNone(parsed)) {
         sendError(request.id, "invalid_input", "Invalid height parameter.")
+
         return
       }
+
       deps.host.onResize?.(mount.mountID, parsed.value.height)
       sendOk(request.id, { ok: true })
+
       return
     }
 
     if (request.method === "session.context.read") {
       if (!hasCapability(mount, "session.context.read")) {
         sendError(request.id, "unauthorized", "Missing session.context.read capability.")
+
         return
       }
+
       const parsed = decodeContextRead(request.params ?? {})
+
       if (Option.isNone(parsed)) {
         sendError(request.id, "invalid_input", "Invalid session.context.read parameters.")
+
         return
       }
+
       if (!deps.host.readSessionContext) {
         sendError(request.id, "unavailable", "Session context provider is unavailable.")
+
         return
       }
 
@@ -586,33 +642,45 @@ export function attachWebPanelBridge(
 
       // Post-await dual verification: drop response if mount, epoch, target, or grant changed in flight.
       const latestMount = getLiveMount()
+
       if (
         !latestMount ||
         !sameTarget(latestMount.target, capturedTarget) ||
         !hasCapability(latestMount, "session.context.read")
       ) {
         sendError(request.id, "unavailable", "Mount target or authorization changed during context read.")
+
         return
       }
+
       if (!rawContext || rawContext.sessionID !== capturedTarget.sessionID) {
         sendError(request.id, "unavailable", "Bound session context is unavailable.")
+
         return
       }
+
       sendOk(request.id, boundSessionContext(rawContext, maxMessages))
+
       return
     }
 
     if (request.method === "session.intent.propose") {
       if (!hasCapability(mount, "session.intent.propose")) {
         sendError(request.id, "unauthorized", "Missing session.intent.propose capability.")
+
         return
       }
+
       const parsed = decodeIntentPropose(request.params)
+
       if (Option.isNone(parsed)) {
         sendError(request.id, "invalid_input", "Invalid session.intent.propose parameters.")
+
         return
       }
+
       const proposalID = randomUUID()
+
       const proposal: PendingPanelProposal = {
         proposalID,
         mountID: mount.mountID,
@@ -623,41 +691,57 @@ export function attachWebPanelBridge(
         kind: parsed.value.kind,
         text: parsed.value.text,
       }
+
       proposals.set(proposalID, proposal)
       deps.host.onProposalPending?.(proposal)
       sendOk(request.id, {
         proposalID,
         status: "pending_user_confirmation",
       })
+
       return
     }
 
     if (request.method === "management.rpc.call") {
       const management = mount.management
+
       if (!management) {
         sendError(request.id, "unauthorized", "This mount is not a management page.")
+
         return
       }
+
       if (!hasCapability(mount, "management.rpc")) {
         sendError(request.id, "unauthorized", "Missing management.rpc capability.")
+
         return
       }
+
       if (!ready) {
         sendError(request.id, "unavailable", "Management page handshake is incomplete.")
+
         return
       }
+
       const parsed = decodeManagementRpcCall(request.params)
+
       if (Option.isNone(parsed)) {
         sendError(request.id, "invalid_input", "Invalid management.rpc.call parameters.")
+
         return
       }
+
       const method = parsed.value.method
+
       if (!management.methods.includes(method)) {
         sendError(request.id, "unauthorized", "Method is not declared in management.rpc.methods.")
+
         return
       }
+
       const input = parsed.value.input
       const checkedInput = inspectManagementInput(input)
+
       if (!checkedInput.ok) {
         sendError(
           request.id,
@@ -666,10 +750,13 @@ export function attachWebPanelBridge(
             ? "Management RPC input exceeds the size limit."
             : "Management RPC input must be bounded JSON.",
         )
+
         return
       }
+
       if (!deps.host.callManagementRpc) {
         sendError(request.id, "unavailable", "Management RPC provider is unavailable.")
+
         return
       }
 
@@ -682,9 +769,11 @@ export function attachWebPanelBridge(
         target: { ...mount.target },
         management: { ...management, methods: [...management.methods] },
       }
+
       const controller = new AbortController()
       managementControllers.add(controller)
       const timeout = setTimeout(() => controller.abort(), WEB_PANEL_BRIDGE_LIMITS.managementTimeoutMs)
+
       try {
         const result = await deps.host.callManagementRpc({
           mount,
@@ -694,6 +783,7 @@ export function attachWebPanelBridge(
         })
 
         const latest = getLiveMount()
+
         if (
           !latest ||
           latest.mountID !== captured.mountID ||
@@ -709,17 +799,23 @@ export function attachWebPanelBridge(
         ) {
           sendError(request.id, "unavailable", "Management binding changed during the call; result discarded.")
           dispose("binding_changed")
+
           return
         }
+
         if (!result.ok) {
           sendError(request.id, result.code, result.message)
+
           if (result.invalidate) {
             dispose("binding_changed")
             deps.registry.revokeMount(mount.mountID, "management_binding_changed")
           }
+
           return
         }
+
         const checkedOutput = inspectManagementOutput(result.output)
+
         if (!checkedOutput.ok) {
           sendError(
             request.id,
@@ -728,57 +824,75 @@ export function attachWebPanelBridge(
               ? "Management RPC output exceeds the size limit."
               : "Management RPC output was rejected.",
           )
+
           return
         }
-        sendOk(request.id, result.output === undefined ? {} : { output: result.output })
+
+        sendOk(request.id, checkedOutput.value === undefined ? {} : { output: checkedOutput.value })
       } catch {
         sendError(request.id, "unavailable", "Management RPC call failed.")
       } finally {
         clearTimeout(timeout)
         managementControllers.delete(controller)
       }
+
       return
     }
 
     // panel.storage.* methods: host strictly derives (extensionID, contentDigest) from mount.
     if (!hasCapability(mount, "panel.storage")) {
       sendError(request.id, "unauthorized", "Missing panel.storage capability.")
+
       return
     }
 
     try {
       if (request.method === "panel.storage.get") {
         const parsed = decodeStorageKey(request.params)
+
         if (Option.isNone(parsed)) {
           sendError(request.id, "invalid_input", "Invalid storage key.")
+
           return
         }
+
         const value = deps.manager.storageGet(mount.extensionID, mount.contentDigest, parsed.value.key)
+
         if (!getLiveMount()) {
           sendError(request.id, "unavailable", "Panel mount is no longer active.")
+
           return
         }
+
         sendOk(request.id, { value: value === undefined ? null : value, found: value !== undefined })
+
         return
       }
 
       if (request.method === "panel.storage.set") {
         const parsed = decodeStorageSet(request.params)
+
         if (Option.isNone(parsed)) {
           sendError(request.id, "invalid_input", "Invalid storage set parameters.")
+
           return
         }
+
         deps.manager.storageSet(mount.extensionID, mount.contentDigest, parsed.value.key, parsed.value.value)
         sendOk(request.id, { ok: true })
+
         return
       }
 
       if (request.method === "panel.storage.delete") {
         const parsed = decodeStorageKey(request.params)
+
         if (Option.isNone(parsed)) {
           sendError(request.id, "invalid_input", "Invalid storage key.")
+
           return
         }
+
         deps.manager.storageDelete(mount.extensionID, mount.contentDigest, parsed.value.key)
         sendOk(request.id, { ok: true })
       }
@@ -786,24 +900,34 @@ export function attachWebPanelBridge(
       if (error instanceof ExtensionError) {
         if (error.code === "tooLarge") {
           sendError(request.id, "payload_too_large", error.message)
+
           return
         }
+
         if (error.code === "input") {
           sendError(request.id, "invalid_input", error.message)
+
           return
         }
+
         sendError(request.id, "unavailable", error.message)
+
         return
       }
+
       sendError(request.id, "unavailable", "Storage operation failed.")
     }
   }
 
   const domListener = (event: { readonly data: unknown }) => {
-    void handleMessage(event.data).catch(() => undefined)
+    void handleMessage(event).catch(() => undefined)
   }
-  const nodeListener = (eventOrData: unknown) => {
-    void handleMessage(unwrapPortPayload(eventOrData)).catch(() => undefined)
+
+  const nodeListener: PortListener = (message) => {
+    const wrapped =
+      Predicate.isObjectOrArray(message) && "data" in message && !("mountID" in message) && !("method" in message)
+
+    domListener({ data: wrapped ? message.data : message })
   }
 
   if (port.addEventListener) {
@@ -824,11 +948,15 @@ export function attachWebPanelBridge(
     })
     closed = true
     proposals.clear()
+
     for (const controller of managementControllers) controller.abort()
     managementControllers.clear()
     unsubscribeInvalidation()
+
     if (port.removeEventListener) port.removeEventListener("message", domListener)
+
     if (port.off) port.off("message", nodeListener)
+
     try {
       port.close()
     } catch {
@@ -849,30 +977,39 @@ export function attachWebPanelBridge(
       return closed
     },
 
-    pushEvent(event: "theme" | "locale" | "session.context", payload: unknown): boolean {
+    pushEvent(event: "theme" | "locale" | "session.context", payload: string | RawSessionContext): boolean {
       const mount = getLiveMount()
+
       if (!mount) return false
 
       if (event === "theme") {
         const parsed = decodeThemePayload(payload)
+
         if (Option.isNone(parsed)) return false
+
         return safePost({ mountID, epoch, event, payload: parsed.value })
       }
 
       if (event === "locale") {
         const parsed = decodeLocalePayload(payload)
+
         if (Option.isNone(parsed)) return false
+
         return safePost({ mountID, epoch, event, payload: parsed.value })
       }
 
       if (!hasCapability(mount, "session.context.read")) return false
       const parsed = decodeRawSessionContext(payload)
+
       if (Option.isNone(parsed)) return false
       const rawContext = parsed.value
+
       if (!mount.target.sessionID || rawContext.sessionID !== mount.target.sessionID) return false
+
       if (rawContext.directory !== mount.target.locationDirectory) return false
 
       const bounded = boundSessionContext(rawContext, WEB_PANEL_BRIDGE_LIMITS.maxContextMessages)
+
       return safePost({ mountID, epoch, event, payload: bounded })
     },
 
@@ -882,10 +1019,12 @@ export function attachWebPanelBridge(
      */
     async confirmProposal(proposalID: string): Promise<{ readonly applied: boolean; readonly reason?: string }> {
       const proposal = proposals.get(proposalID)
+
       if (!proposal) return { applied: false, reason: "not_found_or_expired" }
       proposals.delete(proposalID)
 
       const latest = getLiveMount()
+
       if (
         !latest ||
         latest.mountID !== proposal.mountID ||
@@ -899,6 +1038,7 @@ export function attachWebPanelBridge(
 
       if (!deps.host.applyPrefillProposal) return { applied: false, reason: "handler_unavailable" }
       await deps.host.applyPrefillProposal(proposal)
+
       return { applied: true }
     },
 
