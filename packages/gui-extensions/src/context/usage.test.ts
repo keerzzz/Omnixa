@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test"
 import type { SessionAttemptInfo, SessionMessageAssistant, SessionMessageInfo } from "@omnixa/client/promise"
 import { createStore } from "solid-js/store"
-import { breakdownMatchesCurrent, collectChildSessionIDs, sessionContextUsage, sessionWindowMetrics } from "./usage"
+import {
+  breakdownMatchesCurrent,
+  collectChildSessionIDs,
+  previousContextUsage,
+  sessionContextUsage,
+  sessionWindowMetrics,
+} from "./usage"
 
 const assistant: SessionMessageAssistant = {
   id: "msg_usage",
@@ -202,6 +208,84 @@ test("reads nested receipt updates before logical completion and after a new fal
   expect(current()?.total).toBe(250)
   setState("messages", 0, "tokens", assistant.tokens)
   expect(current()?.total).toBe(250)
+})
+
+const measured: SessionMessageAssistant = {
+  ...assistant,
+  attempts: [{ ...initial, terminal: { ...initial.terminal!, status: "completed" } }],
+}
+const running: SessionAttemptInfo = { ...initial, attemptID: "attempt_running", started: 2_000, terminal: undefined }
+const pending: SessionMessageAssistant = { ...assistant, id: "msg_running", tokens: undefined, attempts: [running] }
+
+function previous(messages: SessionMessageInfo[]) {
+  return previousContextUsage(messages, sessionContextUsage(messages))
+}
+
+test("shows only the preceding measured request while running, leaving current occupancy and compaction unknown", () => {
+  const messages: SessionMessageInfo[] = [
+    measured,
+    { type: "user", id: "msg_next", time: { created: 1_900 }, text: "Continue" },
+    pending,
+  ]
+  expect(previous(messages)?.total).toBe(350)
+  expect(previous(messages)?.message).toBe(measured)
+  expect(sessionContextUsage(messages)?.total).toBeUndefined()
+  expect(sessionWindowMetrics(sessionContextUsage(messages), 400).canCompactAt80).toBe(false)
+  expect(previous([])).toBeUndefined()
+  expect(previous([pending])).toBeUndefined()
+  expect(previous([measured, { ...pending, attempts: [initial] }])).toBeUndefined()
+  const missing = { ...running, terminal: { ...initial.terminal!, usage: undefined } }
+  expect(previous([measured, { ...pending, attempts: [missing] }])).toBeUndefined()
+})
+
+test("a retry reads only its immediately preceding attempt, including a measured failure", () => {
+  const retry: SessionAttemptInfo = { ...running, transition: "retry", ordinal: 1 }
+  const result = previous([measured, { ...pending, attempts: [initial, retry] }])
+  expect(result?.attempt).toBe(initial)
+  expect(result?.total).toBe(350)
+  expect(previous([measured, { ...pending, attempts: [retry] }])).toBeUndefined()
+  const unmeasured = { ...initial, terminal: { ...initial.terminal!, window: undefined } }
+  expect(previous([measured, { ...pending, attempts: [unmeasured, retry] }])).toBeUndefined()
+  expect(previous([measured, { ...assistant, id: "msg_missing", attempts: [unmeasured] }, pending])).toBeUndefined()
+})
+
+test("previous readings cannot cross compaction, a historical fork, or a change of session", () => {
+  const compacted: SessionMessageInfo = {
+    type: "compaction",
+    id: "msg_compacted",
+    time: { created: 1_500 },
+    reason: "auto",
+    status: "completed",
+    summary: "Summary",
+    recent: "",
+  }
+  expect(previous([measured, compacted, pending])).toBeUndefined()
+  expect(previous([{ ...measured, origin: { kind: "historical" } }, pending])).toBeUndefined()
+  expect(previousContextUsage([measured], sessionContextUsage([pending]))).toBeUndefined()
+})
+
+test("previous readings require the same physical model, connection and execution revision", () => {
+  const source: SessionAttemptInfo = {
+    ...initial,
+    connection: { type: "credential", id: "primary" },
+    sourceRevision: "version-a",
+    selectionRevision: 2,
+  }
+  const read = (change: Partial<SessionAttemptInfo>) =>
+    previous([
+      { ...measured, attempts: [source] },
+      { ...pending, attempts: [{ ...source, ...change, attemptID: running.attemptID, terminal: undefined }] },
+    ])
+  expect(read({ connection: { type: "credential", id: "primary" } })?.total).toBe(350)
+  expect(read({ connection: { type: "credential", id: "secondary" } })).toBeUndefined()
+  expect(read({ connection: { type: "env", name: "primary" } })).toBeUndefined()
+  expect(read({ connection: undefined })).toBeUndefined()
+  expect(read({ model: { ...initial.model, providerID: "other" } })).toBeUndefined()
+  expect(read({ model: { ...initial.model, id: "other" } })).toBeUndefined()
+  expect(read({ model: { ...initial.model, variant: "other" } })).toBeUndefined()
+  expect(read({ apiModelID: "other" })).toBeUndefined()
+  expect(read({ sourceRevision: "version-b" })).toBeUndefined()
+  expect(read({ selectionRevision: 3 })).toBeUndefined()
 })
 
 test("rejects stale breakdown when a newer assistant, attempt, or model becomes current", () => {

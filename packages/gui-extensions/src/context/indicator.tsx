@@ -1,5 +1,6 @@
 import { Show, createMemo, createUniqueId, type ComponentProps, type JSX } from "solid-js"
 import { ProgressCircle } from "@omnixa/ui/progress-circle"
+import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Button } from "@omnixa/ui/button"
 import { useSessionControlsExpanded } from "@omnixa/session-ui/context/controls"
@@ -7,7 +8,7 @@ import { Tooltip } from "@omnixa/ui/tooltip"
 import { useI18n } from "@omnixa/ui/context/i18n"
 import { useExtension, type MountedSession } from "../sdk"
 import { catalogModel, syncCatalog } from "./catalog"
-import { collectChildSessionIDs, sessionContextUsage, sessionWindowMetrics } from "./usage"
+import { collectChildSessionIDs, previousContextUsage, sessionContextUsage, sessionWindowMetrics } from "./usage"
 import { createSessionContextFormatter } from "./format"
 
 function ContextTooltipRow(props: { name: JSX.Element; value: JSX.Element }) {
@@ -113,11 +114,15 @@ export function SessionContextUsage(props: {
 
     if (!current) return
     const model = catalogModel(props.session, current.model, current.attempt)?.model
-    const metrics = sessionWindowMetrics(current, model?.limit.context)
+    // The last measurement is a display reference only. The panel always uses the current receipt.
+    const running = current.attempt !== undefined && current.attempt.terminal === undefined
+    const reference = running ? previousContextUsage(messages(), current) : undefined
+    const metrics = sessionWindowMetrics(reference ?? current, model?.limit.context)
     const reuse = cachedReuseRate() ?? current.reuseRate
 
     return {
-      total: current.total,
+      total: reference?.total ?? current.total,
+      running,
       usage: metrics.percent,
       reuseRate: reuse !== undefined ? Math.round(reuse) : undefined,
     }
@@ -125,6 +130,11 @@ export function SessionContextUsage(props: {
 
   const formatter = createMemo(() => createSessionContextFormatter(i18n.locale()))
   const percent = () => formatter().percent(context()?.usage)
+
+  const status = () => {
+    if (!context()?.running) return undefined
+    return ctx.t(context()?.usage == null ? "usage.measuring" : "usage.updating")
+  }
 
   const reusePercent = () => {
     const rate = context()?.reuseRate
@@ -151,24 +161,22 @@ export function SessionContextUsage(props: {
   }
 
   const circle = () => (
-    <div class="flex items-center justify-center">
-      <ProgressCircle
-        appearance="indicator"
-        size={16}
-        strokeWidth={2}
-        percentage={context()?.usage ?? 0}
-        style={{
-          "--progress-circle-background": "var(--v2-background-bg-layer-04, var(--border-weak-base))",
-          "--progress-circle-background-overlay": "var(--v2-overlay-simple-overlay-pressed, transparent)",
-          "--progress-circle-progress": "var(--v2-icon-icon-base, var(--icon-base))",
-        }}
-      />
-    </div>
-  )
-
-  const compactCircle = () => (
-    <span class="inline-flex items-center justify-center" aria-hidden="true">
-      <ProgressCircle appearance="compact" percentage={context()?.usage ?? 0} />
+    <span class="relative inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+      <Show when={context()?.usage != null} fallback={<Icon name="outline-dots" size="small" />}>
+        <ProgressCircle
+          appearance={variant() === "indicator" ? "indicator" : "compact"}
+          strokeWidth={variant() === "indicator" ? 2 : undefined}
+          percentage={context()?.usage ?? 0}
+          style={{
+            "--progress-circle-background": "var(--v2-background-bg-layer-04, var(--border-weak-base))",
+            "--progress-circle-background-overlay": "var(--v2-overlay-simple-overlay-pressed, transparent)",
+            "--progress-circle-progress": "var(--v2-icon-icon-base, var(--icon-base))",
+          }}
+        />
+      </Show>
+      <Show when={status() && context()?.usage != null}>
+        <span class="absolute size-1 rounded-full bg-current" />
+      </Show>
     </span>
   )
 
@@ -176,6 +184,7 @@ export function SessionContextUsage(props: {
     <div class="flex w-[144px] flex-col gap-2">
       <ContextTooltipRow name={ctx.t("usage.cost")} value={cost()} />
       <ContextTooltipRow name={ctx.t("usage.usage")} value={percent()} />
+      <Show when={status()}>{(text) => <span class="text-v2-text-text-base">{text()}</span>}</Show>
       <Show when={reusePercent()}>
         {(rate) => <ContextTooltipRow name={ctx.t("footer.cacheReuse")} value={rate()} />}
       </Show>
@@ -186,6 +195,13 @@ export function SessionContextUsage(props: {
   return (
     <Show when={props.session.id}>
       <div class="inline-flex min-w-0 items-center gap-1">
+        <Show when={variant() === "button" && status()}>
+          {(text) => (
+            <span id={summaryID + "-status"} class="sr-only">
+              {text()}
+            </span>
+          )}
+        </Show>
         <Show when={variant() === "button"}>
           <ActiveSubagentsPill session={props.session} onOpenSubagents={props.onOpenSubagents} />
         </Show>
@@ -200,7 +216,8 @@ export function SessionContextUsage(props: {
                     type="button"
                     variant="ghost-muted"
                     size="large"
-                    icon={compactCircle()}
+                    icon={circle()}
+                    aria-describedby={status() ? summaryID + "-status" : undefined}
                     onClick={openContext}
                     aria-label={ctx.t("usage.view")}
                   />
@@ -212,12 +229,12 @@ export function SessionContextUsage(props: {
                   size="small"
                   onClick={openContext}
                   aria-label={ctx.t("usage.view")}
-                  aria-describedby={summaryID}
+                  aria-describedby={status() ? summaryID + " " + summaryID + "-status" : summaryID}
                   class="flex h-6 min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-13-regular leading-[var(--line-height-compact,1.35)] tabular-nums"
                 >
                   <span id={summaryID} class={layout.narrow() ? "hidden" : "contents"}>
                     <span class="inline-flex items-center gap-1">
-                      {compactCircle()}
+                      {circle()}
                       <span>
                         {ctx.t("usage.usage")} {percent()}
                       </span>
@@ -235,7 +252,7 @@ export function SessionContextUsage(props: {
                   </span>
                   <Show when={layout.narrow()}>
                     <span class="inline-flex items-center gap-1" aria-hidden="true">
-                      {compactCircle()}
+                      {circle()}
                       {percent()}
                     </span>
                   </Show>
@@ -243,7 +260,7 @@ export function SessionContextUsage(props: {
               </Show>
             }
           >
-            <div class="p-1">{circle()}</div>
+            <div class="flex p-1">{circle()}</div>
           </Show>
         </Tooltip>
       </div>
