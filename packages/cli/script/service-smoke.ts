@@ -15,6 +15,7 @@ import fs from "node:fs/promises"
 import { connect } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { stripVTControlCharacters } from "node:util"
 
 const nodeBuild = process.argv.includes("--node")
 const explicitBinary = process.argv.find((arg) => arg.startsWith("--binary="))?.slice("--binary=".length)
@@ -102,7 +103,8 @@ try {
     const versionCommand = Bun.spawn([binary, "--version"], { env, stdout: "pipe", stderr: "pipe" })
     processes.push(versionCommand)
     errors.push(new Response(versionCommand.stderr).text())
-    const version = (await new Response(versionCommand.stdout).text()).trim()
+    const banner = stripVTControlCharacters(await new Response(versionCommand.stdout).text()).trimEnd()
+    const version = /^omnixa(?:-service)? v(\S+)$/.exec(banner)?.[1]
     if ((await versionCommand.exited) !== 0 || !version || version !== info.version || version !== serverInfo.version)
       throw new Error("Executable, registration and authenticated server version do not agree")
     const sha256 = await verifyImage(winner.pid)
