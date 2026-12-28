@@ -4244,7 +4244,7 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
     id: "msg_dual_user",
     type: "user",
     text: "Audit the context panel breakdown",
-    time: { created: 1000 },
+    time: { created: 100 },
   }
 
   const provenHighAssistant: SessionMessageAssistant = {
@@ -4288,7 +4288,7 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
         id: sessionID,
         title: "Dual View Session",
         cost: 0.42,
-        tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+        tokens: { input: 390, output: 130, reasoning: 0, cache: { read: 1050, write: 100 } },
         missingUsageAttempts: 0,
         unknownPriceAttempts: 0,
       },
@@ -4318,10 +4318,10 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
     },
     cacheDiagnostics: {
       [sessionID]: {
-        sessionHitRate: 75,
-        sessionCacheRead: 300,
-        sessionCacheWrite: 40,
-        sessionTotalInput: 100,
+        sessionHitRate: 72.92,
+        sessionCacheRead: 1050,
+        sessionCacheWrite: 100,
+        sessionTotalInput: 390,
         confidence: "high",
         perStep: [],
         breakdown: {
@@ -4354,83 +4354,87 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
           categories: [
             {
               category: "messages",
-              estimatedTokens: 300,
+              estimatedTokens: 600,
               calibratedTokens: 300,
               share: 37.5,
-              itemCount: 2,
-              items: [{ label: "user: Audit the context panel", estimatedTokens: 300 }],
+              itemCount: 3,
+              truncated: true,
+              items: [
+                { label: "user: Audit the context panel", estimatedTokens: 300 },
+                { label: "assistant: Checking context", estimatedTokens: 180 },
+              ],
             },
             {
               category: "system",
-              estimatedTokens: 120,
+              estimatedTokens: 240,
               calibratedTokens: 120,
               share: 15,
               itemCount: 1,
-              items: [{ label: "System prompt", estimatedTokens: 120 }],
+              items: [{ label: "System prompt", estimatedTokens: 240 }],
             },
             {
               category: "builtinTools",
-              estimatedTokens: 80,
+              estimatedTokens: 160,
               calibratedTokens: 80,
               share: 10,
               itemCount: 2,
               items: [
-                { label: "read", estimatedTokens: 40 },
-                { label: "edit", estimatedTokens: 40 },
+                { label: "read", estimatedTokens: 80 },
+                { label: "edit", estimatedTokens: 80 },
               ],
             },
             {
               category: "skills",
-              estimatedTokens: 50,
+              estimatedTokens: 100,
               calibratedTokens: 50,
               share: 6.25,
               itemCount: 1,
-              items: [{ label: "skill-audit", estimatedTokens: 50 }],
+              items: [{ label: "skill-audit", estimatedTokens: 100 }],
             },
             {
               category: "rules",
-              estimatedTokens: 40,
+              estimatedTokens: 80,
               calibratedTokens: 40,
               share: 5,
               itemCount: 1,
-              items: [{ label: "AGENTS.md", estimatedTokens: 40 }],
+              items: [{ label: "AGENTS.md", estimatedTokens: 80 }],
             },
             {
               category: "subagents",
-              estimatedTokens: 40,
+              estimatedTokens: 80,
               calibratedTokens: 40,
               share: 5,
               itemCount: 1,
-              items: [{ label: "Worker subtask summary", estimatedTokens: 40 }],
+              items: [{ label: "Worker subtask summary", estimatedTokens: 80 }],
             },
             {
               category: "plugins",
-              estimatedTokens: 30,
+              estimatedTokens: 60,
               calibratedTokens: 30,
               share: 3.75,
               itemCount: 1,
-              items: [{ label: "plugin-a", estimatedTokens: 30 }],
+              items: [{ label: "plugin-a", estimatedTokens: 60 }],
             },
             {
               category: "mcpTools",
-              estimatedTokens: 20,
+              estimatedTokens: 40,
               calibratedTokens: 20,
               share: 2.5,
               itemCount: 1,
-              items: [{ label: "docs_search", estimatedTokens: 20 }],
+              items: [{ label: "docs_search", estimatedTokens: 40 }],
             },
-            { category: "other", estimatedTokens: 20, calibratedTokens: 20, share: 2.5, itemCount: 0 },
+            { category: "other", estimatedTokens: 40, calibratedTokens: 20, share: 2.5, itemCount: 0 },
           ],
-          rawEstimatedTotal: 700,
+          rawEstimatedTotal: 1400,
         },
         telemetry: {
           source: "messages",
           counts: {
             userInputs: 1,
-            logicalSteps: 1,
+            logicalSteps: 3,
             logicalStepCoverage: "complete",
-            physicalAttempts: 1,
-            completedAttempts: 1,
+            physicalAttempts: 3,
+            completedAttempts: 3,
             failedAttempts: 0,
             cancelledAttempts: 0,
             interruptedAttempts: 0,
@@ -4441,22 +4445,22 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
             historicalMessages: 0,
           },
           cache: {
-            normalizedInput: 440,
-            cacheRead: 300,
-            cacheWrite: 40,
-            freshInput: 100,
+            normalizedInput: 1540,
+            cacheRead: 1050,
+            cacheWrite: 100,
+            freshInput: 490,
             reuseRate: 68.18,
             newRate: 31.82,
-            validSampleCount: 1,
-            totalSampleCount: 1,
+            validSampleCount: 3,
+            totalSampleCount: 3,
           },
           tokens: {
-            input: 100,
-            output: 100,
+            input: 390,
+            output: 130,
             reasoning: 0,
-            cacheRead: 300,
-            cacheWrite: 40,
-            total: 540,
+            cacheRead: 1050,
+            cacheWrite: 100,
+            total: 1670,
             thinkingShare: 0,
             costUSD: 0.42,
             unknownPriceAttempts: 0,
@@ -4476,6 +4480,38 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
           },
           recentAttempts: [
             {
+              assistantMessageID: "msg_dual_first",
+              attemptID: "att_dual_first",
+              ordinal: 0,
+              status: "completed",
+              transition: "initial",
+              model: provenHighAssistant.model,
+              apiModelID: "window-1000",
+              started: 200,
+              ended: 500,
+              inputTokens: 330,
+              cacheRead: 200,
+              cacheWrite: 10,
+              outputTokens: 10,
+              reuseRate: 60.61,
+            },
+            {
+              assistantMessageID: "msg_dual_second",
+              attemptID: "att_dual_second",
+              ordinal: 0,
+              status: "completed",
+              transition: "initial",
+              model: provenHighAssistant.model,
+              apiModelID: "window-1000",
+              started: 600,
+              ended: 1000,
+              inputTokens: 510,
+              cacheRead: 400,
+              cacheWrite: 40,
+              outputTokens: 20,
+              reuseRate: 78.43,
+            },
+            {
               assistantMessageID: "msg_dual_asst",
               attemptID: "att_dual_80",
               ordinal: 0,
@@ -4489,11 +4525,11 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
               ttftMs: 200,
               providerElapsedMs: 500,
               tps: 40,
-              inputTokens: 100,
-              cacheRead: 300,
-              cacheWrite: 40,
+              inputTokens: 700,
+              cacheRead: 450,
+              cacheWrite: 50,
               outputTokens: 100,
-              reuseRate: 68.18,
+              reuseRate: 64.29,
               windowScope: "single-iteration",
             },
           ],
@@ -4595,8 +4631,95 @@ test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, ch
   // 8 expandable rows + non-expandable Other & Remaining; single-open accordion.
   const messagesTrigger = context.locator('[data-category="messages"] [data-slot="context-row-trigger"]')
   const subagentsTrigger = context.locator('[data-category="subagents"] [data-slot="context-row-trigger"]')
+  await expect(context.locator('[data-slot="context-row-trigger"]')).toHaveCount(8)
   await expect(context.locator('[data-category="other"] [data-slot="context-row-trigger"]')).toHaveCount(0)
   await expect(context.locator('[data-category="remaining"] [data-slot="context-row-trigger"]')).toHaveCount(0)
+  await expect(context.locator('[data-category="remaining"]')).toContainText("20%")
+
+  const tree = context.getByRole("region", { name: "Context used", exact: true })
+  const map = tree.getByRole("group", { name: "Context composition breakdown", exact: true })
+  const messagesTile = map.getByRole("button", { name: "Messages · Tokens 300 · 42.9% of context used", exact: true })
+  const back = tree.getByRole("button", { name: "All context", exact: true })
+  const sessionGroup = context.getByRole("button", { name: /^Session\s*340$/ })
+  await expect(sessionGroup).toHaveAttribute("aria-expanded", "true")
+  await expect(context.getByRole("button", { name: /^Setup & rules\s*360$/ })).toHaveAttribute("aria-expanded", "true")
+  await expect(map.getByRole("button")).toHaveCount(8)
+  await expect(map.getByRole("img", { name: /^Other \/ unattributed/ })).toBeVisible()
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath("context-treemap-desktop.png"), animations: "disabled" })
+
+  await test.step("Drill down with the keyboard and preserve the unlisted share of the estimate", async () => {
+    await messagesTile.focus()
+    await expect(context.locator('[data-category="messages"]')).toHaveAttribute("data-highlighted", "true")
+    await messagesTile.press("Enter")
+    await expect(back).toBeFocused()
+    await expect(messagesTrigger).toHaveAttribute("aria-expanded", "true")
+    await expect(tree).toContainText("Showing top items (2 of 3).")
+    const omitted = map.locator('[data-slot="context-tile"]').filter({
+      has: page.getByRole("img", {
+        name: "Other items · Estimated tokens 120 · 20% of category estimate",
+        exact: true,
+      }),
+    })
+    await expect(omitted).toBeVisible()
+    await expect
+      .poll(async () => {
+        const [tile, bounds] = await Promise.all([omitted.boundingBox(), map.boundingBox()])
+        if (!tile || !bounds) return 0
+        return (tile.width * tile.height) / (bounds.width * bounds.height)
+      })
+      .toBeCloseTo(0.2, 2)
+    await page.keyboard.press("Escape")
+    await expect(messagesTile).toBeFocused()
+    await expect(messagesTrigger).toHaveAttribute("aria-expanded", "false")
+  })
+
+  await test.step("Keep the treemap, collapsed group, selected row and hovered item in sync", async () => {
+    await sessionGroup.click()
+    await expect(messagesTrigger).toBeHidden()
+    await messagesTile.click()
+    await expect(sessionGroup).toHaveAttribute("aria-expanded", "true")
+    await expect(messagesTrigger).toHaveAttribute("aria-expanded", "true")
+    await map.getByRole("img", { name: /^user: Audit the context panel · Estimated tokens 300 · 50%/ }).hover()
+    await expect(context.locator('[data-slot="context-item"][data-highlighted="true"]')).toContainText(
+      "user: Audit the context panel",
+    )
+    await context.locator('[data-slot="context-item"]').filter({ hasText: "assistant: Checking context" }).hover()
+    await expect(
+      map.locator('[data-slot="context-tile"][data-highlighted="true"]').getByRole("img"),
+    ).toHaveAccessibleName("assistant: Checking context · Estimated tokens 180 · 30% of category estimate")
+    await sessionGroup.click()
+    await expect(messagesTrigger).toBeHidden()
+    await expect(messagesTile).toBeVisible()
+    await sessionGroup.click()
+    await messagesTrigger.press("Space")
+    await expect(back).toBeVisible()
+    await back.click()
+    await expect(messagesTile).toBeFocused()
+    await expect(messagesTrigger).toHaveAttribute("aria-expanded", "false")
+  })
+
+  await test.step("Switch metrics without refetching or using the session average for the latest attempt", async () => {
+    const timeline = context.getByRole("region", { name: "Context over time", exact: true })
+    const controls = timeline.getByRole("group", { name: "Context metric", exact: true })
+    await expect(controls.getByRole("button", { name: "Added", exact: true })).toHaveAttribute("aria-pressed", "true")
+    await expect(timeline.getByRole("img", { name: "Added over time", exact: true })).toBeVisible()
+    await timeline.getByLabel("Recent attempt values", { exact: true }).press("Enter")
+    await expect(timeline.getByRole("listitem")).toHaveText([
+      "Sample 1 · Baseline 330",
+      "Sample 2 · 180",
+      "Sample 3 · 190",
+    ])
+    await expect(timeline.getByText("Peak +190", { exact: true })).toBeVisible()
+    await controls.getByRole("button", { name: "Total", exact: true }).click()
+    await expect(timeline.getByRole("img", { name: "Input tokens over time", exact: true })).toBeVisible()
+    await expect(timeline.getByText("Latest 700", { exact: true })).toBeVisible()
+    await controls.getByRole("button", { name: "Cache", exact: true }).click()
+    await expect(timeline.getByRole("img", { name: "Cache reuse rate", exact: true })).toBeVisible()
+    await expect(timeline.getByText("Latest 64.29%", { exact: true })).toBeVisible()
+    expect(panelExclusiveRequests.filter((path) => path.endsWith("/cache-diagnostics"))).toHaveLength(1)
+    expect(panelExclusiveRequests.filter((path) => path.endsWith("/meta"))).toHaveLength(1)
+  })
 
   await messagesTrigger.click()
   await expect(messagesTrigger).toHaveAttribute("aria-expanded", "true")
@@ -4772,9 +4895,35 @@ test("uses the actual attempt account for context capacity while the session def
   await expect(page.getByText("Account B completed this request", { exact: true })).toBeVisible()
 })
 
+async function expectContextIndicator(page: Page, percent: number | undefined) {
+  const tab = page.getByRole("tab", { name: "Context", exact: true })
+  const ring = tab.locator('[data-appearance="indicator"] [data-slot="progress-circle-progress"]')
+  const usage = page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true })
+  await expect(tab).toBeVisible()
+  if (percent === undefined) {
+    await expect(usage).toContainText("Context —")
+    await expect(ring).toHaveCount(0)
+    return
+  }
+
+  await expect(usage).toContainText(`Context ${percent}%`)
+  await expect(ring).toBeVisible()
+  // The tab has no text percentage. Measure the arc actually displayed after the transition.
+  await expect
+    .poll(() =>
+      ring.evaluate((node) => {
+        const style = getComputedStyle(node)
+        const remaining = Number.parseFloat(style.strokeDashoffset) / Number.parseFloat(style.strokeDasharray)
+        return Math.round(100 * (1 - remaining))
+      }),
+    )
+    .toBe(percent)
+}
+
 test("revokes 80% compact button when a newer unmeasured attempt starts after an 80% request", async ({ page }) => {
   const sessionID = "ses_stale_window_guard"
   const compactRequests: string[] = []
+  const stream = await installSseTransport(page, { server: SERVER })
 
   page.on("request", (request) => {
     const pathname = new URL(request.url()).pathname
@@ -4814,31 +4963,6 @@ test("revokes 80% compact button when a newer unmeasured attempt starts after an
     content: [{ type: "text", text: "Request A finished at 80%" }],
   }
 
-  // Request B has started without terminal usage yet while diagnostics cache still holds A's 800/1000 breakdown.
-  const messageB: SessionMessageAssistant = {
-    id: "msg_req_b",
-    type: "assistant",
-    agent: "build",
-    model: { providerID: "context-provider", id: "window-1000" },
-    attempts: [
-      {
-        ordinal: 0,
-        attemptID: "att_req_b",
-        agent: "build",
-        selection: { type: "group", groupID: "context-balanced" },
-        model: { providerID: "context-provider", id: "window-1000" },
-        apiModelID: "window-1000",
-        quote: { status: "unknown" },
-        goalRefs: [],
-        transition: "initial",
-        started: 2000,
-        observations: [],
-      },
-    ],
-    time: { created: 2000 },
-    content: [],
-  }
-
   await openSession(page, {
     name: "Stale Window Guard",
     sessions: [
@@ -4854,7 +4978,6 @@ test("revokes 80% compact button when a newer unmeasured attempt starts after an
         { id: "msg_u1", type: "user", text: "Start request A", time: { created: 900 } },
         messageA,
         { id: "msg_u2", type: "user", text: "Start request B", time: { created: 1900 } },
-        messageB,
       ],
     }),
     provider: {
@@ -4902,14 +5025,66 @@ test("revokes 80% compact button when a newer unmeasured attempt starts after an
     },
   })
 
+  await stream.waitForConnection()
   await expect(page.getByText("Request A finished at 80%", { exact: true })).toBeVisible()
-  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const usage = page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true })
+  await usage.click()
   const context = page.locator('[data-slot="session-usage-content"]')
+  const compact = context.getByRole("button", { name: "Compact context", exact: true })
   await expect(context.getByRole("tab", { name: "Context Composition", exact: true })).toBeVisible()
+  await expect(context).toContainText("800 / 1,000 (80%)")
+  await expect(context).toContainText("Calibrated to provider input")
+  await expect(compact).toBeEnabled()
+  await expectContextIndicator(page, 80)
 
-  // Request B has no measured window yet: stale A breakdown (800/1000) must NOT enable Compact context.
-  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
+  // The indicators can retain A's measurement while B is running. Compaction requires B's own measurement.
+  await stream.send({
+    id: "evt_req_b_started",
+    type: SessionEvent.Attempt.Started.type,
+    created: 2000,
+    durable: { aggregateID: sessionID, seq: 2, version: 1 },
+    data: {
+      sessionID,
+      assistantMessageID: "msg_req_b",
+      ordinal: 0,
+      attemptID: "att_req_b",
+      agent: "build",
+      selection: { type: "group", groupID: "context-balanced" },
+      model: messageA.model,
+      apiModelID: "window-1000",
+      quote: { status: "unknown" },
+      goalRefs: [],
+      transition: "initial",
+      started: 2000,
+    },
+  })
+  await expect(compact).toHaveCount(0)
   await expect(context).not.toContainText("800 / 1,000 (80%)")
+  await expect(usage).toHaveAccessibleDescription(/Updating/)
+  await expectContextIndicator(page, 80)
+
+  await stream.send({
+    id: "evt_req_b_ended",
+    type: SessionEvent.Attempt.Ended.type,
+    created: 2300,
+    durable: { aggregateID: sessionID, seq: 3, version: 1 },
+    data: {
+      sessionID,
+      assistantMessageID: "msg_req_b",
+      ordinal: 0,
+      terminal: {
+        status: "completed",
+        ended: 2300,
+        outputStarted: true,
+        usage: { input: 100, output: 30, reasoning: 10, cache: { read: 100, write: 10 } },
+        window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+      },
+    },
+  })
+  await expect(context).toContainText("250 / 1,000 (25%)")
+  await expect(compact).toHaveCount(0)
+  await expectContextIndicator(page, 25)
+  await expect(usage).not.toHaveAccessibleDescription(/Updating/)
   expect(compactRequests).toEqual([])
 })
 
@@ -5068,6 +5243,7 @@ test("revokes 80% compact button immediately when revert removes the latest assi
   const context = page.locator('[data-slot="session-usage-content"]')
   await expect(context).toContainText("800 / 1,000 (80%)")
   await expect(context.getByRole("button", { name: "Compact context", exact: true })).toBeEnabled()
+  await expectContextIndicator(page, 80)
 
   // Commit revert deleting msg_rev_u1 and msg_rev_a while the diagnostics refresh stays in flight.
   reverted = true
@@ -5081,6 +5257,7 @@ test("revokes 80% compact button immediately when revert removes the latest assi
 
   await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
   await expect(context).not.toContainText("800 / 1,000 (80%)")
+  await expectContextIndicator(page, undefined)
   expect(compactRequests).toEqual([])
   holdRefresh.resolve()
 })
@@ -5457,6 +5634,17 @@ test("Context panel distinguishes calibrated-partial HTTP body attribution from 
   const context = page.locator('[data-slot="session-usage-content"]')
   await expect(context).toContainText("Calibrated to provider input")
   await expect(context).toContainText("4,196 / 8,000")
+  await expect(context.getByRole("region", { name: "Context over time", exact: true })).toContainText(
+    "No finalized attempt metrics recorded yet.",
+  )
+  const tree = context.getByRole("region", { name: "Context used", exact: true })
+  const messagesTile = tree.getByRole("button", { name: "Messages · Tokens 4,096 · 100% of context used", exact: true })
+  await messagesTile.press("Enter")
+  const back = tree.getByRole("button", { name: "All context", exact: true })
+  await expect(back).toBeFocused()
+  await expect(tree).toContainText("No itemized sources were recorded for this category.")
+  await back.click()
+  await expect(messagesTile).toBeFocused()
 
   await page.goto(sessionHref(partialID))
   await expectSessionTitle(page, "Partial Calibrated")
@@ -5465,6 +5653,7 @@ test("Context panel distinguishes calibrated-partial HTTP body attribution from 
   await expect(context).not.toContainText("Calibrated to provider input")
   await expect(context).toContainText("4,196 / 8,000")
   await expect(context.locator('[data-category="other"]')).toContainText("4,088")
+  await expect(tree).toContainText("Click a category to inspect its items")
   for (const [id, title, obsolete] of [
     [grownID, "Replaced smaller input", "3,000"],
     [replacedID, "Replaced input", "12,000"],
@@ -5474,10 +5663,15 @@ test("Context panel distinguishes calibrated-partial HTTP body attribution from 
     await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
     await expect(context).toContainText("Calibrated total · partial attribution")
     await expect(context.locator('[data-category="other"]')).toContainText("4,096")
+    await expect(tree.getByRole("img", { name: /^Other \/ unattributed · Tokens 4,096 · 100%/ })).toBeVisible()
+    await expect(tree.getByRole("button")).toHaveCount(0)
+    await expect(tree).not.toContainText("Click a category to inspect its items")
     const system = context.locator('[data-category="system"]')
     await expect(system).toContainText("—")
     await expect(system).not.toContainText(obsolete)
     await system.locator('[data-slot="context-row-trigger"]').click()
     await expect(system).not.toContainText("Removed prompt")
+    await expect(tree).toContainText("No itemized sources were recorded for this category.")
+    await expect(tree).not.toContainText("Removed prompt")
   }
 })

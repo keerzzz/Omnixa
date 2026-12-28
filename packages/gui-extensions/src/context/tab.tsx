@@ -12,26 +12,19 @@ import { useI18n } from "@omnixa/ui/context/i18n"
 import { File } from "@omnixa/session-ui/file"
 import { Markdown } from "@omnixa/session-ui/markdown"
 import type { SessionMessageInfo, SessionInstanceToolSummary } from "@omnixa/client/promise"
+import type { InputCategoryKey } from "@omnixa/schema/session-attempt"
 import { TokenUsage } from "@omnixa/schema/token-usage"
-import { createKeyed, useExtension, usePanel, type MountedSession, type SessionScreen } from "../sdk"
+import { createKeyed, createVisitState, useExtension, usePanel, type MountedSession, type SessionScreen } from "../sdk"
 import { catalogModel, syncCatalog } from "./catalog"
 import { SessionStatsCharts } from "./charts"
+import { categoryGroup, sumTokens, type ContextGroup } from "./composition"
+import { ContextTreemap, type ContextHighlight } from "./treemap"
+import { ContextTimeline } from "./timeline"
 import { fetchSessionExport, sessionExportFilename } from "./export"
 import { createSessionContextFormatter } from "./format"
 import { breakdownMatchesCurrent, isDescendantSession, sessionContextUsage, sessionWindowMetrics } from "./usage"
 
-type ContextCategoryKey =
-  | "messages"
-  | "system"
-  | "builtinTools"
-  | "skills"
-  | "rules"
-  | "subagents"
-  | "plugins"
-  | "mcpTools"
-  | "other"
-
-const CATEGORY_ORDER: readonly ContextCategoryKey[] = [
+const CATEGORY_ORDER: readonly InputCategoryKey[] = [
   "messages",
   "system",
   "builtinTools",
@@ -43,23 +36,23 @@ const CATEGORY_ORDER: readonly ContextCategoryKey[] = [
   "other",
 ]
 
-const isExpandableCategory = (key: ContextCategoryKey) => key !== "other"
+const isExpandableCategory = (key: InputCategoryKey) => key !== "other"
 
-const CATEGORY_COLORS: Record<ContextCategoryKey, string> = {
-  messages: "var(--ctx-cat-messages)",
-  system: "var(--ctx-cat-system)",
-  builtinTools: "var(--ctx-cat-builtinTools)",
-  skills: "var(--ctx-cat-skills)",
-  rules: "var(--ctx-cat-rules)",
-  subagents: "var(--ctx-cat-subagents)",
-  plugins: "var(--ctx-cat-plugins)",
-  mcpTools: "var(--ctx-cat-mcpTools)",
-  other: "var(--ctx-cat-other)",
-}
+const CATEGORY_ICONS = {
+  messages: "speech-bubble",
+  system: "sliders",
+  builtinTools: "code",
+  skills: "graduation-cap",
+  rules: "bullet-list",
+  subagents: "subagent",
+  plugins: "extensions",
+  mcpTools: "mcp",
+  other: "outline-dots",
+} as const
 
 export type ContextFocusRequest = {
   readonly sessionID: string
-  readonly category: ContextCategoryKey
+  readonly category: InputCategoryKey
   readonly seq: number
 }
 
@@ -162,8 +155,14 @@ export default function SessionContextTab(props: {
   const baseId = createUniqueId()
 
   const [view, setView] = createSignal<"composition" | "stats">("composition")
-  const [expanded, setExpanded] = createSignal<ContextCategoryKey | undefined>(undefined)
-  const [highlighted, setHighlighted] = createSignal<ContextCategoryKey | undefined>(undefined)
+  const [expanded, selectCategory] = createVisitState<InputCategoryKey | undefined>(undefined)
+  const [highlighted, setHighlighted] = createVisitState<ContextHighlight | undefined>(undefined)
+  const [groups, setGroups] = createVisitState({ session: true, setup: true })
+  const setExpanded = (key: InputCategoryKey | undefined) => {
+    setHighlighted(undefined)
+    selectCategory(key)
+    if (key !== undefined && !groups()[categoryGroup(key)]) setGroups({ ...groups(), [categoryGroup(key)]: true })
+  }
 
   const [metrics, setMetrics] = createStore<{
     owner: symbol | undefined
@@ -526,7 +525,6 @@ export default function SessionContextTab(props: {
   const categoryRows = createMemo(() => {
     const matched = matchedBreakdown()
     const byKey = new Map((matched?.categories ?? []).map((item) => [item.category, item]))
-    const denom = windowSummary().limit ?? matched?.window.inputTokens ?? matched?.rawEstimatedTotal ?? 0
 
     return CATEGORY_ORDER.map((key) => {
       const entry = byKey.get(key)
@@ -534,21 +532,25 @@ export default function SessionContextTab(props: {
       const tokens =
         matched?.calibration === "estimated-uncalibrated" ? entry?.estimatedTokens : entry?.calibratedTokens
 
-      const barShare = tokens !== undefined && denom > 0 ? Math.max(0, Math.min(100, (tokens / denom) * 100)) : 0
-
       return {
         key,
         expandable: isExpandableCategory(key),
-        color: CATEGORY_COLORS[key],
+        color: `var(--ctx-cat-${key})`,
+        icon: CATEGORY_ICONS[key],
         tokens,
-        share: entry?.share,
-        barShare,
+        estimatedTokens: entry?.estimatedTokens,
         itemCount: tokens === undefined ? 0 : (entry?.itemCount ?? 0),
         items: tokens === undefined ? [] : (entry?.items ?? []),
         truncated: tokens !== undefined && entry?.truncated === true,
       }
     })
   })
+
+  const usedTotal = createMemo(() => sumTokens(categoryRows()))
+  const groupedRows = createMemo(() => ({
+    session: categoryRows().filter((row) => categoryGroup(row.key) === "session"),
+    setup: categoryRows().filter((row) => categoryGroup(row.key) === "setup"),
+  }))
 
   const familyComplete = createMemo(() => (props.session.id ? data().session.familyComplete(props.session.id) : false))
 
@@ -810,9 +812,20 @@ export default function SessionContextTab(props: {
     setView((currentView) => (currentView === "composition" ? "stats" : "composition"))
   }
 
-  const toggleCategory = (key: ContextCategoryKey) => {
+  const toggleCategory = (key: InputCategoryKey) => {
     if (!isExpandableCategory(key)) return
-    setExpanded((currentKey) => (currentKey === key ? undefined : key))
+    setExpanded(expanded() === key ? undefined : key)
+  }
+
+  const closeCategory = (key: InputCategoryKey) => {
+    setExpanded(undefined)
+    const target = document.getElementById(baseId + "-tile-" + key) ?? document.getElementById(baseId + "-row-" + key)
+    target?.focus()
+  }
+  const changeGroup = (group: ContextGroup, open: boolean) => {
+    setGroups({ ...groups(), [group]: open })
+    const key = expanded()
+    if (!open && key && categoryGroup(key) === group) setExpanded(undefined)
   }
 
   const compositionTabId = `${baseId}-tab-composition`
@@ -871,6 +884,13 @@ export default function SessionContextTab(props: {
             id={compositionPanelId}
             role="tabpanel"
             aria-labelledby={compositionTabId}
+            onKeyDown={(event) => {
+              const key = expanded()
+              if (!key || event.key !== "Escape" || event.defaultPrevented) return
+              event.preventDefault()
+              event.stopPropagation()
+              closeCategory(key)
+            }}
             class="flex min-w-0 flex-col gap-6"
           >
             <section aria-label={ctx.t("composition.title")} class="flex min-w-0 flex-col gap-3">
@@ -945,360 +965,415 @@ export default function SessionContextTab(props: {
                 )}
               </Show>
 
+              <Show when={matchedBreakdown() || expanded()}>
+                <ContextTreemap
+                  baseId={baseId}
+                  rows={categoryRows()}
+                  total={usedTotal()}
+                  expanded={expanded()}
+                  highlighted={highlighted()}
+                  onHighlight={setHighlighted}
+                  onOpen={toggleCategory}
+                  onClose={closeCategory}
+                  format={formatter()}
+                />
+              </Show>
+
+              <ContextTimeline attempts={telemetry()?.recentAttempts ?? []} format={formatter()} />
+
               <Show
                 when={matchedBreakdown() || windowSummary().total !== undefined}
                 fallback={<p class="text-12-regular text-v2-text-text-muted">{ctx.t("composition.empty")}</p>}
               >
-                <div data-slot="context-bar" role="group" aria-label={ctx.t("composition.barLabel")}>
-                  <For each={categoryRows()}>
-                    {(row) => (
-                      <Show when={row.barShare > 0}>
-                        <button
-                          type="button"
-                          data-slot="context-bar-segment"
-                          data-interactive={row.expandable ? "true" : "false"}
-                          data-dimmed={highlighted() !== undefined && highlighted() !== row.key ? "true" : "false"}
-                          aria-label={`${ctx.t(`composition.category.${row.key}`)}: ${formatter().number(row.tokens)}`}
-                          style={{
-                            width: `${row.barShare}%`,
-                            "background-color": row.color,
-                          }}
-                          onMouseEnter={() => setHighlighted(row.key)}
-                          onMouseLeave={() => setHighlighted(undefined)}
-                          onFocus={() => setHighlighted(row.key)}
-                          onBlur={() => setHighlighted(undefined)}
-                          onClick={() => toggleCategory(row.key)}
-                        />
-                      </Show>
-                    )}
-                  </For>
-                </div>
+                <div class="flex min-w-0 flex-col gap-3">
+                  <For each={["session", "setup"] as const}>
+                    {(group) => (
+                      <Collapsible
+                        open={groups()[group]}
+                        onOpenChange={(open) => changeGroup(group, open)}
+                        variant="ghost"
+                      >
+                        <Collapsible.Trigger data-slot="context-group-trigger">
+                          <span>{ctx.t("composition.group." + group)}</span>
+                          <span class="flex items-center gap-2">
+                            <span class="text-12-regular text-v2-text-text-muted tabular-nums">
+                              {formatter().number(sumTokens(groupedRows()[group]))}
+                            </span>
+                            <Icon name={groups()[group] ? "chevron-down" : "chevron-right"} size="small" />
+                          </span>
+                        </Collapsible.Trigger>
+                        <Collapsible.Content class="flex min-w-0 flex-col gap-1">
+                          <For each={groupedRows()[group]}>
+                            {(row) => {
+                              const panelId = `${baseId}-cat-${row.key}`
+                              const isExpanded = () => row.expandable && expanded() === row.key
+                              const isHighlighted = () => highlighted()?.key === row.key
+                              const values = () => (
+                                <span class="flex shrink-0 items-center gap-2 tabular-nums">
+                                  <span class="text-text-strong">{formatter().number(row.tokens)}</span>
+                                  <Show when={formatter().share(row.tokens, usedTotal())}>
+                                    {(share) => <span class="context-share">{share()}</span>}
+                                  </Show>
+                                  <Show when={row.expandable}>
+                                    <Icon
+                                      name={isExpanded() ? "chevron-down" : "chevron-right"}
+                                      size="small"
+                                      class="text-text-weak"
+                                    />
+                                  </Show>
+                                </span>
+                              )
 
-                <div class="flex min-w-0 flex-col gap-1">
-                  <For each={categoryRows()}>
-                    {(row) => {
-                      const panelId = `${baseId}-cat-${row.key}`
-                      const isExpanded = () => row.expandable && expanded() === row.key
-                      const isHighlighted = () => highlighted() === row.key
-
-                      return (
-                        <div
-                          data-slot="context-row"
-                          data-category={row.key}
-                          data-expanded={isExpanded() ? "true" : "false"}
-                          data-highlighted={isHighlighted() ? "true" : "false"}
-                          onMouseEnter={() => setHighlighted(row.key)}
-                          onMouseLeave={() => setHighlighted(undefined)}
-                        >
-                          <Show
-                            when={row.expandable}
-                            fallback={
-                              <div data-slot="context-row-static">
-                                <span class="flex min-w-0 items-center gap-2">
-                                  <span data-slot="context-dot" style={{ "background-color": row.color }} />
-                                  <span class="truncate text-text-base">
-                                    {ctx.t(`composition.category.${row.key}`)}
-                                  </span>
-                                </span>
-                                <span class="shrink-0 tabular-nums text-text-strong">
-                                  {formatter().number(row.tokens)}
-                                </span>
-                              </div>
-                            }
-                          >
-                            <button
-                              type="button"
-                              data-slot="context-row-trigger"
-                              aria-expanded={isExpanded()}
-                              aria-controls={panelId}
-                              onClick={() => toggleCategory(row.key)}
-                            >
-                              <span class="flex min-w-0 items-center gap-2">
-                                <span data-slot="context-dot" style={{ "background-color": row.color }} />
-                                <span class="truncate text-text-strong">
-                                  {ctx.t(`composition.category.${row.key}`)}
-                                </span>
-                                <Show when={row.itemCount > 0}>
-                                  <span class="text-12-regular text-v2-text-text-muted tabular-nums">
-                                    ({row.itemCount})
-                                  </span>
-                                </Show>
-                              </span>
-                              <span class="flex shrink-0 items-center gap-2 tabular-nums">
-                                <span class="text-text-strong">{formatter().number(row.tokens)}</span>
-                                <Icon
-                                  name={isExpanded() ? "chevron-down" : "chevron-right"}
-                                  size="small"
-                                  class="text-text-weak"
-                                />
-                              </span>
-                            </button>
-                            <Show when={isExpanded()}>
-                              <div id={panelId} class="flex min-w-0 flex-col gap-3 px-3 pb-3 pt-1 text-12-regular">
-                                <Show
-                                  when={row.items.length > 0}
-                                  fallback={
-                                    <Show when={row.key !== "messages" && row.key !== "subagents"}>
-                                      <p class="text-v2-text-text-muted">{ctx.t("composition.emptyDetails")}</p>
-                                    </Show>
-                                  }
+                              return (
+                                <div
+                                  data-slot="context-row"
+                                  data-category={row.key}
+                                  data-expanded={isExpanded() ? "true" : "false"}
+                                  data-highlighted={isHighlighted() ? "true" : "false"}
+                                  onMouseEnter={() => setHighlighted({ key: row.key })}
+                                  onMouseLeave={() => setHighlighted(undefined)}
                                 >
-                                  <div class="flex flex-col gap-1">
-                                    <Show when={row.key === "subagents"}>
-                                      <div class="text-12-medium text-text-strong">
-                                        {ctx.t("detail.parentSubagentSummary")}
-                                      </div>
-                                    </Show>
-                                    <For each={row.items}>
-                                      {(item) => (
-                                        <div class="flex items-center justify-between gap-2">
-                                          <span class="min-w-0 truncate text-text-base">{item.label}</span>
-                                          <span class="shrink-0 tabular-nums text-v2-text-text-muted">
-                                            {formatter().number(item.estimatedTokens)}
+                                  <Show
+                                    when={row.expandable}
+                                    fallback={
+                                      <div data-slot="context-row-static">
+                                        <span class="flex min-w-0 items-center gap-2">
+                                          <Icon name={row.icon} size="small" />
+                                          <span class="truncate text-text-base">
+                                            {ctx.t(`composition.category.${row.key}`)}
                                           </span>
-                                        </div>
-                                      )}
-                                    </For>
-                                    <Show when={row.truncated}>
-                                      <p class="text-v2-text-text-muted">
-                                        {ctx.t("composition.truncated", {
-                                          shown: row.items.length,
-                                          total: row.itemCount,
-                                        })}
-                                      </p>
-                                    </Show>
-                                  </div>
-                                </Show>
-
-                                <Show when={row.key === "messages"}>
-                                  <div class="flex flex-col gap-2 border-t border-border-weak-base pt-2">
-                                    <div class="text-12-medium text-text-strong">
-                                      {ctx.t("detail.recordedActivity")}
-                                    </div>
-                                    <p class="text-v2-text-text-muted">{ctx.t("detail.recordedActivityScope")}</p>
-                                    <Show
-                                      when={(() => {
-                                        const activity = telemetry()?.activity
-
-                                        return activity && (activity.files.length > 0 || activity.commands.length > 0)
-                                          ? activity
-                                          : undefined
-                                      })()}
-                                      fallback={<p class="text-v2-text-text-muted">{ctx.t("detail.noActivity")}</p>}
+                                        </span>
+                                        {values()}
+                                      </div>
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      id={baseId + "-row-" + row.key}
+                                      data-slot="context-row-trigger"
+                                      onFocus={() => setHighlighted({ key: row.key })}
+                                      onBlur={() => setHighlighted(undefined)}
+                                      aria-expanded={isExpanded()}
+                                      aria-controls={panelId}
+                                      onClick={() => toggleCategory(row.key)}
                                     >
-                                      {(activity) => (
-                                        <>
-                                          <Show when={activity().files.length > 0}>
-                                            <div class="flex flex-col gap-1">
-                                              <div class="text-12-medium text-text-base">{ctx.t("detail.files")}</div>
-                                              <For each={activity().files}>
-                                                {(file) => (
-                                                  <div class="flex items-center justify-between gap-2">
-                                                    <span class="min-w-0 truncate text-text-base">{file.path}</span>
-                                                    <span class="shrink-0 text-v2-text-text-muted">
-                                                      {file.operations.join("/")} ({file.count})
-                                                    </span>
-                                                  </div>
-                                                )}
-                                              </For>
-                                            </div>
-                                          </Show>
-                                          <Show when={activity().commands.length > 0}>
-                                            <div class="flex flex-col gap-1">
-                                              <div class="text-12-medium text-text-base">
-                                                {ctx.t("detail.commands")}
+                                      <span class="flex min-w-0 items-center gap-2">
+                                        <Icon name={row.icon} size="small" />
+                                        <span class="truncate text-text-strong">
+                                          {ctx.t(`composition.category.${row.key}`)}
+                                        </span>
+                                        <Show when={row.itemCount > 0}>
+                                          <span class="text-12-regular text-v2-text-text-muted tabular-nums">
+                                            ({row.itemCount})
+                                          </span>
+                                        </Show>
+                                      </span>
+                                      {values()}
+                                    </button>
+                                    <Show when={isExpanded()}>
+                                      <div
+                                        id={panelId}
+                                        class="flex min-w-0 flex-col gap-3 px-3 pb-3 pt-1 text-12-regular"
+                                      >
+                                        <Show
+                                          when={row.items.length > 0}
+                                          fallback={
+                                            <Show when={row.key !== "messages" && row.key !== "subagents"}>
+                                              <p class="text-v2-text-text-muted">{ctx.t("composition.emptyDetails")}</p>
+                                            </Show>
+                                          }
+                                        >
+                                          <div class="flex flex-col gap-1">
+                                            <Show when={row.key === "subagents"}>
+                                              <div class="text-12-medium text-text-strong">
+                                                {ctx.t("detail.parentSubagentSummary")}
                                               </div>
-                                              <For each={activity().commands}>
-                                                {(cmd) => (
-                                                  <div class="flex items-center justify-between gap-2">
-                                                    <span class="min-w-0 truncate text-text-base">{cmd.label}</span>
-                                                    <span class="shrink-0 tabular-nums text-v2-text-text-muted">
-                                                      ×{cmd.count}
-                                                    </span>
-                                                  </div>
-                                                )}
-                                              </For>
+                                            </Show>
+                                            <For each={row.items}>
+                                              {(item, index) => (
+                                                <div
+                                                  data-slot="context-item"
+                                                  data-highlighted={isHighlighted() && highlighted()?.item === index()}
+                                                  data-dimmed={
+                                                    isHighlighted() &&
+                                                    highlighted()?.item !== undefined &&
+                                                    highlighted()?.item !== index()
+                                                  }
+                                                  onMouseEnter={() => setHighlighted({ key: row.key, item: index() })}
+                                                  onMouseLeave={() => setHighlighted({ key: row.key })}
+                                                  class="flex items-center justify-between gap-2"
+                                                >
+                                                  <span class="min-w-0 truncate text-text-base">{item.label}</span>
+                                                  <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                                                    {formatter().number(item.estimatedTokens)}
+                                                  </span>
+                                                </div>
+                                              )}
+                                            </For>
+                                            <Show when={row.truncated}>
+                                              <p class="text-v2-text-text-muted">
+                                                {ctx.t("composition.truncated", {
+                                                  shown: row.items.length,
+                                                  total: row.itemCount,
+                                                })}
+                                              </p>
+                                            </Show>
+                                          </div>
+                                        </Show>
+
+                                        <Show when={row.key === "messages"}>
+                                          <div class="flex flex-col gap-2 border-t border-border-weak-base pt-2">
+                                            <div class="text-12-medium text-text-strong">
+                                              {ctx.t("detail.recordedActivity")}
                                             </div>
-                                          </Show>
-                                        </>
-                                      )}
-                                    </Show>
-                                  </div>
-                                </Show>
+                                            <p class="text-v2-text-text-muted">
+                                              {ctx.t("detail.recordedActivityScope")}
+                                            </p>
+                                            <Show
+                                              when={(() => {
+                                                const activity = telemetry()?.activity
 
-                                <Show when={row.key === "subagents"}>
-                                  <div class="flex flex-col gap-2 border-t border-border-weak-base pt-2">
-                                    <div class="flex items-center justify-between gap-2">
-                                      <span class="text-12-medium text-text-strong">
-                                        {ctx.t("detail.childSessions")}
-                                      </span>
-                                      <span class="text-12-regular text-v2-text-text-muted">
-                                        {familyComplete()
-                                          ? ctx.t("detail.childComplete")
-                                          : ctx.t("detail.childDiscovered")}
-                                      </span>
-                                    </div>
-                                    <p class="text-v2-text-text-muted">{ctx.t("detail.childSessionsScope")}</p>
-                                    <Show
-                                      when={childMembers().length > 0}
-                                      fallback={<p class="text-v2-text-text-muted">{ctx.t("detail.noChildren")}</p>}
-                                    >
-                                      <div class="flex flex-col gap-2">
-                                        <For each={childMembers()}>
-                                          {(child) => {
-                                            const toolsOpen = () =>
-                                              metrics.childOwner === metricOwner()?.key && metrics.childID === child.id
+                                                return activity &&
+                                                  (activity.files.length > 0 || activity.commands.length > 0)
+                                                  ? activity
+                                                  : undefined
+                                              })()}
+                                              fallback={
+                                                <p class="text-v2-text-text-muted">{ctx.t("detail.noActivity")}</p>
+                                              }
+                                            >
+                                              {(activity) => (
+                                                <>
+                                                  <Show when={activity().files.length > 0}>
+                                                    <div class="flex flex-col gap-1">
+                                                      <div class="text-12-medium text-text-base">
+                                                        {ctx.t("detail.files")}
+                                                      </div>
+                                                      <For each={activity().files}>
+                                                        {(file) => (
+                                                          <div class="flex items-center justify-between gap-2">
+                                                            <span class="min-w-0 truncate text-text-base">
+                                                              {file.path}
+                                                            </span>
+                                                            <span class="shrink-0 text-v2-text-text-muted">
+                                                              {file.operations.join("/")} ({file.count})
+                                                            </span>
+                                                          </div>
+                                                        )}
+                                                      </For>
+                                                    </div>
+                                                  </Show>
+                                                  <Show when={activity().commands.length > 0}>
+                                                    <div class="flex flex-col gap-1">
+                                                      <div class="text-12-medium text-text-base">
+                                                        {ctx.t("detail.commands")}
+                                                      </div>
+                                                      <For each={activity().commands}>
+                                                        {(cmd) => (
+                                                          <div class="flex items-center justify-between gap-2">
+                                                            <span class="min-w-0 truncate text-text-base">
+                                                              {cmd.label}
+                                                            </span>
+                                                            <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                                                              ×{cmd.count}
+                                                            </span>
+                                                          </div>
+                                                        )}
+                                                      </For>
+                                                    </div>
+                                                  </Show>
+                                                </>
+                                              )}
+                                            </Show>
+                                          </div>
+                                        </Show>
 
-                                            return (
-                                              <div class="flex flex-col gap-1.5 rounded-md border border-border-weak-base p-2">
-                                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                                  <div class="min-w-0 truncate font-medium text-text-strong">
-                                                    {child.title}
-                                                  </div>
-                                                  <span class="text-12-regular text-v2-text-text-muted">
-                                                    {child.running
-                                                      ? ctx.t("detail.childRunning")
-                                                      : ctx.t("detail.childIdle")}
-                                                  </span>
-                                                </div>
-                                                <div class="flex flex-wrap gap-x-3 gap-y-1 text-v2-text-text-muted tabular-nums">
-                                                  <Show when={child.role}>
-                                                    <span>
-                                                      {ctx.t("detail.childRole")}: {child.role}
-                                                    </span>
-                                                  </Show>
-                                                  <Show when={child.agent}>
-                                                    <span>
-                                                      {ctx.t("detail.childAgent")}: {child.agent}
-                                                    </span>
-                                                  </Show>
-                                                  <span>
-                                                    {ctx.t("detail.childWindow")}:{" "}
-                                                    {child.windowTotal !== undefined
-                                                      ? formatter().number(child.windowTotal)
-                                                      : child.windowLastInput !== undefined
-                                                        ? `${ctx.t("composition.multiIterationInput")} ${formatter().number(child.windowLastInput)}`
-                                                        : "—"}
-                                                  </span>
-                                                  <span>
-                                                    {ctx.t("detail.childRecordedTokens")}:{" "}
-                                                    {formatter().number(child.recordedTokens)}
-                                                  </span>
-                                                  <Show when={child.cost !== undefined}>
-                                                    <span>
-                                                      {ctx.t("detail.childCost")}: {usd().format(child.cost ?? 0)}
-                                                    </span>
-                                                  </Show>
-                                                </div>
-                                                <div class="flex flex-wrap items-center gap-2">
-                                                  <Button
-                                                    type="button"
-                                                    size="small"
-                                                    variant="ghost"
-                                                    onClick={() =>
-                                                      ctx.sessions.open({ source: props.session, sessionID: child.id })
-                                                    }
-                                                  >
-                                                    {ctx.t("detail.openSession")}
-                                                  </Button>
-                                                  <Button
-                                                    type="button"
-                                                    size="small"
-                                                    variant="ghost"
-                                                    disabled={!metricOwner()}
-                                                    onClick={() => void toggleChildTools(child)}
-                                                  >
-                                                    {toolsOpen()
-                                                      ? ctx.t("detail.hideTools")
-                                                      : ctx.t("detail.inspectTools")}
-                                                  </Button>
-                                                </div>
-                                                <Show when={toolsOpen()}>
-                                                  <div class="mt-1 flex flex-col gap-1 border-t border-border-weak-base pt-2">
-                                                    <Show when={metrics.childLoading}>
-                                                      <p class="text-v2-text-text-muted">
-                                                        {ctx.t("detail.loadingTools")}
-                                                      </p>
-                                                    </Show>
-                                                    <Show when={metrics.childError}>
-                                                      {(err) => <p role="alert">{err()}</p>}
-                                                    </Show>
-                                                    <Show when={!metrics.childLoading && !metrics.childError}>
-                                                      <Show
-                                                        when={(metrics.childData?.length ?? 0) > 0}
-                                                        fallback={
-                                                          <p class="text-v2-text-text-muted">
-                                                            {ctx.t("detail.noTools")}
-                                                          </p>
-                                                        }
-                                                      >
-                                                        <For each={metrics.childData ?? []}>
-                                                          {(summary) => (
-                                                            <div class="flex flex-col gap-1">
-                                                              <div class="flex items-center justify-between gap-2 text-text-strong">
-                                                                <span>
-                                                                  {summary.agent} ({summary.engine})
-                                                                </span>
-                                                                <span class="tabular-nums text-v2-text-text-muted">
-                                                                  {ctx.t("detail.toolCalls")}:{" "}
-                                                                  {formatter().number(
-                                                                    summary.totalCalls ?? summary.tools.length,
+                                        <Show when={row.key === "subagents"}>
+                                          <div class="flex flex-col gap-2 border-t border-border-weak-base pt-2">
+                                            <div class="flex items-center justify-between gap-2">
+                                              <span class="text-12-medium text-text-strong">
+                                                {ctx.t("detail.childSessions")}
+                                              </span>
+                                              <span class="text-12-regular text-v2-text-text-muted">
+                                                {familyComplete()
+                                                  ? ctx.t("detail.childComplete")
+                                                  : ctx.t("detail.childDiscovered")}
+                                              </span>
+                                            </div>
+                                            <p class="text-v2-text-text-muted">{ctx.t("detail.childSessionsScope")}</p>
+                                            <Show
+                                              when={childMembers().length > 0}
+                                              fallback={
+                                                <p class="text-v2-text-text-muted">{ctx.t("detail.noChildren")}</p>
+                                              }
+                                            >
+                                              <div class="flex flex-col gap-2">
+                                                <For each={childMembers()}>
+                                                  {(child) => {
+                                                    const toolsOpen = () =>
+                                                      metrics.childOwner === metricOwner()?.key &&
+                                                      metrics.childID === child.id
+
+                                                    return (
+                                                      <div class="flex flex-col gap-1.5 rounded-md border border-border-weak-base p-2">
+                                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                                          <div class="min-w-0 truncate font-medium text-text-strong">
+                                                            {child.title}
+                                                          </div>
+                                                          <span class="text-12-regular text-v2-text-text-muted">
+                                                            {child.running
+                                                              ? ctx.t("detail.childRunning")
+                                                              : ctx.t("detail.childIdle")}
+                                                          </span>
+                                                        </div>
+                                                        <div class="flex flex-wrap gap-x-3 gap-y-1 text-v2-text-text-muted tabular-nums">
+                                                          <Show when={child.role}>
+                                                            <span>
+                                                              {ctx.t("detail.childRole")}: {child.role}
+                                                            </span>
+                                                          </Show>
+                                                          <Show when={child.agent}>
+                                                            <span>
+                                                              {ctx.t("detail.childAgent")}: {child.agent}
+                                                            </span>
+                                                          </Show>
+                                                          <span>
+                                                            {ctx.t("detail.childWindow")}:{" "}
+                                                            {child.windowTotal !== undefined
+                                                              ? formatter().number(child.windowTotal)
+                                                              : child.windowLastInput !== undefined
+                                                                ? `${ctx.t("composition.multiIterationInput")} ${formatter().number(child.windowLastInput)}`
+                                                                : "—"}
+                                                          </span>
+                                                          <span>
+                                                            {ctx.t("detail.childRecordedTokens")}:{" "}
+                                                            {formatter().number(child.recordedTokens)}
+                                                          </span>
+                                                          <Show when={child.cost !== undefined}>
+                                                            <span>
+                                                              {ctx.t("detail.childCost")}:{" "}
+                                                              {usd().format(child.cost ?? 0)}
+                                                            </span>
+                                                          </Show>
+                                                        </div>
+                                                        <div class="flex flex-wrap items-center gap-2">
+                                                          <Button
+                                                            type="button"
+                                                            size="small"
+                                                            variant="ghost"
+                                                            onClick={() =>
+                                                              ctx.sessions.open({
+                                                                source: props.session,
+                                                                sessionID: child.id,
+                                                              })
+                                                            }
+                                                          >
+                                                            {ctx.t("detail.openSession")}
+                                                          </Button>
+                                                          <Button
+                                                            type="button"
+                                                            size="small"
+                                                            variant="ghost"
+                                                            disabled={!metricOwner()}
+                                                            onClick={() => void toggleChildTools(child)}
+                                                          >
+                                                            {toolsOpen()
+                                                              ? ctx.t("detail.hideTools")
+                                                              : ctx.t("detail.inspectTools")}
+                                                          </Button>
+                                                        </div>
+                                                        <Show when={toolsOpen()}>
+                                                          <div class="mt-1 flex flex-col gap-1 border-t border-border-weak-base pt-2">
+                                                            <Show when={metrics.childLoading}>
+                                                              <p class="text-v2-text-text-muted">
+                                                                {ctx.t("detail.loadingTools")}
+                                                              </p>
+                                                            </Show>
+                                                            <Show when={metrics.childError}>
+                                                              {(err) => <p role="alert">{err()}</p>}
+                                                            </Show>
+                                                            <Show when={!metrics.childLoading && !metrics.childError}>
+                                                              <Show
+                                                                when={(metrics.childData?.length ?? 0) > 0}
+                                                                fallback={
+                                                                  <p class="text-v2-text-text-muted">
+                                                                    {ctx.t("detail.noTools")}
+                                                                  </p>
+                                                                }
+                                                              >
+                                                                <For each={metrics.childData ?? []}>
+                                                                  {(summary) => (
+                                                                    <div class="flex flex-col gap-1">
+                                                                      <div class="flex items-center justify-between gap-2 text-text-strong">
+                                                                        <span>
+                                                                          {summary.agent} ({summary.engine})
+                                                                        </span>
+                                                                        <span class="tabular-nums text-v2-text-text-muted">
+                                                                          {ctx.t("detail.toolCalls")}:{" "}
+                                                                          {formatter().number(
+                                                                            summary.totalCalls ?? summary.tools.length,
+                                                                          )}
+                                                                        </span>
+                                                                      </div>
+                                                                      <For each={summary.tools}>
+                                                                        {(entry) => (
+                                                                          <div class="flex items-center justify-between gap-2 text-text-base">
+                                                                            <span class="min-w-0 truncate">
+                                                                              {entry.tool}
+                                                                              <Show when={entry.command}>
+                                                                                {` (${entry.command})`}
+                                                                              </Show>
+                                                                              <Show when={entry.file}>
+                                                                                {` · ${entry.file}`}
+                                                                              </Show>
+                                                                              <Show
+                                                                                when={!entry.file && entry.directory}
+                                                                              >
+                                                                                {` · ${entry.directory}`}
+                                                                              </Show>
+                                                                            </span>
+                                                                            <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                                                                              {entry.status}
+                                                                              <Show
+                                                                                when={
+                                                                                  entry.duration !== undefined &&
+                                                                                  entry.duration !== null
+                                                                                }
+                                                                              >
+                                                                                {` · ${formatDurationMs(entry.duration ?? undefined, formatNumber)}`}
+                                                                              </Show>
+                                                                              <Show when={entry.includesWait}>
+                                                                                {` (${ctx.t("detail.includesWait")})`}
+                                                                              </Show>
+                                                                            </span>
+                                                                          </div>
+                                                                        )}
+                                                                      </For>
+                                                                    </div>
                                                                   )}
-                                                                </span>
-                                                              </div>
-                                                              <For each={summary.tools}>
-                                                                {(entry) => (
-                                                                  <div class="flex items-center justify-between gap-2 text-text-base">
-                                                                    <span class="min-w-0 truncate">
-                                                                      {entry.tool}
-                                                                      <Show when={entry.command}>
-                                                                        {` (${entry.command})`}
-                                                                      </Show>
-                                                                      <Show when={entry.file}>
-                                                                        {` · ${entry.file}`}
-                                                                      </Show>
-                                                                      <Show when={!entry.file && entry.directory}>
-                                                                        {` · ${entry.directory}`}
-                                                                      </Show>
-                                                                    </span>
-                                                                    <span class="shrink-0 tabular-nums text-v2-text-text-muted">
-                                                                      {entry.status}
-                                                                      <Show
-                                                                        when={
-                                                                          entry.duration !== undefined &&
-                                                                          entry.duration !== null
-                                                                        }
-                                                                      >
-                                                                        {` · ${formatDurationMs(entry.duration ?? undefined, formatNumber)}`}
-                                                                      </Show>
-                                                                      <Show when={entry.includesWait}>
-                                                                        {` (${ctx.t("detail.includesWait")})`}
-                                                                      </Show>
-                                                                    </span>
-                                                                  </div>
-                                                                )}
-                                                              </For>
-                                                            </div>
-                                                          )}
-                                                        </For>
-                                                      </Show>
-                                                    </Show>
-                                                  </div>
-                                                </Show>
+                                                                </For>
+                                                              </Show>
+                                                            </Show>
+                                                          </div>
+                                                        </Show>
+                                                      </div>
+                                                    )
+                                                  }}
+                                                </For>
                                               </div>
-                                            )
-                                          }}
-                                        </For>
+                                            </Show>
+                                          </div>
+                                        </Show>
                                       </div>
                                     </Show>
-                                  </div>
-                                </Show>
-                              </div>
-                            </Show>
-                          </Show>
-                        </div>
-                      )
-                    }}
+                                  </Show>
+                                </div>
+                              )
+                            }}
+                          </For>
+                        </Collapsible.Content>
+                      </Collapsible>
+                    )}
                   </For>
 
                   <Show when={windowSummary().remaining !== undefined}>
@@ -1308,8 +1383,18 @@ export default function SessionContextTab(props: {
                           <span data-slot="context-dot" style={{ "background-color": "var(--ctx-cat-remaining)" }} />
                           <span class="truncate text-v2-text-text-muted">{ctx.t("composition.remaining")}</span>
                         </span>
-                        <span class="shrink-0 tabular-nums text-v2-text-text-muted">
-                          {formatter().number(windowSummary().remaining)}
+                        <span class="flex shrink-0 items-center gap-2 tabular-nums text-v2-text-text-muted">
+                          <span>{formatter().number(windowSummary().remaining)}</span>
+                          <Show when={formatter().share(windowSummary().remaining, windowSummary().limit)}>
+                            {(share) => (
+                              <span
+                                class="context-share"
+                                title={ctx.t("composition.remainingShare", { percent: share() })}
+                              >
+                                {share()}
+                              </span>
+                            )}
+                          </Show>
                         </span>
                       </div>
                     </div>
