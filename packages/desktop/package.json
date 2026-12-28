@@ -2,7 +2,7 @@
   "name": "@omnixa/desktop",
   "description": "Omnixa is an open source agent workbench that helps you build and orchestrate with any AI model.",
   "private": true,
-  "version": "0.0.31",
+  "version": "0.0.32",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/keerzzz/Omnixa",
