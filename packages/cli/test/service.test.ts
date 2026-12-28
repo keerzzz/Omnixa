@@ -357,6 +357,78 @@ test("configured managed service port overrides the channel default", async () =
   }
 }, 30_000)
 
+test.each(["different-ports", "ephemeral-ports", "configured-then-explicit", "explicit-then-configured"] as const)(
+  "one registration keeps a ready owner across port choices: %s",
+  async (scenario) => {
+    using firstPort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    using secondPort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    const port = firstPort.port
+    const otherPort = secondPort.port
+    if (port === undefined || otherPort === undefined) throw new Error("Server did not bind a port")
+    await Promise.all([firstPort.stop(true), secondPort.stop(true)])
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnixa-service-port-election-"))
+    const registration = path.join(root, "state", "omnixa", "service-local.json")
+    const config = path.join(root, "config", "service-local.json")
+    const command = [process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"]
+    const ownerArgs = scenario === "ephemeral-ports" ? ["--port", "0"] : ["--port", String(port)]
+    const contenderArgs = scenario === "ephemeral-ports" ? ["--port", "0"] : ["--port", String(otherPort)]
+    const children: Bun.Subprocess[] = []
+    const spawn = (args: readonly string[]) => {
+      const child = Bun.spawn([...command, ...args], { env: isolatedEnv(root), stderr: "ignore", stdout: "ignore" })
+      children.push(child)
+      return child
+    }
+    const waitForReady = (pid: number) =>
+      Effect.runPromise(
+        Service.discover({ file: registration }).pipe(
+          Effect.filterOrFail((endpoint) => endpoint !== undefined),
+          Effect.flatMap((endpoint) =>
+            Effect.tryPromise(async () => {
+              const response = await fetch(new URL("/api/info", endpoint.url), {
+                headers: Service.headers(endpoint),
+                signal: AbortSignal.timeout(1_000),
+              })
+              expect(response.status).toBe(200)
+              expect(await response.json()).toMatchObject({ pid, version: OMNIXA_VERSION })
+            }),
+          ),
+          Effect.retry({ times: 200, schedule: Schedule.spaced("50 millis") }),
+          Effect.provide(NodeFileSystem.layer),
+        ),
+      )
+    try {
+      if (scenario === "configured-then-explicit" || scenario === "explicit-then-configured") {
+        await fs.mkdir(path.dirname(config), { recursive: true })
+        await fs.writeFile(config, JSON.stringify({ port: scenario === "configured-then-explicit" ? port : otherPort }))
+      }
+      const owner = spawn(scenario === "configured-then-explicit" ? [] : ownerArgs)
+      const info = await waitForInfo(registration)
+      expect(info.pid).toBe(owner.pid)
+      await waitForReady(owner.pid)
+
+      const contender = spawn(scenario === "explicit-then-configured" ? [] : contenderArgs)
+      expect(await waitForExit(contender)).toBe(true)
+      expect(contender.exitCode).toBe(0)
+      expect(owner.exitCode).toBe(null)
+      expect(
+        await Bun.file(registration)
+          .json()
+          .then((current) => Bun.deepEquals(current, info)),
+      ).toBe(true)
+      await waitForReady(owner.pid)
+      if (scenario !== "ephemeral-ports") await expectPortAvailable(otherPort)
+      await Effect.runPromise(Service.stop({ file: registration }).pipe(Effect.provide(NodeFileSystem.layer)))
+      expect(await waitForExit(owner)).toBe(true)
+      expect(await Bun.file(registration).exists()).toBe(false)
+    } finally {
+      children.forEach((child) => child.kill("SIGTERM"))
+      await Promise.all(children.map((child) => child.exited))
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  },
+  45_000,
+)
+
 test.each([
   { args: [], origins: ["http://192.0.2.10:3001", "https://configured.example.com"] },
   {

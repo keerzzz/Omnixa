@@ -97,7 +97,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         await current?.release()
       }).pipe(Effect.ignore)
       yield* Effect.addFinalizer(() => releaseStartupLease)
-      if (serviceOptions !== undefined && explicitPort === undefined) {
+      if (serviceOptions !== undefined) {
         startup.lease = yield* Effect.promise(() =>
           Flock.acquire(serviceOptions.file + ".startup", {
             dir: path.join(global.state, "locks"),
@@ -105,12 +105,14 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             timeoutMs: 20_000,
           }),
         )
-        if ((yield* registeredIncumbent(serviceOptions)) !== undefined) return
       }
       const findIncumbent =
-        serviceOptions !== undefined && explicitPort !== undefined
-          ? Service.incumbent({ ...serviceOptions, url: serviceURL(hostname, explicitPort) })
-          : undefined
+        serviceOptions === undefined
+          ? undefined
+          : yield* serviceElection(
+              serviceOptions,
+              explicitPort === undefined ? undefined : serviceURL(hostname, explicitPort),
+            )
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
@@ -372,9 +374,10 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                 return Effect.gen(function* () {
                   const deadline = Date.now() + 15_000
                   while (Date.now() < deadline) {
+                    yield* Effect.sleep("100 millis")
+                    if (Date.now() >= deadline) break
                     const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
                     if (Option.isSome(found) && found.value !== undefined) return undefined
-                    yield* Effect.sleep("100 millis")
                     if (Date.now() >= deadline) break
                     // Failed binds close their scope; a successful bind may take longer than this window to boot.
                     const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.succeed(undefined)))
@@ -439,14 +442,35 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
 
 const decodeRegistered = Schema.decodeUnknownEffect(Schema.fromJsonString(Service.Info))
 
-const registeredIncumbent = Effect.fnUntraced(function* (serviceOptions: {
-  readonly file: string
-  readonly version?: string
-}) {
+const serviceElection = Effect.fnUntraced(function* (
+  serviceOptions: { readonly file: string; readonly version?: string },
+  fallbackURL?: string,
+) {
   const fs = yield* FileSystem.FileSystem
-  const info = yield* fs.readFileString(serviceOptions.file).pipe(Effect.flatMap(decodeRegistered), Effect.option)
-  if (Option.isNone(info)) return undefined
-  return yield* Service.incumbent({ ...serviceOptions, url: info.value.url })
+  const read = fs.readFileString(serviceOptions.file).pipe(Effect.orElseSucceed(() => undefined))
+  const initial = yield* read
+  return Effect.gen(function* () {
+    const current = yield* read
+    if (current === undefined) return undefined
+    const info = yield* decodeRegistered(current).pipe(Effect.orElseSucceed(() => undefined))
+    if (info === undefined) return undefined
+    // Keep the URL, credentials, and expected PID tied to one read, even if a legacy process publishes meanwhile.
+    const probe = (url: string) =>
+      Service.incumbent({ ...serviceOptions, url }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFileString: (file, encoding) =>
+            file === serviceOptions.file ? Effect.succeed(current) : fs.readFileString(file, encoding),
+        }),
+      )
+    const incumbent = URL.canParse(info.url) ? yield* probe(info.url) : undefined
+    if (incumbent !== undefined) return incumbent
+    // Preserve recognition at the requested port when an old registration advertises the wrong address.
+    // A replacement registration may only be probed at its own address.
+    if (fallbackURL === undefined || fallbackURL === info.url || current !== initial || (yield* read) !== current)
+      return undefined
+    return yield* probe(fallbackURL)
+  })
 })
 
 function serviceURL(hostname: string, port: number) {
