@@ -4,33 +4,36 @@ import { $ } from "bun"
 import { mkdir, rm } from "fs/promises"
 import path from "path"
 import { Script } from "@omnixa/script"
-import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
 import type { BunPlugin } from "bun"
 import pkg from "../package.json"
 import { discoverPluginRuntimeSpecifiers, pluginRuntimeLoaderCode } from "@omnixa/plugin/runtime-modules"
 import { readManagementBuildTrust } from "@omnixa/plugin/management-build"
 import { buildAppArchive } from "./app-assets"
 import { buildPluginHost } from "./plugin-host"
-import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
+import { verifyArtifact, verifyServiceGraph, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./omnixa-pty"
 
 const dir = path.resolve(import.meta.dirname, "..")
 const binary = "omnixa"
-const outdir = path.resolve(
-  dir,
-  process.argv.find((arg) => arg.startsWith("--outdir="))?.slice("--outdir=".length) ?? "dist",
-)
+const serviceOnly = process.argv.includes("--service-only")
+const output = process.argv.find((arg) => arg.startsWith("--outdir="))?.slice("--outdir=".length)
+if (serviceOnly && !output) throw new Error("--service-only requires a new --outdir")
+const outdir = path.resolve(dir, output ?? "dist")
 if (outdir === dir) throw new Error("--outdir must not be the package directory")
 process.chdir(dir)
 
-await rm(outdir, { recursive: true, force: true })
+if (serviceOnly) {
+  await mkdir(path.dirname(outdir), { recursive: true })
+  await mkdir(outdir)
+}
+if (!serviceOnly) await rm(outdir, { recursive: true, force: true })
 
 const singleFlag = process.argv.includes("--single")
 const baselineFlag = process.argv.includes("--baseline")
 const requestedTarget = process.argv.find((arg) => arg.startsWith("--target="))?.slice("--target=".length)
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
-const solidPlugin = createSolidTransformPlugin()
+const solidPlugin = serviceOnly ? [] : [(await import("@opentui/solid/bun-plugin")).createSolidTransformPlugin()]
 const releaseAssets = new Map<string, Promise<Map<string, string>>>()
 
 const allTargets: {
@@ -65,9 +68,12 @@ const targets =
       : allTargets
 if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)
 
-if (!skipInstall)
-  await $`bun install --os="*" --cpu="*" @opentui/core@${pkg.dependencies["@opentui/core"]} @opencode-ai/pty@${pkg.dependencies["@opencode-ai/pty"]}`
-const appArchive = path.join(dir, ".cache", "bun-app-archive.bin")
+if (!skipInstall) {
+  const pty = "@opencode-ai/pty@" + pkg.dependencies["@opencode-ai/pty"]
+  const tui = serviceOnly ? [] : ["@opentui/core@" + pkg.dependencies["@opentui/core"]]
+  await $`bun install --os="*" --cpu="*" ${tui} ${pty}`
+}
+const appArchive = path.join(serviceOnly ? outdir : path.join(dir, ".cache"), "bun-app-archive.bin")
 await Bun.write(appArchive, await buildAppArchive(Script.channel, { skipBuild: skipWebUi }))
 const appAssetsPlugin: BunPlugin = {
   name: "omnixa-app-assets",
@@ -89,9 +95,9 @@ const pluginRuntimeEntries = discoverPluginRuntimeSpecifiers()
 const pluginRuntimeModulesSource = [
   "export const resolveHostPackageRoots = () => []",
   "const modules = {",
-  ...[...pluginRuntimeEntries.keys()].map(
-    (specifier) => `  ${JSON.stringify(specifier)}: ${pluginRuntimeLoaderCode(specifier, pluginRuntimeEntries)},`,
-  ),
+  ...[...pluginRuntimeEntries.keys()]
+    .filter((specifier) => !serviceOnly || !/^@omnixa\/plugin\/tui(?:\/|$)/.test(specifier))
+    .map((specifier) => `  ${JSON.stringify(specifier)}: ${pluginRuntimeLoaderCode(specifier, pluginRuntimeEntries)},`),
   "}",
   "export const loadRuntimeModules = () => modules",
 ].join("\n")
@@ -149,7 +155,7 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
     },
   }
   const target = targetName(item)
-  const name = target.replace(binary, "cli")
+  const name = target.replace(binary, serviceOnly ? "service" : "cli")
   const executablePath = await compileExecutable(item)
   const trust = readManagementBuildTrust(process.env.OMNIXA_MANAGEMENT_BUILD_CONFIG, {
     channel: Script.channel === "latest" ? "prod" : Script.channel === "local" ? "dev" : Script.channel,
@@ -159,16 +165,16 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
   if (trust?.isolated && item.abi) throw new Error("The isolated runtime requires Linux x64 glibc")
   console.log(`building ${name}`)
   const result = await Bun.build({
-    entrypoints: ["./src/index.ts"],
+    entrypoints: [serviceOnly ? "./src/service-entry.ts" : "./src/index.ts"],
     tsconfig: "./tsconfig.json",
     plugins: [
       appAssetsPlugin,
       ...(trust?.isolated ? [await buildPluginHost(outdir)] : []),
-      solidPlugin,
+      ...solidPlugin,
       parcelWatcherPlugin,
       omnixaPtyPlugin,
       pluginRuntimePlugin,
-      simulationGraphPlugin,
+      ...(serviceOnly ? [] : [simulationGraphPlugin]),
     ],
     external: ["node-gyp"],
     format: "esm",
@@ -176,6 +182,7 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
     bytecode: true,
     sourcemap: Script.channel === "dev" || Script.channel === "local" ? "inline" : "none",
     splitting: true,
+    metafile: serviceOnly,
     compile: {
       autoloadBunfig: false,
       autoloadDotenv: false,
@@ -183,7 +190,7 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
       autoloadPackageJson: true,
       target: target.replace(binary, "bun") as Bun.Build.CompileTarget,
       ...(executablePath ? { executablePath } : {}),
-      outfile: path.join(outdir, name, "bin", binary),
+      outfile: path.join(outdir, name, "bin", serviceOnly ? "omnixa-service" : binary),
       execArgv: [
         "--smol",
         `--user-agent=omnixa/${Script.channel}/${Script.version}/cli`,
@@ -210,7 +217,12 @@ export default { path: file, version: ${JSON.stringify(omnixaPty.version)}, sha2
     for (const log of result.logs) console.error(log)
     process.exit(1)
   }
-  verifySimulationGraph(simulationInputs)
+  if (serviceOnly) {
+    if (!result.metafile) throw new Error("Service compilation did not report its build graph")
+    await Bun.write(path.join(outdir, name + ".inputs.json"), JSON.stringify(result.metafile, null, 2))
+    verifyServiceGraph(result.metafile, dir, { isolated: Boolean(trust?.isolated), pty: Boolean(omnixaPty) })
+  }
+  if (!serviceOnly) verifySimulationGraph(simulationInputs)
 
   await Bun.write(
     path.join(outdir, name, "package.json"),

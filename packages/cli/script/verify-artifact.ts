@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises"
+import { realpathSync } from "node:fs"
 import path from "node:path"
 import { collectFiles } from "./files"
 
@@ -38,6 +39,43 @@ export function verifySimulationGraph(inputs: Iterable<string>) {
   if (missing.length > 0) throw new Error(`Build graph is missing simulation bridge inputs: ${missing.join(", ")}`)
   const leaked = modules.find((module) => module.includes("/packages/simulation/src/frontend/png."))
   if (leaked) throw new Error(`Build graph contains Drive-only rendering input: ${leaked}`)
+}
+
+export function verifyServiceGraph(graph: Bun.BuildMetafile, cwd: string, assets: { isolated: boolean; pty: boolean }) {
+  const inputs = Object.entries(graph.inputs)
+  const modules = inputs.flatMap(([file, input]) => [file, ...input.imports.map((item) => item.path)])
+  const paths = modules.flatMap((file) => {
+    const absolute = path.resolve(cwd, file.replaceAll("\\", "/"))
+    const original = absolute.replaceAll("\\", "/")
+    try {
+      return [original, realpathSync(absolute).replaceAll("\\", "/")]
+    } catch {
+      return [original]
+    }
+  })
+  const forbiddenPaths = [
+    /\/packages\/tui\//,
+    /\/(?:packages\/plugin\/src|@omnixa\/plugin)\/tui(?:\/|$)/,
+    /\/@opentui\//,
+    /\/packages\/cli\/src\/(?:index\.ts$|framework\/runtime\.ts$|commands\/(?!(?:handlers\/)?serve\.ts$))/,
+    /\/packages\/simulation\/src\/frontend\//,
+  ]
+  const leaked = paths.find((file) => forbiddenPaths.some((pattern) => pattern.test(file)))
+  if (leaked) throw new Error(`Service build graph contains a CLI or TUI input: ${leaked}`)
+  const required = [
+    /\/src\/service-entry\.ts$/,
+    /\/src\/server-process\.ts$/,
+    /\/src\/management-identity\.ts$/,
+    /\/packages\/server\/src\/process\.ts$/,
+    /\/packages\/simulation\/src\/backend\/index\.ts$/,
+    /\/packages\/simulation\/src\/control-server\.ts$/,
+    /\/filesystem\/watcher-binding\.ts$/,
+    /\/bun-app-archive\.bin$/,
+    ...(assets.pty ? [/\/pty-binding\.ts$/, /\/opencode-pty$/] : []),
+    ...(assets.isolated ? [/\/plugin-host-assets\.ts$/, /\/\.plugin-host-[^/]+\/carrier\/launcher$/] : []),
+  ]
+  const missing = required.filter((pattern) => !paths.some((file) => pattern.test(file)))
+  if (missing.length > 0) throw new Error(`Service build graph is missing required inputs: ${missing.join(", ")}`)
 }
 
 async function artifactFiles(target: string): Promise<string[]> {

@@ -3,6 +3,7 @@ import { Service } from "@omnixa/client/effect/service"
 import { expect, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import fs from "node:fs/promises"
+import { connect } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { OMNIXA_VERSION } from "../src/version"
@@ -11,7 +12,7 @@ import { isolatedEnv } from "./fixture/environment"
 // Real `serve --service` processes driven by the real CLI commands and client. Only behavior that
 // needs real processes lives here; the client's lifecycle decisions are covered by fixture tests in
 // packages/client/test. Every case ends with exactly one live server, registered and answering on
-// the configured port, which a stop removes without leftovers.
+// the configured port. A stop releases the port and removes the service's live state.
 
 const entry = path.join(import.meta.dir, "../src/index.ts")
 const serviceTest = process.platform === "win32" ? test.skip : test
@@ -31,6 +32,49 @@ serviceTest(
     await stopped(home)
   },
   120_000,
+)
+
+serviceTest(
+  "simultaneous cold starts on distinct ports share a single ready registration",
+  async () => {
+    using firstPort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    using secondPort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    const port = firstPort.port
+    const otherPort = secondPort.port
+    if (port === undefined || otherPort === undefined) throw new Error("Server did not bind a port")
+    await using home = await serviceHome({ port })
+    await Promise.all([firstPort.stop(true), secondPort.stop(true)])
+    const command = [process.execPath, home.entry, "serve", "--service"]
+    const spawn = (port: number) => {
+      const child = Bun.spawn([...command, "--port", String(port)], { env: home.env, stdout: "pipe", stderr: "ignore" })
+      return { pid: child.pid, child, stdout: new Response(child.stdout).text() }
+    }
+    const first = spawn(home.port)
+    const second = spawn(otherPort)
+    const winner = await observe(home, (state) => {
+      const loser = state.info?.pid === first.pid ? second : first
+      return (
+        state.info !== undefined &&
+        state.answer?.pid === state.info.pid &&
+        state.servers.length === 1 &&
+        state.servers[0] === state.info.pid &&
+        loser.child.exitCode === 0
+      )
+    })
+    if (winner.info === undefined) throw new Error("Cold start winner has no registration")
+    const loserPort = winner.info.pid === first.pid ? otherPort : home.port
+    using available = Bun.serve({ hostname: "127.0.0.1", port: loserPort, fetch: () => new Response() })
+    await available.stop(true)
+    await stopped(home)
+    const published = await Promise.all(
+      [first, second].map(async (process) => ({
+        pid: process.pid,
+        listening: (await process.stdout).split("\n").filter((line) => line.startsWith("server listening on ")).length,
+      })),
+    )
+    expect(published.filter((process) => process.listening > 0)).toEqual([{ pid: winner.info.pid, listening: 1 }])
+  },
+  60_000,
 )
 
 serviceTest(
@@ -142,13 +186,18 @@ serviceTest(
     const replacement = await settled(home)
     expect(replacement.pid).not.toBe(original.pid)
     await exited(original.pid)
+    // The replacement can bind HTTP after opening the package database failed while the earlier owner held it.
+    await crashAndRecover(home, replacement, { requireSocket: false })
+  },
+  120_000,
+)
 
-    process.kill(replacement.pid, "SIGKILL")
-    await exited(replacement.pid)
-    await cli(home, "service", "start")
-    const recovered = await steady(home)
-    expect(recovered.pid).not.toBe(replacement.pid)
-    await stopped(home)
+serviceTest(
+  "a crashed cold start leaves only its own inactive management socket",
+  async () => {
+    await using home = await serviceHome()
+    await ensure(home)
+    await crashAndRecover(home, await settled(home), { requireSocket: true })
   },
   120_000,
 )
@@ -171,10 +220,13 @@ serviceTest(
 type Home = Awaited<ReturnType<typeof serviceHome>>
 type Snapshot = Awaited<ReturnType<typeof snapshot>>
 
-async function serviceHome(options: { readonly failBoot?: boolean } = {}) {
+async function serviceHome(options: { readonly failBoot?: boolean; readonly port?: number } = {}) {
   // Bun resolves symlinks in the entry path, so process command lines carry the real directory.
-  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omnixa-service-lifecycle-")))
-  const port = await availablePort()
+  // Use a short, private path for Linux's 107-byte Unix socket path limit.
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(process.platform === "linux" ? "/tmp" : os.tmpdir(), "omnixa-service-lifecycle-")),
+  )
+  const port = options.port ?? (await availablePort())
   await fs.mkdir(path.join(root, "config"), { recursive: true })
   await fs.writeFile(path.join(root, "config", "service-local.json"), JSON.stringify({ port }))
   // A directory where the database file belongs makes boot fail after the server registers.
@@ -259,7 +311,10 @@ async function observe(home: Home, accept: (state: Snapshot) => boolean) {
   while (true) {
     const state = await snapshot(home)
     if (accept(state)) return state
-    if (Date.now() >= deadline) throw new Error(`Service did not settle: ${JSON.stringify(state)}`)
+    if (Date.now() >= deadline) {
+      const info = state.info && { ...state.info, password: undefined }
+      throw new Error(`Service did not settle: ${JSON.stringify({ ...state, info })}`)
+    }
     await Bun.sleep(100)
   }
 }
@@ -274,15 +329,77 @@ async function until<A>(read: () => Promise<A | undefined>, timeout = 30_000) {
   }
 }
 
-/** Stopping leaves no server, no state files, and a free port. */
-async function stopped(home: Home) {
+async function crashAndRecover(
+  home: Home,
+  owner: Awaited<ReturnType<typeof settled>>,
+  options: { requireSocket: boolean },
+) {
+  if (owner.id === undefined) throw new Error("Service has no registered instance ID")
+  const socketPath = path.join(path.dirname(home.registration), "management", owner.id + ".sock")
+  const socket = await fs.lstat(socketPath).catch((error) => {
+    if (error.code === "ENOENT" && !(process.platform === "linux" && options.requireSocket)) return undefined
+    throw error
+  })
+  if (socket !== undefined) {
+    expect(socket.isSocket()).toBe(true)
+    await connectManagement(socketPath)
+  }
+  const current = await snapshot(home)
+  expect(current.servers).toEqual([owner.pid])
+  expect(current.info?.id).toBe(owner.id)
+  expect(current.answer?.pid).toBe(owner.pid)
+  process.kill(owner.pid, "SIGKILL")
+  await exited(owner.pid)
+  if (socket !== undefined) await expect(connectManagement(socketPath)).rejects.toMatchObject({ code: "ECONNREFUSED" })
+  await cli(home, "service", "start")
+  const recovered = await steady(home)
+  expect(recovered.pid).not.toBe(owner.pid)
+  expect(recovered.id).not.toBe(owner.id)
+  await stopped(home, socket === undefined ? undefined : { path: socketPath, dev: socket.dev, ino: socket.ino })
+}
+
+/** Stopping leaves no server, registration, startup locks, or active management sockets. */
+async function stopped(
+  home: Home,
+  crashedSocket?: { readonly path: string; readonly dev: number; readonly ino: number },
+) {
   await Effect.runPromise(Service.stop({ file: home.registration }).pipe(Effect.provide(NodeFileSystem.layer)))
   // Allow the OS a moment to reap exited processes; `stop` itself waits for the owner to exit.
   await until(async () => ((await servers(home)).length === 0 ? true : undefined), 2_000).catch(() => undefined)
   expect(await servers(home)).toEqual([])
-  expect(await fs.readdir(path.dirname(home.registration)).catch(() => [])).toEqual([])
+  await expect(fs.lstat(home.registration)).rejects.toMatchObject({ code: "ENOENT" })
   const server = Bun.serve({ hostname: "127.0.0.1", port: home.port, fetch: () => new Response() })
   await server.stop(true)
+  const state = path.dirname(home.registration)
+  const entries = await fs.readdir(state, { withFileTypes: true }).catch((error) => {
+    if (error.code === "ENOENT") return []
+    throw error
+  })
+  expect(entries.filter((entry) => !entry.isDirectory() || !["locks", "management"].includes(entry.name))).toEqual([])
+  for (const entry of entries) {
+    expect(await fs.readdir(path.join(state, entry.name))).toEqual(
+      entry.name === "management" && crashedSocket !== undefined ? [path.basename(crashedSocket.path)] : [],
+    )
+  }
+  if (crashedSocket === undefined) return
+  // SIGKILL skips the owner's finalizer. The successor must leave this old inode alone.
+  const stat = await fs.lstat(crashedSocket.path)
+  expect(stat.isSocket()).toBe(true)
+  expect({ dev: stat.dev, ino: stat.ino }).toEqual({ dev: crashedSocket.dev, ino: crashedSocket.ino })
+  await expect(connectManagement(crashedSocket.path)).rejects.toMatchObject({ code: "ECONNREFUSED" })
+}
+
+async function connectManagement(path: string) {
+  const socket = connect(path)
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve)
+      socket.once("error", reject)
+      socket.setTimeout(1_000, () => reject(new Error("Management socket probe timed out")))
+    })
+  } finally {
+    socket.destroy()
+  }
 }
 
 async function snapshot(home: Home) {
