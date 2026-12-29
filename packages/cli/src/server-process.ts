@@ -448,28 +448,30 @@ const serviceElection = Effect.fnUntraced(function* (
 ) {
   const fs = yield* FileSystem.FileSystem
   const read = fs.readFileString(serviceOptions.file).pipe(Effect.orElseSucceed(() => undefined))
-  const initial = yield* read
+  const initial = fallbackURL === undefined ? undefined : yield* read
   return Effect.gen(function* () {
-    const current = yield* read
-    if (current === undefined) return undefined
-    const info = yield* decodeRegistered(current).pipe(Effect.orElseSucceed(() => undefined))
-    if (info === undefined) return undefined
-    // Keep the URL, credentials, and expected PID tied to one read, even if a legacy process publishes meanwhile.
-    const probe = (url: string) =>
-      Service.incumbent({ ...serviceOptions, url }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          readFileString: (file, encoding) =>
-            file === serviceOptions.file ? Effect.succeed(current) : fs.readFileString(file, encoding),
-        }),
-      )
-    const incumbent = URL.canParse(info.url) ? yield* probe(info.url) : undefined
-    if (incumbent !== undefined) return incumbent
-    // Preserve recognition at the requested port when an old registration advertises the wrong address.
-    // A replacement registration may only be probed at its own address.
-    if (fallbackURL === undefined || fallbackURL === info.url || current !== initial || (yield* read) !== current)
-      return undefined
-    return yield* probe(fallbackURL)
+    // A legacy launcher can publish without taking the startup lock. Follow one handoff per check.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = yield* read
+      if (current === undefined) return undefined
+      const info = yield* decodeRegistered(current).pipe(Effect.orElseSucceed(() => undefined))
+      if (info === undefined) return undefined
+      // incumbent reads the file itself. Pin its PID and credentials to the snapshot that supplied the URL.
+      const snapshot = Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        readFileString: (file, encoding) =>
+          file === serviceOptions.file ? Effect.succeed(current) : fs.readFileString(file, encoding),
+      })
+      const probe = (url: string) => Service.incumbent({ ...serviceOptions, url }).pipe(snapshot)
+      const incumbent = URL.canParse(info.url) ? yield* probe(info.url) : undefined
+      if ((yield* read) !== current) continue
+      // Only the initial registration may supply credentials for the requested port.
+      if (incumbent !== undefined || current !== initial || fallbackURL === undefined || fallbackURL === info.url)
+        return incumbent
+      const fallback = yield* probe(fallbackURL)
+      if ((yield* read) === current) return fallback
+    }
+    return yield* Effect.fail(new Error("Managed service registration changed repeatedly during startup"))
   })
 })
 

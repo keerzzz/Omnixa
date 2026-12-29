@@ -471,6 +471,79 @@ test.each([
   30_000,
 )
 
+test.each(["registered", "requested", "repeated"] as const)(
+  "managed service rechecks a registration replaced during a health probe: %s",
+  async (scenario) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnixa-service-rollover-"))
+    const registration = path.join(root, "state", "omnixa", ServiceConfig.filename())
+    const publish = async (info: Info) => {
+      await fs.writeFile(registration + ".tmp", JSON.stringify(info), { mode: 0o600 })
+      await fs.rename(registration + ".tmp", registration)
+    }
+    const priorPassword = crypto.randomUUID()
+    const password = crypto.randomUUID()
+    const probes: string[] = []
+    const accepts = (request: Request, owner: string, secret: string) => {
+      const valid =
+        new URL(request.url).pathname === "/api/info" &&
+        request.headers.get("authorization") === "Basic " + btoa("omnixa:" + secret)
+      probes.push(valid ? owner : "unexpected request")
+      return valid
+    }
+    using successor = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (!accepts(request, "successor", password)) return new Response(null, { status: 401 })
+        if (scenario === "repeated") await publish({ ...next, id: "third" })
+        return Response.json({ version: OMNIXA_VERSION, pid: process.pid, urls: [next.url], paths: { tmp: root } })
+      },
+    })
+    const next: Info = { id: "next", version: OMNIXA_VERSION, url: successor.url.origin, pid: process.pid, password }
+    using prior = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request, server) {
+        if (!accepts(request, "prior", priorPassword)) return new Response(null, { status: 401 })
+        // Publish before finishing the in-flight request, without relying on process startup timing.
+        await publish(next)
+        // Free the requested port so a failed bind cannot hide a missed successor behind a later retry.
+        if (scenario === "requested") void server.stop()
+        return Response.json({}, { status: 503 })
+      },
+    })
+    await fs.mkdir(path.dirname(registration), { recursive: true })
+    await publish({
+      id: "prior",
+      version: OMNIXA_VERSION,
+      url: scenario === "requested" ? "invalid" : prior.url.origin,
+      pid: 2_147_483_647,
+      password: priorPassword,
+    })
+    const port = scenario === "requested" ? prior.url.port : "0"
+    const contender = Bun.spawn(
+      [process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service", "--port", port],
+      { env: isolatedEnv(root), stderr: "pipe", stdout: "pipe" },
+    )
+    const output = new Response(contender.stdout).text()
+    const errors = new Response(contender.stderr).text()
+    try {
+      expect(await waitForExit(contender)).toBe(true)
+      expect(contender.exitCode).toBe(scenario === "repeated" ? 1 : 0)
+      if (scenario === "repeated") expect((await errors).includes("registration changed repeatedly")).toBe(true)
+      expect(probes).toEqual(["prior", "successor"])
+      expect((await output).includes("server listening on ")).toBe(false)
+      const expected = scenario === "repeated" ? { ...next, id: "third" } : next
+      expect(Bun.deepEquals(await Bun.file(registration).json(), expected)).toBe(true)
+    } finally {
+      contender.kill("SIGTERM")
+      await contender.exited
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  },
+  30_000,
+)
+
 test("the original managed service contender binds when the occupied port is released", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnixa-service-bind-retry-"))
   const recognizing = Promise.withResolvers<void>()

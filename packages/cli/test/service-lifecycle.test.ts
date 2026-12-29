@@ -61,7 +61,8 @@ serviceTest(
         loser.child.exitCode === 0
       )
     })
-    const loserPort = winner.info?.pid === first.pid ? otherPort : home.port
+    if (winner.info === undefined) throw new Error("Cold start winner has no registration")
+    const loserPort = winner.info.pid === first.pid ? otherPort : home.port
     using available = Bun.serve({ hostname: "127.0.0.1", port: loserPort, fetch: () => new Response() })
     await available.stop(true)
     await stopped(home)
@@ -71,7 +72,7 @@ serviceTest(
         listening: (await process.stdout).split("\n").filter((line) => line.startsWith("server listening on ")).length,
       })),
     )
-    expect(published.filter((process) => process.listening > 0)).toEqual([{ pid: winner.info?.pid, listening: 1 }])
+    expect(published.filter((process) => process.listening > 0)).toEqual([{ pid: winner.info.pid, listening: 1 }])
   },
   60_000,
 )
