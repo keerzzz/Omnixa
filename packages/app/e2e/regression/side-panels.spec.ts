@@ -58,6 +58,7 @@ import {
 import type { WorkspaceInput } from "../utils/workspace"
 
 test.describe.configure({ mode: "parallel" })
+test.use({ serviceWorkers: "block" })
 
 test("preserves an explicit account in a replacement Meta dispatch draft across reload", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 })
@@ -4252,7 +4253,8 @@ test("SC06 asset draft freezes the exact cross-server side response and Location
   )
   expect(creates).toEqual([])
   expect(prompts).toEqual([])
-  await page.goto(sessionHref(id))
+  await page.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(id)}"])`).click()
+  await expectSessionTitle(page, "SC06 local source")
   const earlier = page.locator('[data-component="text-part"]', { hasText: "SC06 earlier local response" })
   await earlier.hover()
   await expect(earlier.getByRole("button", { name: "Save as asset", exact: true })).toHaveCount(0)
@@ -4349,7 +4351,8 @@ test("SC06 asset draft freezes the exact cross-server side response and Location
   const edit = " User edit: create a review skill candidate for this captured response."
   const edited = expected + edit
   await editor.press("ControlOrMeta+End")
-  await editor.pressSequentially(edit)
+  await page.keyboard.insertText(edit)
+  await expect(editor).toHaveJSProperty("textContent", edited)
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
 
   const createResponse = page.waitForResponse(
@@ -6608,14 +6611,7 @@ test.describe("Command proposal panel", () => {
           }),
           seed: { theme: { id: "oc-2", scheme } },
         })
-        await page
-          .locator('[data-slot="session-mobile-view-tabs"]')
-          .getByRole("tab", { name: "More...", exact: true })
-          .click()
-        await page
-          .locator('[data-slot="session-mobile-view-options"]')
-          .getByRole("button", { name: "Command proposals", exact: true })
-          .click()
+        await openSidePanel(page, "Command proposals")
         const panel = page.locator('[data-component="command-proposals-panel"]')
         const content = panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre')
         await expect(content).toHaveJSProperty("textContent", source)

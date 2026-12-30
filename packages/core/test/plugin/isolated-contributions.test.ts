@@ -707,7 +707,7 @@ it.live(
           return new Response(payload, { headers: { "content-type": "text/event-stream" } })
         },
       })
-      try {
+      yield* Effect.gen(function* () {
         const host = yield* peer(capabilities, "http://127.0.0.1:" + upstream.port)
         const requests = yield* SessionModelRequest.Service
         const resolver = yield* ModelResolver.Service
@@ -802,10 +802,14 @@ it.live(
         yield* Effect.promise(() => host.session.closed)
         expect(Exit.isFailure(yield* invoke(two, b).pipe(Effect.exit))).toBe(true)
         expect(records).toHaveLength(before + 1)
-      } finally {
-        release.resolve()
-        yield* Effect.promise(() => upstream.stop(true))
-      }
+      }).pipe(
+        Effect.ensuring(
+          Effect.promise(() => {
+            release.resolve()
+            return upstream.stop(true)
+          }),
+        ),
+      )
     }),
 )
 
@@ -909,7 +913,7 @@ it.live(
           return new Response(null, { status: 404 })
         },
       })
-      try {
+      yield* Effect.gen(function* () {
         const origin = "http://127.0.0.1:" + upstream.port
         const identity = { packageID: "test.pkg", serverID, digest: "a".repeat(64), directory: "/location-a" }
         const options = { identity, providerID, integrationID }
@@ -1027,9 +1031,7 @@ it.live(
         yield* Effect.promise(() => route.accounts.remove(scope, context))
         expect(Exit.isFailure(yield* perform("balance", {}, admitted("balance")).pipe(Effect.exit))).toBe(true)
         expect(attempts).toHaveLength(9)
-      } finally {
-        yield* Effect.promise(() => upstream.stop(true))
-      }
+      }).pipe(Effect.ensuring(Effect.promise(() => upstream.stop(true))))
     }),
 )
 

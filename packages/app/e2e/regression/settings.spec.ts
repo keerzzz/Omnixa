@@ -2151,6 +2151,7 @@ test("Ctrl+, opens settings as soon as the app loads", async ({ page }) => {
     seed: { tabs: [] },
   })
   await page.goto("/")
+  await expect(page.getByRole("complementary", { name: "Projects", exact: true })).toBeVisible()
   await page.keyboard.press("Control+,")
   await expect(page.getByTestId("settings-screen")).toBeVisible()
   await expect(page).toHaveURL("/settings")

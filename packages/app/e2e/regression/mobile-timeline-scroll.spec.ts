@@ -11,11 +11,16 @@ import {
   textPart,
   userMessage,
 } from "../utils/timeline"
+import { expectAppVisible } from "../utils/waits"
 import { capturePromptMotion, markPrompt, promptMotionIssues, readPromptMotion } from "../utils/prompt-motion"
 
 // Compositor prediction can add 20–25px to discrete CDP moves even in a plain
 // scrollport. Disable it so the visual assertion measures the supplied gesture.
-test.use({ colorScheme: "light", launchOptions: { args: ["--disable-features=ResamplingScrollEvents"] } })
+test.use({
+  colorScheme: "light",
+  serviceWorkers: "block",
+  launchOptions: { args: ["--disable-features=ResamplingScrollEvents"] },
+})
 
 for (const device of ["Pixel 7", "iPhone 13"]) {
   test.describe(device, () => {
@@ -474,7 +479,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
 
         const timeline = page.locator('[data-slot="session-timeline-scroll"]')
         const scroller = timelineScroller(timeline)
-        await expect(timeline.locator("[data-timeline-virtual-content]")).toBeVisible()
+        await expectAppVisible(timeline.locator("[data-timeline-virtual-content]"))
         await expect(page.getByText("Reading 59.", { exact: true })).toBeInViewport()
         await page.evaluate(() => document.fonts.ready)
         await scroller.evaluate((element) => {
