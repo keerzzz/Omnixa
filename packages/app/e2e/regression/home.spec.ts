@@ -1075,6 +1075,7 @@ async function expectServerPasswordChange(page: Page, status: { preview: number;
   // Hold the new GET so a poll after the dialog closes cannot stand in for verification.
   const verification = await holdRoute(page, info, { method: "GET" })
   accepted.password = status.save === 200 ? edited : saved
+
   try {
     await editor.getByRole("button", { name: "Save", exact: true }).click()
     await expect.poll(() => verification.requests.length).toBe(1)
@@ -1082,6 +1083,7 @@ async function expectServerPasswordChange(page: Page, status: { preview: number;
   } finally {
     verification.release()
   }
+
   const result = await verification.requests[0].response()
   expect(result?.status()).toBe(status.save)
 
