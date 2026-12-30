@@ -1021,7 +1021,17 @@ test("adding a project to a signed-out server re-pairs it, then continues at the
 })
 
 test("a server whose saved password changes works with the new password", async ({ page }) => {
-  const accepted = { password: "old-password" }
+  await expectServerPasswordChange(page, { preview: 401, save: 200 })
+})
+
+test("a server keeps its saved password when the new one passes preview but fails on save", async ({ page }) => {
+  await expectServerPasswordChange(page, { preview: 200, save: 401 })
+})
+
+async function expectServerPasswordChange(page: Page, status: { preview: number; save: number }) {
+  const saved = "old-password"
+  const edited = "new-password"
+  const accepted = { password: saved }
   await mockOmnixaServer(page, {
     server: REMOTE_SERVER,
     directory: "/remote/project",
@@ -1032,14 +1042,15 @@ test("a server whose saved password changes works with the new password", async 
     fileList: () => [],
     password: () => accepted.password,
   })
-  // Saved with the password the server accepts until the test changes it.
   await seed(page, {
     storage: {
       "omnixa.global.dat:server": {
-        list: [{ type: "http", displayName: "Remote", http: { url: REMOTE_SERVER, password: "old-password" } }],
+        list: [{ type: "http", displayName: "Remote", http: { url: REMOTE_SERVER, password: saved } }],
       },
     },
   })
+  // Keep the initial poll and the preview cached even on a slow worker.
+  await page.clock.setFixedTime(Date.now())
   await openHome(page, { fileList: () => [] })
   const remote = page.locator("[data-home-row]").filter({ hasText: "Remote" })
   const picker = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Select folder" }) })
@@ -1052,18 +1063,45 @@ test("a server whose saved password changes works with the new password", async 
 
   await remote.getByRole("button", { name: "More options", exact: true }).click()
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
-  const editor = page.getByRole("dialog", { name: "Edit server" })
-  await editor.getByPlaceholder("password").fill("new-password")
-  // The server now rejects the old password, as after `omnixa service set password`.
-  accepted.password = "new-password"
-  await editor.getByRole("button", { name: "Save", exact: true }).click()
+  const editor = page.getByRole("dialog", { name: "Edit server", exact: true })
+  const info = `${REMOTE_SERVER}/api/info`
+  accepted.password = status.preview === 200 ? edited : saved
+  const preview = page.waitForRequest((request) => request.method() === "GET" && request.url() === info)
+  await editor.getByLabel("Password", { exact: true }).fill(edited)
+  const response = await (await preview).response()
+  expect(response?.status()).toBe(status.preview)
+  expect(await response?.finished()).toBeNull()
+
+  // Hold the new GET so a poll after the dialog closes cannot stand in for verification.
+  const verification = await holdRoute(page, info, { method: "GET" })
+  accepted.password = status.save === 200 ? edited : saved
+  try {
+    await editor.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => verification.requests.length).toBe(1)
+    await expect(editor.getByRole("button", { name: "Checking…", exact: true })).toBeDisabled()
+  } finally {
+    verification.release()
+  }
+  const result = await verification.requests[0].response()
+  expect(result?.status()).toBe(status.save)
+
+  if (status.save === 401) {
+    await expect(editor.getByRole("alert")).toHaveText("Could not connect to server")
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click()
+  }
   await expect(editor).toHaveCount(0)
 
-  // The picker reads the folder through the server's controller, which must use the saved password now.
+  // After a rejected edit the server still requires the original password to list the folder.
+  const listing = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+
+    return response.request().method() === "GET" && url.origin === REMOTE_SERVER && url.pathname === "/api/fs/list"
+  })
   await remote.getByRole("button", { name: "Add project", exact: true }).click()
+  expect((await listing).status()).toBe(200)
   await expect(picker.getByRole("button", { name: "Select folder", exact: true })).toBeEnabled()
   await expect(picker.getByText("Unable to read this folder")).toHaveCount(0)
-})
+}
 
 const recovery = "C:/Omnixa/Worktrees/project-menu-recovery"
 

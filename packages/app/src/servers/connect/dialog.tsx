@@ -399,7 +399,8 @@ function createFormController(options: { onSelect?: (server: ServerConnection.Ht
         },
       }
 
-      const result = await checkServerHealth(connection.http)
+      // The server may have changed which credentials it accepts since the preview.
+      const result = await checkServerHealth(connection.http, { fresh: true })
 
       if (!result.healthy) {
         setStore(
