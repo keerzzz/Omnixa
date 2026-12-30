@@ -121,6 +121,9 @@ jobs:
 
   version:
     needs: guard
+    # Listing unpublished drafts requires push access. The version script only reads stable releases.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     if: always() && !cancelled() && needs.guard.result == 'success' && (needs.guard.outputs.mode == 'desktop-draft' || needs.guard.outputs.mode == 'desktop-release')
     steps:
@@ -128,21 +131,14 @@ jobs:
         with:
           ref: ${{ needs.guard.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-bun
 
-      - name: Setup git committer
-        id: committer
-        uses: ./.github/actions/setup-git-committer
-        with:
-          omnixa-app-id: ${{ vars.OMNIXA_APP_ID || vars.AIGCFROGE_APP_ID }}
-          omnixa-app-secret: ${{ secrets.OMNIXA_APP_SECRET || secrets.AIGCFROGE_APP_SECRET }}
-
       - id: version
-        run: |
-          bun script/version.ts
+        run: bun script/version.ts
         env:
-          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           OMNIXA_BUMP: ${{ inputs.bump }}
           OMNIXA_VERSION: ${{ needs.guard.outputs.version }}
           OMNIXA_RELEASE_NOTES: ${{ inputs.release_notes }}
@@ -160,14 +156,18 @@ jobs:
     if: always() && !cancelled() && needs.version.result == 'success' && needs.version.outputs.needs_notes == 'true'
     uses: ./.github/workflows/release-notes.yml
     permissions:
-      contents: write # Only the deterministic apply job writes the verified body.
+      # Match the reusable workflow's permission ceiling. Only its read-only generate job runs here.
+      contents: write
     with:
+      generate_only: true
       version: ${{ needs.version.outputs.version }}
       source: ${{ needs.guard.outputs.sha }}
     secrets:
       GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY || secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
 
   build-cli:
+    permissions:
+      contents: read
     needs:
       - guard
       - version
@@ -185,7 +185,6 @@ jobs:
         env:
           BUN_COMPILE_RELEASE: bun-v1.4.2
           OMNIXA_VERSION: ${{ needs.version.outputs.version }}
-          OMNIXA_RELEASE: ${{ needs.version.outputs.release }}
           GH_REPO: ${{ needs.version.outputs.repo }}
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -195,6 +194,10 @@ jobs:
           if-no-files-found: error
 
   build-electron:
+    # Only the final gate writes release assets. Azure signing still needs OIDC.
+    permissions:
+      contents: read
+      id-token: write
     needs:
       - guard
       - version
@@ -335,13 +338,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends -o dir::cache::archives="$HOME/apt-cache" rpm
           sudo chmod -R a+rw ~/apt-cache
 
-      - name: Setup git committer
-        id: committer
-        uses: ./.github/actions/setup-git-committer
-        with:
-          omnixa-app-id: ${{ vars.OMNIXA_APP_ID || vars.AIGCFROGE_APP_ID }}
-          omnixa-app-secret: ${{ secrets.OMNIXA_APP_SECRET || secrets.AIGCFROGE_APP_SECRET }}
-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: omnixa-cli
@@ -376,7 +372,6 @@ jobs:
           VITE_SENTRY_RELEASE: desktop@${{ needs.version.outputs.version }}
 
       - name: Package
-        if: needs.version.outputs.release
         shell: bash
         run: |
           if [ "${{ steps.signing.outputs.macos-available }}" != "true" ]; then
@@ -388,7 +383,7 @@ jobs:
         timeout-minutes: 60
         env:
           OMNIXA_CHANNEL: ${{ (github.ref_name == 'beta' && 'beta') || 'prod' }}
-          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           CSC_LINK: ${{ secrets.APPLE_CERTIFICATE }}
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -396,17 +391,8 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
-      - name: Package (no publish)
-        if: ${{ !needs.version.outputs.release }}
-        run: npx electron-builder ${{ matrix.settings.platform_flag }} --publish never --config electron-builder.config.ts
-        working-directory: packages/desktop
-        timeout-minutes: 60
-        env:
-          OMNIXA_CHANNEL: ${{ (github.ref_name == 'beta' && 'beta') || 'prod' }}
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-
       - name: Create macOS .app.tar.gz
-        if: runner.os == 'macOS' && needs.version.outputs.release
+        if: runner.os == 'macOS'
         working-directory: packages/desktop/dist
         run: |
           if [[ "${{ matrix.settings.target }}" == "x86_64-apple-darwin" ]]; then
@@ -460,30 +446,15 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: omnixa-desktop-${{ matrix.settings.target }}
-          path: packages/desktop/dist/*
+          # Do not merge unpacked apps or the per-target latest*.yml files into the installer directory.
+          path: packages/desktop/dist/omnixa-desktop-*
           if-no-files-found: error
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: needs.version.outputs.release
         with:
           name: latest-yml-${{ matrix.settings.target }}
           path: packages/desktop/dist/latest*.yml
           if-no-files-found: error
-
-      - name: Upload desktop assets to release
-        if: needs.version.outputs.release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.committer.outputs.token }}
-        working-directory: packages/desktop
-        run: |
-          shopt -s nullglob
-          files=(dist/*.{exe,blockmap,dmg,zip,AppImage,deb,rpm} dist/*.app.tar.gz)
-          if (( ${#files[@]} == 0 )); then
-            echo "::error::No desktop release assets to upload for this platform"
-            exit 1
-          fi
-          gh release upload "v${{ needs.version.outputs.version }}" "${files[@]}" --clobber --repo "${{ needs.version.outputs.repo }}"
 
   finalize-desktop-draft:
     needs:
@@ -518,31 +489,24 @@ jobs:
           path: /tmp/desktop
           merge-multiple: true
 
-      - name: Require all platform update metadata
-        shell: bash
-        run: |
-          test -f /tmp/latest-yml/latest-yml-x86_64-pc-windows-msvc/latest.yml
-          test -f /tmp/latest-yml/latest-yml-aarch64-pc-windows-msvc/latest.yml
-          test -f /tmp/latest-yml/latest-yml-x86_64-apple-darwin/latest-mac.yml
-          test -f /tmp/latest-yml/latest-yml-aarch64-apple-darwin/latest-mac.yml
-          test -f /tmp/latest-yml/latest-yml-x86_64-unknown-linux-gnu/latest-linux.yml
-          test -f /tmp/latest-yml/latest-yml-aarch64-unknown-linux-gnu/latest-linux-arm64.yml
+      - name: Download generated release notes
+        if: needs.version.outputs.needs_notes == 'true' && needs.notes.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: /tmp/release-notes
 
-      - name: Finalize desktop draft update metadata
-        run: bun ./packages/desktop/scripts/finalize-latest-yml.ts
-        env:
-          OMNIXA_VERSION: ${{ needs.version.outputs.version }}
-          GH_REPO: ${{ needs.version.outputs.repo }}
-          GH_TOKEN: ${{ steps.committer.outputs.token }}
-          LATEST_YML_DIR: /tmp/latest-yml
-
-      - name: Verify same-run assets and optionally publish
-        run: bun script/desktop-release.ts "${{ needs.guard.outputs.mode == 'desktop-release' && (needs.notes.result == 'success' || needs.notes.result == 'skipped') && 'publish' || 'verify' }}"
+      - name: Validate all six builds, stage the batch, verify and optionally publish
+        run: bun script/desktop-release.ts stage "${{ needs.guard.outputs.mode == 'desktop-release' && (needs.notes.result == 'success' || needs.notes.result == 'skipped') && 'publish' || 'verify' }}"
         env:
           GH_TOKEN: ${{ steps.committer.outputs.token }}
           GH_REPO: ${{ needs.version.outputs.repo }}
+          OMNIXA_RELEASE: ${{ needs.version.outputs.release }}
+          OMNIXA_RELEASE_NOTES: ${{ inputs.release_notes }}
+          OMNIXA_NOTES_FILE: ${{ needs.version.outputs.needs_notes == 'true' && needs.notes.result == 'success' && '/tmp/release-notes/UPCOMING_CHANGELOG.md' || '' }}
           OMNIXA_RELEASE_SHA: ${{ needs.guard.outputs.sha }}
           OMNIXA_VERSION: ${{ needs.version.outputs.version }}
           OMNIXA_DESKTOP_AUTOMATION: ${{ vars.OMNIXA_DESKTOP_AUTOMATION || vars.AIGCFROGE_DESKTOP_AUTOMATION }}
-          DESKTOP_METADATA_DIR: ${{ runner.temp }}
+          LATEST_YML_DIR: /tmp/latest-yml
+          DESKTOP_METADATA_DIR: ${{ runner.temp }}/desktop-manifests
           DESKTOP_ARTIFACT_DIR: /tmp/desktop

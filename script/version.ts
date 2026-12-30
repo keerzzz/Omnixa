@@ -10,11 +10,14 @@ const sha = (await $`git rev-parse HEAD`.quiet().text()).trim()
 if (!Script.preview) {
   const github = new Release.GitHub(process.env.GH_REPO ?? "keerzzz/Omnixa", process.env.GH_TOKEN ?? "")
   const reviewed = process.env.OMNIXA_RELEASE_NOTES?.trim()
-  const release = await github.draft(Script.version, sha, reviewed || Release.pendingNotes)
-  if (!release) throw new Release.Failure({ reason: "Draft release was not created" })
-  const current = release.draft && reviewed ? await github.setNotes(Script.version, sha, reviewed) : release
-  output.push(`needs_notes=${current.draft && !Release.bilingualNotes(current.body)}`)
-  output.push(`release=${release.id}`, `tag=${release.tag_name}`, `published=${!release.draft}`)
+  if (reviewed && !Release.bilingualNotes(reviewed))
+    throw new Release.Failure({ reason: "Invalid bilingual release notes" })
+  // A failed matrix must not leave a new release that can be made public by hand.
+  const release = await github.draft(Script.version, sha)
+  const published = release?.draft === false
+  if (published) await github.audit(Script.version, sha, release.id)
+  output.push(`needs_notes=${!published && !reviewed && !Release.bilingualNotes(release?.body ?? null)}`)
+  output.push(`release=${release?.id ?? ""}`, `tag=v${Script.version}`, `published=${published}`)
 } else if (Script.channel === "beta") {
   await $`gh release create v${Script.version} -d --title "v${Script.version}" --repo ${process.env.GH_REPO}`
   const release =

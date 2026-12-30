@@ -78,7 +78,7 @@ function github(handler: (url: URL, request: Request) => Response | Promise<Resp
     },
   })
   servers.push(server)
-  return new Release.GitHub("owner/repo", "test-token", server.url.toString().replace(/\/$/, ""))
+  return new Release.GitHub("owner/repo", "test-token", server.url.origin, server.url.origin)
 }
 
 function pull(overrides: Partial<Release.Pull> = {}) {
@@ -703,6 +703,29 @@ describe("automatic planning", () => {
 })
 
 describe("GitHub release lifecycle", () => {
+  test("an incomplete release cannot pass the previously-published shortcut", async () => {
+    const methods: string[] = []
+    const client = github((url, request) => {
+      methods.push(request.method)
+      if (url.pathname.includes("/git/ref/")) return Response.json({ object: { type: "commit", sha: source } })
+      return Response.json([release({ draft: false })])
+    })
+    await expect(client.publish("0.0.3", source)).rejects.toThrow("latest.yml")
+    expect(methods.every((method) => method === "GET")).toBe(true)
+  })
+
+  test("a complete notes body cannot authorize a PATCH with missing installer metadata", async () => {
+    const writes: string[] = []
+    const client = github((url, request) => {
+      if (request.method !== "GET") writes.push(request.method)
+      if (url.pathname.includes("/git/ref/") || url.pathname.endsWith("/latest"))
+        return new Response(null, { status: 404 })
+      return Response.json([release()])
+    })
+    await expect(client.publish("0.0.3", source)).rejects.toThrow("verified")
+    expect(writes).toEqual([])
+  })
+
   test("bilingual release notes require corresponding translated prose, not just headings or identifiers", () => {
     expect(Release.bilingualNotes(notes.replaceAll("\n", "\r\n"))).toBe(true)
     expect(
@@ -736,8 +759,15 @@ describe("GitHub release lifecycle", () => {
   })
 
   test("notes repair and draft publication preserve draft tag_name across GitHub PATCH calls", async () => {
-    const state = { value: release({ body: null }), writes: 0, published: false }
+    const fixture = await metadataFixture()
+    const state = { value: release({ body: null, assets: fixture.assets }), writes: 0, published: false }
+    const downloads: string[] = []
     const client = github(async (url, request) => {
+      if (url.pathname.startsWith("/owner/repo/releases/download/v0.0.3/")) {
+        expect(request.headers.has("authorization")).toBe(false)
+        downloads.push(path.basename(url.pathname))
+        return new Response(Bun.file(path.join(fixture.root, path.basename(url.pathname))))
+      }
       if (url.pathname.includes("/git/ref/"))
         return state.published
           ? Response.json({ object: { type: "commit", sha: source } })
@@ -764,6 +794,7 @@ describe("GitHub release lifecycle", () => {
       state.writes++
       state.published = !nextDraft
       state.value = release({
+        assets: state.value.assets,
         tag_name: nextTag,
         target_commitish: payload.target_commitish ?? state.value.target_commitish,
         draft: nextDraft,
@@ -777,9 +808,12 @@ describe("GitHub release lifecycle", () => {
     await client.setNotes("0.0.3", source, notes)
     expect(state.writes).toBe(1)
     expect(state.value.tag_name).toBe("v0.0.3")
-    const published = await client.publish("0.0.3", source)
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    const published = await client.publish("0.0.3", source, ReleaseMetadata.verifyRemote(batch, state.value))
     expect(published.draft).toBe(false)
     expect(published.tag_name).toBe("v0.0.3")
+    expect(downloads).toEqual([...ReleaseMetadata.names])
+    expect(state.writes).toBe(2)
   })
 
   test("a successful PATCH without persisted notes is not a successful repair", async () => {
@@ -791,15 +825,90 @@ describe("GitHub release lifecycle", () => {
     await expect(client.setNotes("0.0.3", source, notes)).rejects.toThrow("readback")
   })
 
+  test("a verified batch can retain a private draft on notes failure and reuse reviewed notes on retry", async () => {
+    const fixture = await metadataFixture()
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    const drafts: Release.Published[] = []
+    const writes: string[] = []
+    const client = github(async (url, request) => {
+      if (url.pathname.includes("/git/ref/")) return new Response(null, { status: 404 })
+      if (request.method === "GET") return Response.json(drafts)
+      writes.push(request.method)
+      const body = Release.json(
+        Schema.Struct({ draft: Schema.Boolean, body: Schema.String }),
+        await request.text(),
+        "draft",
+      )
+      expect(body.draft).toBe(true)
+      drafts[0] = release({ body: body.body })
+      return Response.json(drafts[0])
+    })
+    expect((await client.stageDraft(source, batch, {})).body).toBe(Release.pendingNotes)
+    await expect(client.stageDraft(source, batch, { id: "2", reviewed: notes })).rejects.toThrow("original")
+    expect((await client.stageDraft(source, batch, { id: "1", reviewed: notes })).body).toBe(notes)
+    expect((await client.stageDraft(source, batch, { generated: notes.replace("Open", "Launch") })).body).toBe(notes)
+    expect(writes).toEqual(["POST", "PATCH"])
+  })
+
   test("packaging and notes start independently, and the final gate sees both", async () => {
     const workflow = Bun.YAML.parse(
       await Bun.file(new URL("../../../.github/workflows/publish.yml", import.meta.url)).text(),
     )
     expect(workflow).toMatchObject({
       jobs: {
-        notes: { needs: ["guard", "version"], uses: "./.github/workflows/release-notes.yml" },
+        version: { permissions: { contents: "write" } },
+        notes: {
+          needs: ["guard", "version"],
+          uses: "./.github/workflows/release-notes.yml",
+          with: { generate_only: true },
+        },
         "build-cli": { needs: ["guard", "version"] },
-        "finalize-desktop-draft": { needs: expect.arrayContaining(["notes", "build-electron"]) },
+        "build-electron": {
+          permissions: { contents: "read", "id-token": "write" },
+          steps: expect.arrayContaining([
+            expect.objectContaining({
+              with: expect.objectContaining({
+                name: "omnixa-desktop-${{ matrix.settings.target }}",
+                path: "packages/desktop/dist/omnixa-desktop-*",
+                "if-no-files-found": "error",
+              }),
+            }),
+          ]),
+        },
+        "finalize-desktop-draft": {
+          needs: expect.arrayContaining(["notes", "build-electron"]),
+          if: expect.stringContaining("needs.build-electron.result == 'success'"),
+          steps: expect.arrayContaining([
+            expect.objectContaining({
+              run: expect.stringMatching(
+                /script\/desktop-release\.ts stage .*needs\.notes\.result == 'success' \|\| needs\.notes\.result == 'skipped'/,
+              ),
+              env: expect.objectContaining({ OMNIXA_RELEASE: "${{ needs.version.outputs.release }}" }),
+            }),
+          ]),
+        },
+      },
+    })
+    const notesWorkflow = Bun.YAML.parse(
+      await Bun.file(new URL("../../../.github/workflows/release-notes.yml", import.meta.url)).text(),
+    )
+    expect(notesWorkflow).toMatchObject({ jobs: { apply: { if: "${{ !inputs.generate_only }}" } } })
+  })
+
+  test("independent published-release checks use trusted main code and read-only permissions", async () => {
+    const workflow = Bun.YAML.parse(
+      await Bun.file(new URL("../../../.github/workflows/release-integrity.yml", import.meta.url)).text(),
+    )
+    expect(workflow).toMatchObject({
+      on: { release: { types: ["published"] }, workflow_dispatch: expect.any(Object) },
+      permissions: { contents: "read" },
+      jobs: {
+        audit: {
+          steps: expect.arrayContaining([
+            expect.objectContaining({ with: { ref: "refs/heads/main", "persist-credentials": false } }),
+            expect.objectContaining({ run: "bun script/desktop-release.ts audit" }),
+          ]),
+        },
       },
     })
   })
@@ -818,8 +927,12 @@ describe("GitHub release lifecycle", () => {
       }
       return Response.json(state.releases)
     })
-    expect((await client.draft("0.0.3", source, notes))?.draft).toBe(true)
-    expect((await client.draft("0.0.3", source, "different notes"))?.id).toBe(1)
+    const fixture = await metadataFixture()
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    expect(await client.draft("0.0.3", source)).toBeUndefined()
+    expect(state.creates).toBe(0)
+    expect((await client.stageDraft(source, batch, { reviewed: notes })).draft).toBe(true)
+    expect((await client.stageDraft(source, batch, { generated: notes })).id).toBe(1)
     expect(state.creates).toBe(1)
   })
 
@@ -829,19 +942,46 @@ describe("GitHub release lifecycle", () => {
       if (request.method === "POST") return Response.json(release())
       return Response.json([])
     })
-    expect((await client.draft("0.0.3", source, notes))?.id).toBe(1)
+    const fixture = await metadataFixture()
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    expect((await client.stageDraft(source, batch, { reviewed: notes })).id).toBe(1)
   })
 
-  test("published releases are a no-op only when the immutable source matches", async () => {
+  test("publishing never writes if the remote inventory differs from the verified build", async () => {
+    const fixture = await metadataFixture()
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    const writes: string[] = []
+    const client = github((url, request) => {
+      if (request.method !== "GET") writes.push(request.method)
+      if (url.pathname.includes("/git/ref/") || url.pathname.endsWith("/latest"))
+        return new Response(null, { status: 404 })
+      return Response.json([release({ assets: fixture.assets.filter((file) => file.name !== "latest-linux.yml") })])
+    })
+    const verified = ReleaseMetadata.verifyRemote(batch, release({ assets: fixture.assets }))
+    await expect(client.publish("0.0.3", source, verified)).rejects.toThrow("latest-linux.yml")
+    await expect(client.publish("0.0.3", source, { ...verified, id: 2 })).rejects.toThrow("ID changed")
+    expect(writes).toEqual([])
+  })
+
+  test("published releases are read-only and must still serve each manifest", async () => {
+    const fixture = await metadataFixture()
     const methods: string[] = []
+    let missing = false
     const client = github((url, request) => {
       methods.push(request.method)
       if (url.pathname.includes("/git/ref/")) return Response.json({ object: { type: "commit", sha: source } })
-      return Response.json([release({ draft: false })])
+      if (url.pathname.includes("/download/")) {
+        if (missing && url.pathname.endsWith("/latest-linux.yml")) return new Response(null, { status: 404 })
+        return new Response(Bun.file(path.join(fixture.root, path.basename(url.pathname))))
+      }
+      return Response.json([release({ draft: false, assets: fixture.assets })])
     })
     expect((await client.publish("0.0.3", source)).draft).toBe(false)
+    missing = true
+    await expect(client.audit("0.0.3", source)).rejects.toThrow("latest-linux.yml for v0.0.3: HTTP 404")
+    await expect(client.audit("0.0.3", source, 2)).rejects.toThrow("Expected the public")
     expect(methods.every((method) => method === "GET")).toBe(true)
-    await expect(client.draft("0.0.3", other, "notes")).rejects.toThrow("never moved")
+    await expect(client.draft("0.0.3", other)).rejects.toThrow("never moved")
   })
 
   test("rejects duplicate drafts and never publishes a conflicting source", async () => {
@@ -893,14 +1033,20 @@ describe("GitHub release lifecycle", () => {
   })
 })
 
-async function metadataFixture() {
+async function metadataFixture(withoutMacX64 = false) {
   const root = await directory()
   const files = [
     "omnixa-desktop-win-x64.exe",
     "omnixa-desktop-win-arm64.exe",
     "omnixa-desktop-linux-x86_64.AppImage",
+    "omnixa-desktop-linux-amd64.deb",
+    "omnixa-desktop-linux-x86_64.rpm",
     "omnixa-desktop-linux-arm64.AppImage",
+    "omnixa-desktop-linux-arm64.deb",
+    "omnixa-desktop-linux-aarch64.rpm",
     "omnixa-desktop-mac-arm64.zip",
+    "omnixa-desktop-mac-arm64.dmg",
+    ...(withoutMacX64 ? [] : ["omnixa-desktop-mac-x64.zip", "omnixa-desktop-mac-x64.dmg"]),
   ]
   const entries: ReleaseMetadata.File[] = []
   for (const name of files) {
@@ -914,15 +1060,26 @@ async function metadataFixture() {
       }),
     )
   }
-  const groups = [entries.slice(0, 2), entries.slice(2, 3), entries.slice(3, 4), entries.slice(4)]
+  const groups = [entries.slice(0, 2), entries.slice(2, 5), entries.slice(5, 8), entries.slice(8)]
   for (const [index, name] of ReleaseMetadata.names.entries()) {
     await Bun.write(
       path.join(root, name),
       ReleaseMetadata.serialize({ version: "0.0.3", files: groups[index], releaseDate: "2026-09-27T00:00:00.000Z" }),
     )
   }
+  const companions = [
+    "omnixa-desktop-win-x64.exe.blockmap",
+    "omnixa-desktop-win-arm64.exe.blockmap",
+    "omnixa-desktop-mac-arm64.zip.blockmap",
+    "omnixa-desktop-mac-arm64.dmg.blockmap",
+    "omnixa-desktop-mac-arm64.app.tar.gz",
+    "omnixa-desktop-mac-x64.zip.blockmap",
+    "omnixa-desktop-mac-x64.dmg.blockmap",
+    "omnixa-desktop-mac-x64.app.tar.gz",
+  ]
+  for (const name of companions) await Bun.write(path.join(root, name), `companion bytes for ${name}`)
   const assets = await Promise.all(
-    [...files, ...ReleaseMetadata.names].map(
+    [...files, ...companions, ...ReleaseMetadata.names].map(
       async (name, index) =>
         new Release.Asset({
           id: index + 1,
@@ -937,18 +1094,133 @@ async function metadataFixture() {
 }
 
 describe("desktop update metadata", () => {
-  test("verifies all five targets and local/remote digests", async () => {
+  test.each(["omnixa-desktop-win-arm64.exe.blockmap", "omnixa-desktop-mac-x64.app.tar.gz"])(
+    "a missing companion must fail both local and public validation: %s",
+    async (name) => {
+      const fixture = await metadataFixture()
+      await rm(path.join(fixture.root, name))
+      await expect(ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")).rejects.toThrow(name)
+      await expect(
+        ReleaseMetadata.verifyPublic(
+          "0.0.3",
+          fixture.assets.filter((asset) => asset.name !== name),
+          (file) => Bun.file(path.join(fixture.root, file)).bytes(),
+        ),
+      ).rejects.toThrow(name)
+    },
+  )
+
+  test("a retry only uploads absent, unfinished or changed assets and still requires a full readback", async () => {
     const fixture = await metadataFixture()
-    expect(await ReleaseMetadata.verify(fixture.root, fixture.root, "0.0.3", fixture.assets)).toEqual({
-      platforms: 5,
-      assets: 9,
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    const complete = release({ assets: fixture.assets })
+    expect(ReleaseMetadata.pendingUploads(batch, complete)).toHaveLength(0)
+    expect(() => ReleaseMetadata.pendingUploads(batch, release({ draft: false }))).toThrow("draft")
+    const partial = release({
+      assets: [
+        new Release.Asset({ ...fixture.assets[0], state: "starter" }),
+        new Release.Asset({ ...fixture.assets[1], digest: `sha256:${"b".repeat(64)}` }),
+        ...fixture.assets.slice(2).filter((asset) => asset.name !== "latest-linux.yml"),
+      ],
     })
+    const pending = ReleaseMetadata.pendingUploads(batch, partial)
+    expect(pending.map((file) => file.name).sort()).toEqual([
+      "latest-linux.yml",
+      "omnixa-desktop-win-arm64.exe",
+      "omnixa-desktop-win-x64.exe",
+    ])
+    expect(() => ReleaseMetadata.verifyRemote(batch, partial)).toThrow()
+    expect(ReleaseMetadata.verifyRemote(batch, complete).id).toBe(complete.id)
+  })
+
+  test("rejects a five-target release even if its remote bytes match the local build", async () => {
+    const fixture = await metadataFixture(true)
+    await expect(ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")).rejects.toThrow("mac-x64")
+  })
+
+  test("requires both source manifests before merging and preserves every platform's version", async () => {
+    const fixture = await metadataFixture()
+    const input = await directory()
+    const output = await directory()
+    const write = (target: string, name: string, files: ReleaseMetadata.File[], version = "0.0.3") =>
+      Bun.write(
+        path.join(input, `latest-yml-${target}`, name),
+        ReleaseMetadata.serialize({ version, releaseDate: "2026-09-27T00:00:00.000Z", files }),
+      )
+    await write("aarch64-pc-windows-msvc", "latest.yml", fixture.entries.slice(1, 2))
+    await write("x86_64-pc-windows-msvc", "latest.yml", fixture.entries.slice(0, 1))
+    await write("x86_64-unknown-linux-gnu", "latest-linux.yml", fixture.entries.slice(2, 5))
+    await write("aarch64-unknown-linux-gnu", "latest-linux-arm64.yml", fixture.entries.slice(5, 8))
+    await write("x86_64-apple-darwin", "latest-mac.yml", fixture.entries.slice(10))
+    await expect(ReleaseMetadata.merge(input, output, "0.0.3")).rejects.toThrow("aarch64-apple-darwin")
+    const repo = await repository()
+    const command = path.join(import.meta.dir, "../../../script/desktop-release.ts")
+    const stage = await $`${process.execPath} ${command} stage publish`
+      .cwd(repo.root)
+      .env({
+        ...process.env,
+        GH_TOKEN: "fixture",
+        GH_REPO: "owner/repo",
+        OMNIXA_RELEASE_SHA: repo.base,
+        OMNIXA_VERSION: "0.0.3",
+        OMNIXA_DESKTOP_AUTOMATION: "publish",
+        LATEST_YML_DIR: input,
+        DESKTOP_METADATA_DIR: output,
+        DESKTOP_ARTIFACT_DIR: fixture.root,
+      })
+      .quiet()
+      .nothrow()
+    expect(stage.exitCode).toBe(1)
+    expect(stage.stderr.toString()).toContain("Missing latest-mac.yml for aarch64-apple-darwin")
+    await write("aarch64-apple-darwin", "latest-mac.yml", fixture.entries.slice(8, 10))
+    await write("x86_64-apple-darwin", "latest-mac.yml", fixture.entries.slice(10), "0.0.2")
+    await expect(ReleaseMetadata.merge(input, output, "0.0.3")).rejects.toThrow("Mixed versions")
+    await write("x86_64-apple-darwin", "latest-mac.yml", fixture.entries.slice(10))
+    await ReleaseMetadata.merge(input, output, "0.0.3")
+    const batch = await ReleaseMetadata.prepare(output, fixture.root, "0.0.3")
+    expect(batch.platforms).toBe(6)
+    expect(batch.files).toHaveLength(24)
+  })
+
+  test("a valid global set of installers cannot hide swapped Linux channels", async () => {
+    const fixture = await metadataFixture()
+    const x64 = path.join(fixture.root, "latest-linux.yml")
+    const arm = path.join(fixture.root, "latest-linux-arm64.yml")
+    const original = await Bun.file(x64).text()
+    await Bun.write(x64, await Bun.file(arm).text())
+    await Bun.write(arm, original)
+    await expect(ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")).rejects.toThrow("latest-linux.yml")
+  })
+
+  test("the public readback verifies actual bytes and all referenced installer records", async () => {
+    const fixture = await metadataFixture()
+    const read = (name: string) => Bun.file(path.join(fixture.root, name)).bytes()
+    await expect(ReleaseMetadata.verifyPublic("0.0.3", fixture.assets.slice(1), read)).rejects.toThrow("win-x64.exe")
+    await expect(ReleaseMetadata.verifyPublic("0.0.4", fixture.assets, read)).rejects.toThrow("Mixed versions")
+    await Bun.write(path.join(fixture.root, "latest-linux.yml"), "missing")
+    await expect(ReleaseMetadata.verifyPublic("0.0.3", fixture.assets, read)).rejects.toThrow("latest-linux.yml")
+  })
+
+  test("verifies all six targets and compares the exact remote asset inventory", async () => {
+    const fixture = await metadataFixture()
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    expect(ReleaseMetadata.verifyRemote(batch, release({ assets: fixture.assets })).id).toBe(1)
+    expect(() => ReleaseMetadata.verifyRemote(batch, release({ tag_name: "v0.0.4", assets: fixture.assets }))).toThrow(
+      "versions differ",
+    )
+    for (const patch of [{ state: "new" }, { size: 3 }, { digest: `sha256:${"b".repeat(64)}` }, { digest: null }]) {
+      const assets = [new Release.Asset({ ...fixture.assets[0], ...patch }), ...fixture.assets.slice(1)]
+      expect(() => ReleaseMetadata.verifyRemote(batch, release({ assets }))).toThrow(fixture.assets[0].name)
+    }
   })
 
   test("incomplete entries, duplicate URLs and traversal fail closed", async () => {
     const fixture = await metadataFixture()
     const valid = await Bun.file(path.join(fixture.root, "latest.yml")).text()
     expect(() => ReleaseMetadata.parse(valid.replace(/    size: \d+\n/, ""))).toThrow("entry")
+    expect(ReleaseMetadata.parse(valid + "path: legacy.exe\nsha512: legacy\n").files).toHaveLength(2)
+    expect(() => ReleaseMetadata.parse(valid.replace("files:", "wrongKey:"))).toThrow("metadata")
+    expect(() => ReleaseMetadata.parse(valid.replace("    size:", "    unsupported: true\n    size:"))).toThrow()
     expect(() => ReleaseMetadata.parse(valid.replace(fixture.entries[0].url, "../outside.exe"))).toThrow("asset name")
     expect(() =>
       ReleaseMetadata.serialize({
@@ -974,16 +1246,20 @@ describe("desktop update metadata", () => {
     const file = path.join(fixture.root, fixture.entries[0].url)
     const original = await Bun.file(file).text()
     await Bun.write(file, original.replace("installer", "corrupted"))
-    await expect(ReleaseMetadata.verify(fixture.root, fixture.root, "0.0.3", fixture.assets)).rejects.toThrow("SHA-512")
+    await expect(ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")).rejects.toThrow("SHA-512")
     await Bun.write(file, original)
+    const batch = await ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")
+    const assets = [
+      ...fixture.assets,
+      new Release.Asset({ id: 99, name: "stale.exe", state: "uploaded", size: 1, digest: fixture.assets[0].digest }),
+    ]
+    expect(() => ReleaseMetadata.pendingUploads(batch, release({ assets }))).toThrow("stale")
+    expect(() => ReleaseMetadata.verifyRemote(batch, release({ assets }))).toThrow("stale")
     await expect(
-      ReleaseMetadata.verify(fixture.root, fixture.root, "0.0.3", [
-        ...fixture.assets,
-        new Release.Asset({ id: 99, name: "stale.exe", state: "uploaded", size: 1, digest: "sha256:bad" }),
-      ]),
+      ReleaseMetadata.verifyPublic("0.0.3", assets, (name) => Bun.file(path.join(fixture.root, name)).bytes()),
     ).rejects.toThrow("stale")
-    await expect(ReleaseMetadata.verify(fixture.root, fixture.root, "0.0.4", fixture.assets)).rejects.toThrow(
-      "Mixed versions",
-    )
+    await Bun.write(path.join(fixture.root, "stale.exe"), "not a release asset")
+    await expect(ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.3")).rejects.toThrow("stale.exe")
+    await expect(ReleaseMetadata.prepare(fixture.root, fixture.root, "0.0.4")).rejects.toThrow("Mixed versions")
   })
 })

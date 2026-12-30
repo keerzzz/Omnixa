@@ -3,6 +3,7 @@ import { Option, Schema } from "effect"
 import { realpath } from "node:fs/promises"
 import path from "node:path"
 import semver from "semver"
+import type { ReleaseMetadata } from "./release-metadata"
 
 export const branch = "release-candidate"
 export const requiredChecks = [
@@ -385,6 +386,7 @@ export class GitHub {
     readonly repo: string,
     private readonly token: string,
     private readonly baseURL = "https://api.github.com",
+    private readonly webURL = "https://github.com",
   ) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Failure({ reason: "Invalid GitHub repository" })
     if (!token) throw new Failure({ reason: "GH_TOKEN is required" })
@@ -526,45 +528,60 @@ export class GitHub {
     throw new Failure({ reason: "Release tag does not resolve to a commit" })
   }
 
-  async draft(target: string, source: string, notes?: string) {
+  async draft(target: string, source: string) {
     version(target)
     sha(source)
     const tagged = await this.tagCommit(target)
     if (tagged && tagged !== source)
       throw new Failure({ reason: "Existing tag points at another commit; tags are never moved" })
     const existing = await this.tagged(target)
+    if (!existing) return undefined
+    if (existing.target_commitish !== source || existing.prerelease)
+      throw new Failure({ reason: "Existing release does not match the requested source" })
+    if (!existing.draft && tagged !== source)
+      throw new Failure({ reason: "Published release tag is missing or inconsistent" })
+    return existing
+  }
+
+  async stageDraft(
+    source: string,
+    batch: ReleaseMetadata.Batch,
+    options: { id?: string; reviewed?: string; generated?: string },
+  ) {
+    const notes = options.reviewed || options.generated
+    if (notes && !bilingualNotes(notes)) throw new Failure({ reason: "Invalid bilingual release notes" })
+    const existing = await this.draft(batch.version, source)
+    if (options.id && String(existing?.id) !== options.id)
+      throw new Failure({ reason: "Expected the original desktop release draft" })
     if (existing) {
-      if (existing.target_commitish !== source || existing.prerelease)
-        throw new Failure({ reason: "Existing release does not match the requested source" })
-      if (!existing.draft && tagged !== source)
-        throw new Failure({ reason: "Published release tag is missing or inconsistent" })
-      return existing
+      if (!existing.draft || !notes || (!options.reviewed && bilingualNotes(existing.body))) return existing
+      return this.setNotes(batch.version, source, notes, existing.id)
     }
-    if (!notes?.trim()) return undefined
-    if (notes !== pendingNotes && !bilingualNotes(notes))
-      throw new Failure({ reason: "Expected bilingual release notes with matching English and Chinese entries" })
+    const tag = `v${batch.version}`
     const release = decode(
       Published,
       await this.request(`/repos/${this.repo}/releases`, "POST", {
-        tag_name: `v${target}`,
+        tag_name: tag,
         target_commitish: source,
-        name: `v${target}`,
-        body: notes,
+        name: tag,
+        body: notes || pendingNotes,
         draft: true,
         prerelease: false,
       }),
       "created draft",
     )
-    if (!release.draft || release.target_commitish !== source)
+    if (!release.draft || release.prerelease || release.tag_name !== tag || release.target_commitish !== source)
       throw new Failure({ reason: "Draft creation returned inconsistent metadata" })
     return release
   }
 
-  async setNotes(target: string, source: string, notes: string) {
+  async setNotes(target: string, source: string, notes: string, draftID?: number) {
     if (!bilingualNotes(notes))
       throw new Failure({ reason: "Expected bilingual release notes with matching English and Chinese entries" })
     const release = await this.draft(target, source)
     if (!release) throw new Failure({ reason: "Release not found" })
+    if (draftID !== undefined && (!release.draft || release.id !== draftID))
+      throw new Failure({ reason: "Desktop draft changed before applying notes" })
     const expected = notes.replaceAll("\r\n", "\n").trim()
     if (release.body?.replaceAll("\r\n", "\n").trim() === expected) return release
     // GitHub clears a draft release's tag_name when PATCH omits tag_name.
@@ -582,15 +599,41 @@ export class GitHub {
     return actual
   }
 
-  async publish(target: string, source: string) {
+  async audit(target: string, source: string, expectedID?: number) {
+    const release = await this.draft(target, source)
+    if (!release || release.draft || (expectedID !== undefined && release.id !== expectedID))
+      throw new Failure({ reason: `Expected the public desktop release v${target} from the pinned source` })
+    const { ReleaseMetadata } = await import("./release-metadata")
+    await ReleaseMetadata.verifyPublic(target, release.assets, async (name) => {
+      // Exercise the same anonymous download route as electron-updater, not the authenticated assets API.
+      const response = await fetch(`${this.webURL}/${this.repo}/releases/download/v${target}/${name}`, {
+        signal: AbortSignal.timeout(30_000),
+      }).catch(() => {
+        throw new Failure({ reason: `Could not read public ${name} for v${target}` })
+      })
+      if (!response.ok) throw new Failure({ reason: `Public ${name} for v${target}: HTTP ${response.status}` })
+      return response.bytes()
+    })
+    return release
+  }
+
+  async publish(target: string, source: string, verified?: ReleaseMetadata.Verified) {
     const release = await this.draft(target, source)
     if (!release) throw new Failure({ reason: "Desktop draft is missing" })
-    if (!release.draft) return release
+    if (verified && release.id !== verified.id) throw new Failure({ reason: "Verified release ID changed" })
+    const { ReleaseMetadata } = await import("./release-metadata")
+    if (!release.draft) {
+      const published = await this.audit(target, source, release.id)
+      if (verified) ReleaseMetadata.verifyRemote(verified.batch, published)
+      return published
+    }
     if (!bilingualNotes(release.body))
       throw new Failure({ reason: "Cannot publish without verified bilingual release notes" })
     const latest = await this.latest()
     if (latest && semver.gte(latest.tag_name.slice(1), target))
       throw new Failure({ reason: "Refusing to replace latest with an older or conflicting release" })
+    if (!verified) throw new Failure({ reason: "Missing verified desktop batch for this version" })
+    ReleaseMetadata.verifyRemote(verified.batch, release)
     const result = decode(
       Published,
       await this.request(`/repos/${this.repo}/releases/${release.id}`, "PATCH", {
@@ -603,9 +646,16 @@ export class GitHub {
       }),
       "published release",
     )
-    if (result.draft || result.target_commitish !== source || (await this.tagCommit(target)) !== source)
+    if (
+      result.draft ||
+      result.id !== release.id ||
+      result.tag_name !== `v${target}` ||
+      result.target_commitish !== source
+    )
       throw new Failure({ reason: "Published release source verification failed" })
-    return result
+    const published = await this.audit(target, source, release.id)
+    ReleaseMetadata.verifyRemote(verified.batch, published)
+    return published
   }
 }
 
@@ -735,8 +785,7 @@ export async function automatic(
     await verifyVersionCommit(root, metadata.base, input.sha, metadata.version)
     await github.checkPull(pull)
     if (latest.tag_name === `v${metadata.version}`) {
-      const done = await github.draft(metadata.version, input.sha)
-      if (!done || done.draft) throw new Failure({ reason: "Latest release state is inconsistent" })
+      await github.audit(metadata.version, input.sha, latest.id)
       return new Plan({ ...input, mode: "skip", version: metadata.version, reason: "already published" })
     }
     if (latest.tag_name !== `v${metadata.previous}` || semver.lte(metadata.version, metadata.previous)) {
