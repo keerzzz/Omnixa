@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import path from "node:path"
 import semver from "semver"
 import { Release } from "./release"
@@ -10,65 +10,81 @@ export class File extends Schema.Class<File>("ReleaseMetadata.File")({
   blockMapSize: Schema.optional(Schema.Number),
 }) {}
 
-export class Metadata extends Schema.Class<Metadata>("ReleaseMetadata.Metadata")({
-  version: Schema.String,
-  files: Schema.Array(File),
-  releaseDate: Schema.String,
-}) {}
+// electron-builder also emits legacy top-level path and sha512 fields. File entries are strict.
+const Metadata = Schema.StructWithRest(
+  Schema.Struct({ version: Schema.String, files: Schema.Array(File), releaseDate: Schema.String }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+)
+const decodeMetadata = Schema.decodeUnknownOption(Metadata, { onExcessProperty: "error" })
 
 export const names = ["latest.yml", "latest-linux.yml", "latest-linux-arm64.yml", "latest-mac.yml"] as const
-const expected = [
-  "omnixa-desktop-win-x64.exe",
-  "omnixa-desktop-win-arm64.exe",
-  "omnixa-desktop-linux-x86_64.AppImage",
-  "omnixa-desktop-linux-arm64.AppImage",
-  "omnixa-desktop-mac-arm64.zip",
-]
+// Each pair of Windows/macOS builds contributes to a single update channel.
+const targets = [
+  { target: "aarch64-pc-windows-msvc", channel: "latest.yml", files: ["win-arm64.exe"] },
+  { target: "x86_64-pc-windows-msvc", channel: "latest.yml", files: ["win-x64.exe"] },
+  { target: "aarch64-apple-darwin", channel: "latest-mac.yml", files: ["mac-arm64.zip", "mac-arm64.dmg"] },
+  { target: "x86_64-apple-darwin", channel: "latest-mac.yml", files: ["mac-x64.zip", "mac-x64.dmg"] },
+  {
+    target: "x86_64-unknown-linux-gnu",
+    channel: "latest-linux.yml",
+    files: ["linux-x86_64.AppImage", "linux-amd64.deb", "linux-x86_64.rpm"],
+  },
+  {
+    target: "aarch64-unknown-linux-gnu",
+    channel: "latest-linux-arm64.yml",
+    files: ["linux-arm64.AppImage", "linux-arm64.deb", "linux-aarch64.rpm"],
+  },
+] as const
 
-export function parse(content: string) {
-  let version = ""
-  let releaseDate = ""
-  const files: File[] = []
-  let current: Record<string, unknown> | undefined
-  const flush = () => {
-    if (!current) return
-    files.push(Release.decode(File, current, "update metadata file entry"))
-    current = undefined
+// electron-builder embeds the AppImage block map, but ships separate maps for NSIS and macOS.
+// The workflow also archives each macOS app alongside its updater zip.
+const installers = targets.flatMap((target) => target.files.map((file) => `omnixa-desktop-${file}`))
+const companions = installers.flatMap((name) => {
+  if (name.endsWith(".zip")) return [`${name}.blockmap`, name.replace(/\.zip$/, ".app.tar.gz")]
+  return name.endsWith(".exe") || name.endsWith(".dmg") ? [`${name}.blockmap`] : []
+})
+const artifacts = new Set([...installers, ...companions])
+const expected = new Set([...names, ...artifacts])
+
+function requireFiles(metadata: typeof Metadata.Type, version: string, channel: string, files: readonly string[]) {
+  if (metadata.version !== version)
+    throw new Release.Failure({ reason: `Mixed versions in update metadata: ${channel}` })
+  const urls = new Set(metadata.files.map((file) => file.url))
+  for (const file of files) {
+    if (!urls.has(`omnixa-desktop-${file}`)) throw new Release.Failure({ reason: `${channel} is missing ${file}` })
   }
-  for (const line of content.split(/\r?\n/)) {
-    if (line.startsWith("version:")) {
-      version = scalar(line.slice("version:".length).trim())
-      continue
-    }
-    if (line.startsWith("releaseDate:")) {
-      releaseDate = scalar(line.slice("releaseDate:".length).trim())
-      continue
-    }
-    if (line.trim().startsWith("- url:")) {
-      flush()
-      current = { url: scalar(line.trim().slice("- url:".length).trim()) }
-      continue
-    }
-    if (line.startsWith("    ") && current) {
-      const field = line.trim().match(/^(sha512|size|blockMapSize):\s*(.*)$/)
-      if (!field) throw new Release.Failure({ reason: "Unknown update metadata file field" })
-      current[field[1]] = field[1] === "sha512" ? scalar(field[2]) : Number(field[2])
-      continue
-    }
-    flush()
-  }
-  flush()
-  return validate({ version, releaseDate, files })
+  if (urls.size !== files.length) throw new Release.Failure({ reason: `Unexpected installer in ${channel}` })
 }
 
-function scalar(value: string) {
-  if (value.startsWith('"')) return Release.json(Schema.String, value, "quoted metadata scalar")
-  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replaceAll("''", "'")
-  return value
+export async function merge(input: string, output: string, version: string) {
+  Release.version(version)
+  for (const name of names) {
+    const parts = await Promise.all(
+      targets
+        .filter((item) => item.channel === name)
+        .map(async (item) => {
+          const file = Bun.file(path.join(input, `latest-yml-${item.target}`, name))
+          if (!(await file.exists())) throw new Release.Failure({ reason: `Missing ${name} for ${item.target}` })
+          const data = parse(await file.text())
+          requireFiles(data, version, item.target, item.files)
+          return data
+        }),
+    )
+    await Bun.write(
+      path.join(output, name),
+      serialize({ version, files: parts.flatMap((part) => part.files), releaseDate: parts[0].releaseDate }),
+    )
+  }
+}
+
+export function parse(content: string) {
+  return validate(Bun.YAML.parse(content))
 }
 
 function validate(value: unknown) {
-  const metadata = Release.decode(Metadata, value, "update metadata")
+  const decoded = decodeMetadata(value)
+  if (Option.isNone(decoded)) throw new Release.Failure({ reason: "Invalid update metadata or file entry" })
+  const metadata = decoded.value
   if (semver.valid(metadata.version) !== metadata.version)
     throw new Release.Failure({ reason: "Invalid update metadata version" })
   if (!metadata.files.length || !Number.isFinite(Date.parse(metadata.releaseDate)))
@@ -113,48 +129,103 @@ export async function hashes(file: string) {
   return { sha256: `sha256:${sha256.digest("hex")}`, sha512: sha512.digest("base64") }
 }
 
-export async function verify(
-  metadataDir: string,
-  artifactDir: string,
-  target: string,
-  assets: readonly Release.Asset[],
-) {
-  Release.version(target)
+function manifest(name: string, version: string, bytes: Uint8Array) {
+  const metadata = parse(new TextDecoder().decode(bytes))
+  const files = targets.filter((item) => item.channel === name).flatMap((item) => item.files)
+  requireFiles(metadata, version, name, files)
+  return metadata.files
+}
+
+function inventory(assets: readonly Release.Asset[], mode: "partial" | "complete") {
   const remote = new Map(assets.map((asset) => [asset.name, asset]))
   if (remote.size !== assets.length) throw new Release.Failure({ reason: "Duplicate release asset names" })
-  const referenced = new Set<string>()
+  for (const name of remote.keys()) {
+    if (!expected.has(name)) throw new Release.Failure({ reason: `Unexpected or stale release asset: ${name}` })
+  }
+  if (mode === "partial") return remote
+  for (const name of expected) {
+    if (!remote.has(name)) throw new Release.Failure({ reason: `Missing release asset: ${name}` })
+  }
+  for (const asset of assets) {
+    if (asset.state !== "uploaded" || asset.size < 1 || !/^sha256:[0-9a-f]{64}$/.test(asset.digest ?? ""))
+      throw new Release.Failure({ reason: `Incomplete release asset: ${asset.name}` })
+  }
+  return remote
+}
+
+export async function prepare(metadataDir: string, artifactDir: string, version: string) {
+  Release.version(version)
+  const entries = new Map<string, File>()
   for (const name of names) {
-    const metadata = parse(await Bun.file(path.join(metadataDir, name)).text())
-    if (metadata.version !== target) throw new Release.Failure({ reason: "Mixed versions in update metadata" })
-    for (const entry of metadata.files) {
-      referenced.add(entry.url)
-      const file = Bun.file(path.join(artifactDir, entry.url))
-      if (!(await file.exists()) || file.size !== entry.size)
-        throw new Release.Failure({ reason: `Update asset missing or wrong size: ${entry.url}` })
-      if ((await hashes(path.join(artifactDir, entry.url))).sha512 !== entry.sha512)
-        throw new Release.Failure({ reason: `Update SHA-512 mismatch: ${entry.url}` })
-    }
+    const file = Bun.file(path.join(metadataDir, name))
+    if (!(await file.exists())) throw new Release.Failure({ reason: `Missing update manifest: ${name}` })
+    for (const entry of manifest(name, version, await file.bytes())) entries.set(entry.url, entry)
   }
-  if (expected.some((name) => !referenced.has(name)))
-    throw new Release.Failure({ reason: "Update metadata does not cover all five desktop targets" })
-  const artifacts = [...new Bun.Glob("*").scanSync({ cwd: artifactDir, onlyFiles: true })].filter((name) =>
-    /\.(?:exe|blockmap|dmg|zip|AppImage|deb|rpm|app\.tar\.gz)$/.test(name),
-  )
-  if (remote.size !== artifacts.length + names.length)
-    throw new Release.Failure({ reason: "Release contains missing or stale assets from another run" })
+  for (const name of new Bun.Glob("*.{exe,blockmap,dmg,zip,AppImage,deb,rpm,app.tar.gz}").scanSync(artifactDir)) {
+    if (!artifacts.has(name)) throw new Release.Failure({ reason: `Unexpected release asset: ${name}` })
+  }
+  const files = []
   for (const name of [...artifacts, ...names]) {
-    const file = path.join(names.some((item) => item === name) ? metadataDir : artifactDir, name)
+    const file = path.join(artifacts.has(name) ? artifactDir : metadataDir, name)
+    const local = Bun.file(file)
+    if (!(await local.exists())) throw new Release.Failure({ reason: `Missing release asset: ${name}` })
+    const size = local.size
+    const entry = entries.get(name)
+    if (!size || (entry && size !== entry.size)) throw new Release.Failure({ reason: `Wrong asset size: ${name}` })
+    const digest = await hashes(file)
+    if (entry && digest.sha512 !== entry.sha512)
+      throw new Release.Failure({ reason: `Update SHA-512 mismatch: ${name}` })
+    files.push({ name, file, size, digest: digest.sha256 })
+  }
+  return { version, platforms: targets.length, files }
+}
+
+export type Batch = Awaited<ReturnType<typeof prepare>>
+
+export function pendingUploads(batch: Batch, draft: Release.Published) {
+  if (!draft.draft || draft.tag_name !== `v${batch.version}`)
+    throw new Release.Failure({ reason: "Expected a matching desktop draft for uploads" })
+  const remote = inventory(draft.assets, "partial")
+  return batch.files.filter((file) => !matches(file, remote.get(file.name)))
+}
+
+function matches(file: Batch["files"][number], asset: Release.Asset | undefined) {
+  return asset?.state === "uploaded" && asset.size === file.size && asset.digest === file.digest
+}
+
+export function verifyRemote(batch: Batch, release: Release.Published) {
+  if (release.tag_name !== `v${batch.version}`)
+    throw new Release.Failure({ reason: "Release and batch versions differ" })
+  const remote = inventory(release.assets, "complete")
+  if (remote.size !== batch.files.length)
+    throw new Release.Failure({ reason: "Release contains missing or stale assets" })
+  for (const file of batch.files) {
+    if (!matches(file, remote.get(file.name)))
+      throw new Release.Failure({ reason: `Remote release asset does not match this run: ${file.name}` })
+  }
+  return { id: release.id, batch }
+}
+
+export type Verified = ReturnType<typeof verifyRemote>
+
+export async function verifyPublic(
+  version: string,
+  assets: readonly Release.Asset[],
+  read: (name: string) => Promise<Uint8Array>,
+) {
+  Release.version(version)
+  const remote = inventory(assets, "complete")
+  for (const name of names) {
+    const bytes = await read(name)
     const asset = remote.get(name)
-    if (
-      !asset ||
-      asset.state !== "uploaded" ||
-      asset.size !== Bun.file(file).size ||
-      asset.digest !== (await hashes(file)).sha256
-    ) {
-      throw new Release.Failure({ reason: `Remote release asset does not match this run: ${name}` })
+    const digest = new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
+    if (asset?.size !== bytes.byteLength || asset.digest !== `sha256:${digest}`)
+      throw new Release.Failure({ reason: `Public manifest does not match GitHub: ${name}` })
+    for (const entry of manifest(name, version, bytes)) {
+      if (remote.get(entry.url)?.size !== entry.size)
+        throw new Release.Failure({ reason: `Public installer missing or wrong size: ${entry.url}` })
     }
   }
-  return { platforms: expected.length, assets: artifacts.length + names.length }
 }
 
 export * as ReleaseMetadata from "./release-metadata"

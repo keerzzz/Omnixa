@@ -36,6 +36,24 @@ async function main() {
       await Bun.write(process.env.GITHUB_OUTPUT, `mode=${plan.mode}\nsha=${plan.sha}\nversion=${plan.version}\n`)
     return
   }
+  if (command === "audit") {
+    const event =
+      process.env.GITHUB_EVENT_NAME === "release"
+        ? Release.json(
+            Schema.Struct({ release: Schema.Struct({ id: Schema.Number, tag_name: Schema.String }) }),
+            await Bun.file(required("GITHUB_EVENT_PATH")).text(),
+            "release event",
+          ).release
+        : undefined
+    if (event && !event.tag_name.startsWith("v"))
+      throw new Release.Failure({ reason: "Expected a v-prefixed release tag" })
+    const version = Release.version(event ? event.tag_name.slice(1) : required("OMNIXA_VERSION"))
+    const source = event ? Release.sha(required("GITHUB_SHA")) : await github.tagCommit(version)
+    if (!source) throw new Release.Failure({ reason: `Missing tag v${version}` })
+    await github.audit(version, source, event?.id)
+    console.log(`Verified public desktop update manifests for v${version} from ${source}`)
+    return
+  }
   const source = Release.sha(required("OMNIXA_RELEASE_SHA"))
   const version = Release.version(required("OMNIXA_VERSION"))
   if (command === "apply-notes") {
@@ -48,27 +66,42 @@ async function main() {
     await prepare(github, source, version, required("OMNIXA_RELEASE_BOT"))
     return
   }
-  if (command !== "verify" && command !== "publish")
-    throw new Release.Failure({ reason: "Expected plan, prepare, verify, or publish" })
-  const release = await github.draft(version, source)
-  if (!release) throw new Release.Failure({ reason: "Expected an existing desktop draft" })
-  if (!release.draft) {
-    console.log(`v${version} is already published from the same source; no changes`)
+  const mode = command === "stage" ? Bun.argv[3] : command
+  if (mode !== "verify" && mode !== "publish")
+    throw new Release.Failure({ reason: "Expected verify or publish for desktop finalization" })
+  if (mode === "publish" && process.env.OMNIXA_DESKTOP_AUTOMATION !== "publish")
+    throw new Release.Failure({ reason: "Automatic public releases are not enabled" })
+  const metadata = required("DESKTOP_METADATA_DIR")
+  if (command === "stage") await ReleaseMetadata.merge(required("LATEST_YML_DIR"), metadata, version)
+  const batch = await ReleaseMetadata.prepare(metadata, required("DESKTOP_ARTIFACT_DIR"), version)
+  const draft =
+    command === "stage"
+      ? await github.stageDraft(source, batch, {
+          id: process.env.OMNIXA_RELEASE,
+          reviewed: process.env.OMNIXA_RELEASE_NOTES?.trim(),
+          generated: process.env.OMNIXA_NOTES_FILE ? await Bun.file(process.env.OMNIXA_NOTES_FILE).text() : undefined,
+        })
+      : await github.draft(version, source)
+  if (!draft) throw new Release.Failure({ reason: "Expected an existing desktop draft" })
+  if (!draft.draft) {
+    const published = await github.audit(version, source, draft.id)
+    ReleaseMetadata.verifyRemote(batch, published)
+    console.log(`Verified already published v${version} from the same source; no changes`)
     return
   }
-  const result = await ReleaseMetadata.verify(
-    required("DESKTOP_METADATA_DIR"),
-    required("DESKTOP_ARTIFACT_DIR"),
-    version,
-    release.assets,
-  )
-  console.log(`Verified ${result.platforms} targets and ${result.assets} release assets`)
+  if (command === "stage") {
+    const files = ReleaseMetadata.pendingUploads(batch, draft).map((item) => item.file)
+    if (files.length) await $`gh release upload ${draft.tag_name} ${files} --clobber --repo ${repo}`
+  }
+  const release = await github.draft(version, source)
+  if (!release?.draft || release.id !== draft.id)
+    throw new Release.Failure({ reason: "Desktop draft changed before verification" })
+  const verified = ReleaseMetadata.verifyRemote(batch, release)
+  console.log(`Verified ${batch.platforms} targets and ${batch.files.length} release assets`)
   if (!Release.bilingualNotes(release.body))
     throw new Release.Failure({ reason: "Assets verified; draft retained until bilingual release notes are ready" })
-  if (command === "publish") {
-    if (process.env.OMNIXA_DESKTOP_AUTOMATION !== "publish")
-      throw new Release.Failure({ reason: "Automatic public releases are not enabled" })
-    await github.publish(version, source)
+  if (mode === "publish") {
+    await github.publish(version, source, verified)
     console.log(`Published v${version} from ${source}`)
   }
 }

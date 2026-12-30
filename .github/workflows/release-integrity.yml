@@ -1,0 +1,38 @@
+name: release-integrity
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Public desktop version without v, for example 0.0.32"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    if: >-
+      github.repository_id == '1273861871' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The release tag selects the data to check, never the code that checks it.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Verify the published tag and anonymous desktop update downloads
+        run: bun script/desktop-release.ts audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OMNIXA_VERSION: ${{ inputs.version }}
+      - if: failure()
+        run: echo '::error::Desktop update audit failed. Inspect the public manifests and same-run build artifacts before retrying. No release was modified.'
