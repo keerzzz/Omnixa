@@ -358,8 +358,8 @@ jobs:
         run: bun --cwd packages/app test:e2e:built --shard=${{ matrix.shard }}
         env:
           CI: true
-          # Three parallel cold starts on Windows can exhaust the app's 60s test budget before teardown.
-          PLAYWRIGHT_WORKERS: ${{ runner.os == 'Windows' && '2' || '3' }}
+          # The 2,000-project fan-out spec that triggered ERR_NO_BUFFER_SPACE at 5 workers was removed in 5afd079ae1.
+          PLAYWRIGHT_WORKERS: "3"
         timeout-minutes: 45
 
       - name: Verify service worker precaching and upgrades
