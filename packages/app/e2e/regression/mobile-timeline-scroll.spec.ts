@@ -949,10 +949,9 @@ async function readFrom(page: Page, text: string) {
   const scroller = timelineScroller(timeline)
   await expect(timeline.locator("[data-timeline-virtual-content]")).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
-  await scroller.evaluate((element) => {
-    element.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 }))
-    element.scrollTop = 0
-  })
+  // Home replaces the virtualizer's pending follow-to-end target before placing the reading anchor.
+  await scroller.press("Home")
+  await scroller.blur()
   const first = scroller.locator('[data-timeline-row="UserMessage"]')
   await expect(first).toBeInViewport()
   const start = await first.evaluate((element) => element.getBoundingClientRect().top)
