@@ -3,15 +3,20 @@ import { Marked } from "marked"
 function escapeHtmlAttribute(value: string) {
   return value.replace(/[&"<>]/g, (char) => {
     if (char === "&") return "&amp;"
+
     if (char === '"') return "&quot;"
+
     if (char === "<") return "&lt;"
+
     return "&gt;"
   })
 }
 
 function safeLinkHref(href: string): string | undefined {
   const trimmed = href.trim()
+
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined
+
   // File citations reach the host after Markdown rendering; keep their original target.
   if (
     !/^[a-z][a-z\d+.-]*:/i.test(trimmed) ||
@@ -19,10 +24,13 @@ function safeLinkHref(href: string): string | undefined {
     /^[^:/]+\.[^:/]+:\d+(?::\d+)?(?:-\d+(?::\d+)?)?:?$/.test(trimmed.split(/[?#]/, 1)[0] ?? "")
   )
     return escapeHtmlAttribute(trimmed)
+
   if (!URL.canParse(trimmed)) return undefined
   const protocol = new URL(trimmed).protocol.toLowerCase()
+
   if (protocol === "http:" || protocol === "https:" || protocol === "mailto:" || protocol === "file:")
     return escapeHtmlAttribute(trimmed)
+
   return undefined
 }
 
@@ -32,7 +40,9 @@ export function createMarkdownBase() {
       link({ href, title, text }) {
         const safeHref = safeLinkHref(href)
         const titleAttr = title ? ` title="${escapeHtmlAttribute(title)}"` : ""
+
         if (safeHref === undefined) return `<a href="#"${titleAttr} data-blocked-link="">${text}</a>`
+
         if (safeHref.startsWith("#") || safeHref.startsWith("?")) return `<a href="${safeHref}"${titleAttr}>${text}</a>`
 
         return `<a href="${safeHref}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
@@ -43,10 +53,14 @@ export function createMarkdownBase() {
 
 let smallParser: Marked | undefined
 
-export function parseSmallMarkdown(text: string) {
+export function isSmallMarkdown(text: string) {
   // Any possible KaTeX delimiter stays on the worker, including escaped ones.
   // Dollar math needs a pair, so a lone price such as `$5` can stay on this path.
-  if (text.length > 1024 || text.includes("\\(") || text.indexOf("$") !== text.lastIndexOf("$")) return
+  return text.length <= 1024 && !text.includes("\\(") && text.indexOf("$") === text.lastIndexOf("$")
+}
+
+export function parseSmallMarkdown(text: string) {
+  if (!isSmallMarkdown(text)) return
 
   // Ordinary prose does not need the block/inline lexer's cold regular expressions.
   // Keep every possible Markdown construct, autolink, and hard break on that lexer.
@@ -70,7 +84,7 @@ export function parseSmallMarkdown(text: string) {
   // Any possible block opener, HTML, table, or reference definition stays on it.
   if (
     !/[<|]/.test(paragraphs) &&
-    !/^(?:[ \t>\d\[\-=]|#{1,6}(?:[ \t]|$)|[`~]{3}|[+*](?:[ \t]|$)|(?:[*_][ \t]*){3,}$)/m.test(paragraphs)
+    !/^(?:[- \t>\d[=]|#{1,6}(?:[ \t]|$)|[`~]{3}|[+*](?:[ \t]|$)|(?:[*_][ \t]*){3,}$)/m.test(paragraphs)
   ) {
     return paragraphs
       .replace(/^\n+|\n+$/g, "")
@@ -82,7 +96,8 @@ export function parseSmallMarkdown(text: string) {
 
   const tokens = parser.lexer(text)
   let code = false
-  parser.walkTokens(tokens, (token) => {
+  // Marked collects the callback results. This visitor is synchronous, including for nested lists and quotes.
+  void parser.walkTokens(tokens, (token): void => {
     if (token.type === "code") code = true
   })
 

@@ -16,7 +16,7 @@ import { isServer, render } from "solid-js/web"
 import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Tooltip } from "@omnixa/ui/tooltip"
-import { canReusePendingBlock, completedProjection } from "./markdown-projection"
+import { canReusePendingBlock, completedProjection, initialStreamProjection } from "./markdown-projection"
 import type { Block, Projection } from "./markdown-stream"
 import {
   disposeMarkdownProjection,
@@ -462,6 +462,7 @@ function localLinkTarget(target: EventTarget | null): string | undefined {
 
   if (code instanceof HTMLElement && !code.closest("a, button"))
     return code.dataset.localPath || code.textContent?.trim() || undefined
+
   return undefined
 }
 
@@ -555,7 +556,7 @@ function setupCodeCopy(root: HTMLDivElement, getLabels: () => CopyLabels) {
 function initialResult(
   text: string,
   key: string | undefined,
-  projection: Projection,
+  projection: Projection | undefined,
   owner: string,
   deferUntilReady: boolean | undefined,
 ): RenderResult {
@@ -563,19 +564,21 @@ function initialResult(
   const base = key ?? checksum(text)
 
   if (base) {
-    const blocks = projection.blocks.flatMap((block, index) => {
+    const source = projection ?? pendingProjection(text)
+
+    const blocks = source.blocks.flatMap((block, index) => {
       if (block.mode === "code") return []
       const cacheKey = `${base}:${index}:${block.mode}`
-      const cached = block.mode === "full" ? getReadyMarkdown(block, cacheKey) : getCachedMarkdown(cacheKey)
+      const cached = projection ? getReadyMarkdown(block, cacheKey) : getCachedMarkdown(cacheKey)
 
       if (cached?.raw !== block.raw) return []
 
-      if (block.mode !== "full") touchCachedMarkdown(cacheKey, cached)
+      if (!projection) touchCachedMarkdown(cacheKey, cached)
 
-      return [{ key: `${owner}:${cacheKey}`, mode: block.mode, ...cached }]
+      return [{ key: markdownBlockKey(owner, key, index, block.mode), mode: block.mode, ...cached }]
     })
 
-    if (blocks.length === projection.blocks.length) return { text, blocks, ready: true }
+    if (blocks.length === source.blocks.length) return { text, blocks, ready: true }
   }
 
   if (deferUntilReady) return { text, blocks: [], ready: false }
@@ -649,7 +652,7 @@ export function Markdown(
   const initial = initialResult(
     local.text,
     local.cacheKey,
-    local.streaming ? pendingProjection(local.text) : completedProjection(local.text),
+    local.streaming ? initialStreamProjection(local.text) : completedProjection(local.text),
     owner,
     local.deferUntilReady,
   )
