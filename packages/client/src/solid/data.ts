@@ -106,7 +106,7 @@ import {
 } from "../promise"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import type { SessionInbox } from "@omnixa/schema/session-inbox"
-import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { Option, Schema } from "effect"
 
 export type DataSessionStatus = "idle" | "running"
@@ -392,6 +392,22 @@ export function createData(config: CreateDataInput) {
   )
   const messageIndex = new Map<string, Map<string, number>>()
   const sync = createSync()
+  // A timeline can load while the first event subscription is retrying. Share that snapshot
+  // until reconnect, then let the next reader replace even a still-pending request.
+  const provisional = new Set<string>()
+  function readHistory(key: string, load: (current: () => boolean) => Promise<void>) {
+    if (!config.connection || untrack(config.connection.status) === "connected") {
+      if (provisional.delete(key)) sync.forget(key)
+      return sync.run(key, load)
+    }
+    return sync.run(key, (current) => {
+      provisional.add(key)
+      return load(current).catch((error) => {
+        if (current()) throw error
+      })
+    })
+  }
+
   const taskKey = (sessionID: string) => `session.task:${sessionID}`
   const delegationOwners = new Map<string, { client: OmnixaClient; location: string }>()
   const identityOwners = new Map<
@@ -1303,6 +1319,8 @@ export function createData(config: CreateDataInput) {
 
   function evictSession(sessionID: string) {
     if (sessionOutbox.has(sessionID)) return
+    provisional.delete(`session.pending:${sessionID}`)
+    provisional.delete(`session.message:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
     sync.invalidate(`session.message:${sessionID}`)
     sync.forget(taskKey(sessionID))
@@ -1366,6 +1384,8 @@ export function createData(config: CreateDataInput) {
     committedChildrenEpoch.delete(sessionID)
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
+    provisional.delete(`session.pending:${sessionID}`)
+    provisional.delete(`session.message:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
     sync.invalidate(`session.message:${sessionID}`)
     sync.invalidate(`session.permission:${sessionID}`)
@@ -3635,7 +3655,7 @@ export function createData(config: CreateDataInput) {
         },
         sync(sessionID: string) {
           const key = `session.pending:${sessionID}`
-          return sync.run(key, async (current) => {
+          return readHistory(key, async (current) => {
             const client = api()
             if (disposed || !current()) return
             const updates = new Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>()
@@ -3931,7 +3951,7 @@ export function createData(config: CreateDataInput) {
         },
         sync(sessionID: string) {
           const key = `session.message:${sessionID}`
-          return sync.run(key, async (current) => {
+          return readHistory(key, async (current) => {
             if (disposed || !current()) return
             await messageLoads.get(sessionID)?.catch(() => undefined)
             const client = api()

@@ -6540,3 +6540,104 @@ for (const kind of ["workflow", "cache", "meta"] as const) {
     }
   })
 }
+
+for (const initial of ["connecting", "reconnecting"] as const) {
+  for (const snapshot of ["ready", "late", "failed"] as const) {
+    test.skipIf(isServer)(`Session reads during ${initial} are provisional, snapshot=${snapshot}`, async () => {
+      const [status, setStatus] = createSignal<"connecting" | "reconnecting" | "connected">(initial)
+      const release = Promise.withResolvers<void>()
+      const reads: string[] = []
+      const queued = {
+        id: "msg_queued",
+        sessionID: "ses_gap",
+        type: "user",
+        delivery: "queue",
+        payload: { text: "From another tab" },
+        time: { created: 11 },
+      }
+      const setup = taskFixture(
+        async (request) => {
+          const path = new URL(request.url).pathname
+          const first = !reads.includes(path)
+          reads.push(path)
+          if (first && snapshot !== "ready") await release.promise
+          if (first && snapshot === "failed") return new Response(null, { status: 503 })
+          if (path.endsWith("/inbox")) return Response.json({ data: first ? [] : [queued] })
+          return Response.json({
+            data: first ? [] : [{ id: "msg_remote", type: "user", text: "Sent from Desktop", time: { created: 10 } }],
+            cursor: {},
+          })
+        },
+        { status },
+      )
+      const read = () =>
+        Promise.all([setup.data.session.message.sync("ses_gap"), setup.data.session.pending.sync("ses_gap")])
+      try {
+        const before = read()
+        await wait(() => reads.length === 2)
+        if (snapshot === "ready") {
+          await before
+          await read()
+          expect(reads).toHaveLength(2)
+        }
+        setStatus("connected")
+        await Promise.resolve()
+        expect(reads).toHaveLength(2)
+        const recovered = Promise.all([read(), read()])
+        await wait(() => reads.length >= 4)
+        await recovered
+        release.resolve()
+        await before
+        await read()
+        expect(setup.data.session.message.list("ses_gap").map((item) => item.id)).toContain("msg_remote")
+        expect(setup.data.session.pending.list("ses_gap").map((item) => item.id)).toEqual([queued.id])
+        expect(reads.filter((path) => path.endsWith("/message"))).toHaveLength(2)
+        expect(reads.filter((path) => path.endsWith("/inbox"))).toHaveLength(2)
+        expect(setup.requests.every((request) => request.method === "GET")).toBe(true)
+      } finally {
+        release.resolve()
+        setup.dispose()
+      }
+    })
+  }
+}
+
+test.skipIf(isServer)("Handshake must not start reads for a session still being created", async () => {
+  const [status, setStatus] = createSignal<"reconnecting" | "connected">("reconnecting")
+  const release = Promise.withResolvers<void>()
+  const setup = taskFixture(
+    async (request) => {
+      if (request.method !== "POST") return Response.json({ data: [], cursor: {} })
+      await release.promise
+      return Response.json({ data: session(0) })
+    },
+    { status },
+  )
+  try {
+    const created = setup.data.session.create({ id: "ses_refresh", location: { directory: "/project" } })
+    const read = () =>
+      Promise.all([setup.data.session.message.sync(created.id), setup.data.session.pending.sync(created.id)])
+    await read()
+    setStatus("connected")
+    await read()
+    release.resolve()
+    await created.request
+    expect(setup.requests.map((request) => request.method)).toEqual(["POST"])
+  } finally {
+    release.resolve()
+    setup.dispose()
+  }
+})
+
+test.skipIf(isServer)("Handshake keeps a current history failure observable", async () => {
+  const [status, setStatus] = createSignal<"reconnecting" | "connected">("reconnecting")
+  const setup = taskFixture(() => new Response(null, { status: 503 }), { status })
+  try {
+    await expect(setup.data.session.message.sync("ses_gap")).rejects.toThrow("503")
+    setStatus("connected")
+    await expect(setup.data.session.message.sync("ses_gap")).rejects.toThrow("503")
+    expect(setup.requests).toHaveLength(2)
+  } finally {
+    setup.dispose()
+  }
+})
