@@ -629,6 +629,34 @@ story("shows short updates before the first worker response", async ({ page }) =
   await expect(harness.locator("p")).toHaveText(["Latest output.", "New stream.", "Latest stream end."])
 })
 
+story("shows a short final replacement when the stream ends before the first worker response", async ({ page }) => {
+  const result = await page.evaluate(async (fixture) => {
+    const { mountMarkdown } = await import(fixture)
+    await mountMarkdown({ text: "Partial", streaming: true })
+    const host = document.querySelector('[data-testid="markdown-fixture"]')!
+    const markdown = host.querySelector('[data-component="markdown"]')!
+    const input = host.querySelector("textarea")!
+
+    // The last text and completion can reach the view together, with no intervening live render.
+    host.querySelector<HTMLInputElement>('[aria-label="Streaming"]')!.click()
+    input.value = "Final after **early idle**"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+
+    return {
+      ready: markdown.hasAttribute("data-markdown-ready"),
+      text: markdown.querySelector("p")?.textContent,
+      strong: markdown.querySelector("strong")?.textContent,
+    }
+  }, fixture)
+
+  expect(result).toEqual({ ready: true, text: "Final after early idle", strong: "early idle" })
+
+  const markdown = page.getByTestId("markdown-fixture").locator('[data-component="markdown"]')
+
+  await expect(markdown.locator('[data-markdown-mode="live"]')).toHaveCount(0)
+  await expect(markdown.locator("p")).toHaveText("Final after early idle")
+})
+
 story("renders the trailing chunk while the stream is paused", async ({ page }) => {
   await page.evaluate(async (fixture) => {
     const { mountMarkdown } = await import(fixture)

@@ -670,9 +670,9 @@ export function Markdown(
         }
       const value = !(local.streaming ?? false) && !streamed ? completedProjection(local.text) : projection.latest
 
-      // More text can arrive before the first worker response. Keep the last complete preview
-      // when the new text is too large or needs the worker for math or highlighting.
-      if (local.streaming && !value?.text) {
+      // The final text and completion may arrive together before the first worker response.
+      // Keep the last complete preview when the update needs the worker.
+      if (streamed && !value?.text) {
         const result = local.text === initial.text ? initial : preview()
 
         return result.ready ? result : undefined
