@@ -3,6 +3,8 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useLocation } from "@solidjs/router"
 import { createEffect, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
+import { useLanguage } from "@/runtime/i18n/language"
+import { showToast } from "@/shell/notifications/toast"
 import { useLayout } from "@/shell/state/layout"
 import type { SessionModel } from "../model"
 import { useSessionHashScroll } from "../use-session-hash-scroll"
@@ -11,9 +13,16 @@ import { useSessionContent } from "../content-context"
 
 export function createSessionTimelineInteraction(session: SessionModel) {
   const layout = useLayout()
+  const language = useLanguage()
   const content = useSessionContent()
   const location = useLocation<{ reveal?: string }>()
-  const timeline = createTimelineModel({ session })
+  const timeline = createTimelineModel({
+    session,
+    onHistoryError() {
+      if (content && !content.active()) return
+      showToast({ variant: "error", title: language.t("shell.footer.historyFailed") })
+    },
+  })
 
   const [state, setState] = createStore<{
     messageID: string | undefined
@@ -75,7 +84,6 @@ export function createSessionTimelineInteraction(session: SessionModel) {
   let scrollStateTarget: HTMLDivElement | undefined
   let fillFrame: number | undefined
   let historyContinuationFrame: number | undefined
-  const historyRequests = new Set<string>()
   const visibleUserMessages = timeline.visibleUserMessages
   const anchor = (id: string) => `message-${id}`
 
@@ -215,6 +223,9 @@ export function createSessionTimelineInteraction(session: SessionModel) {
     if (nested && nested !== scroller) return
     navigationVersion++
     scrollMark += 1
+
+    // A fresh gesture lets a scroll near the top retry a failed page.
+    if (state.scroll.overflow) timeline.history.allowRetry()
   }
 
   const selectionInteraction = () => {
@@ -234,16 +245,8 @@ export function createSessionTimelineInteraction(session: SessionModel) {
 
   async function loadOlder() {
     const owner = session.ownership.capture()
-
-    if (timeline.history.loading() || historyRequests.has(owner.key)) return
-    historyRequests.add(owner.key)
     const before = timeline.messages().length
-
-    try {
-      await timeline.history.loadOlder()
-    } finally {
-      historyRequests.delete(owner.key)
-    }
+    await timeline.history.loadOlder()
 
     if (!owner.current() || timeline.messages().length <= before) return
 
@@ -257,14 +260,7 @@ export function createSessionTimelineInteraction(session: SessionModel) {
   }
 
   const onHistoryScroll = () => {
-    if (
-      historyRequests.has(session.ownership.key()) ||
-      timeline.history.loading() ||
-      pinned() ||
-      !scroller ||
-      scroller.scrollTop >= 200
-    )
-      return
+    if (timeline.history.loading() || pinned() || !scroller || scroller.scrollTop >= 200) return
     void loadOlder()
   }
 
