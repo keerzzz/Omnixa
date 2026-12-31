@@ -2,7 +2,6 @@ import type { SessionInfo } from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
 import { useNavigate } from "@solidjs/router"
 import { createMemo, For, onCleanup, Show } from "solid-js"
-import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK, type ServerConnectionStatus } from "@/runtime/server/client"
 import type { ServerApi } from "@/runtime/server/api"
@@ -11,7 +10,7 @@ import { useData } from "@/runtime/server/current"
 import { stageComposeDraftFromSnapshot } from "@/home/custom/handoff"
 import { ModeRoute } from "@/shell/routes/mode"
 
-export function SessionCompositionSummary(props: { session: SessionInfo }) {
+export function SessionCompositionSummary(props: { session: SessionInfo; disclosure?: { open: boolean } }) {
   const sdk = useServerSDK()
 
   const source = createMemo(
@@ -35,12 +34,13 @@ export function SessionCompositionSummary(props: { session: SessionInfo }) {
 
   return (
     <Show when={source()} keyed>
-      {(owner) => <CompositionSummary owner={owner} />}
+      {(owner) => <CompositionSummary owner={owner} disclosure={props.disclosure} />}
     </Show>
   )
 }
 
 function CompositionSummary(props: {
+  disclosure?: { open: boolean }
   owner: { sessionID: string; directory: string; client: ServerApi; status: ServerConnectionStatus; attempt: number }
 }) {
   const language = useLanguage()
@@ -49,7 +49,7 @@ function CompositionSummary(props: {
   const navigate = useNavigate()
 
   const composition = useLocal().composition
-  const [state, setState] = createStore({ open: false })
+  const disclosure = props.disclosure ?? { open: false }
   const lifecycle = { active: true, syncRead: 0 }
 
   onCleanup(() => {
@@ -118,7 +118,7 @@ function CompositionSummary(props: {
   })
 
   function syncExecutionParticipants() {
-    if (!state.open || props.owner.status !== "connected") return
+    if (!disclosure.open || props.owner.status !== "connected") return
     const id = props.owner.sessionID
     const read = ++lifecycle.syncRead
     void Promise.allSettled([
@@ -133,7 +133,7 @@ function CompositionSummary(props: {
   }
 
   function load() {
-    if (!state.open || props.owner.status !== "connected") return
+    if (!disclosure.open || props.owner.status !== "connected") return
 
     if (!composition.loading()) composition.load()
     syncExecutionParticipants()
@@ -150,9 +150,13 @@ function CompositionSummary(props: {
   return (
     <details
       class="min-w-0 pb-1 text-[12px] leading-[var(--line-height-compact)]"
+      open={disclosure.open}
       onToggle={(event) => {
         const open = event.currentTarget.open
-        setState("open", open)
+
+        // Restoring an open disclosure also emits a native toggle event.
+        if (disclosure.open === open) return
+        disclosure.open = open
 
         if (!open) return
 

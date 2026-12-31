@@ -58,6 +58,7 @@ import {
 import type { WorkspaceInput } from "../utils/workspace"
 
 test.describe.configure({ mode: "parallel" })
+
 test.use({ serviceWorkers: "block" })
 
 test("preserves an explicit account in a replacement Meta dispatch draft across reload", async ({ page }) => {

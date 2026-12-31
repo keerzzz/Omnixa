@@ -30,6 +30,7 @@ import { CustomProfileFixture } from "../utils/custom-profile"
 import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
 import { SessionTask } from "@omnixa/schema/session-task"
+import { WorkPreset } from "@omnixa/schema/work-preset"
 import { Composition } from "@omnixa/schema/composition"
 import { Model } from "@omnixa/schema/model"
 import { CustomCompositionFixture } from "../utils/custom-composition"
@@ -3346,20 +3347,36 @@ test("WK03 Work Home Manage Playbooks supports pin, disable, create, edit CAS, d
     workbench.locator('[data-manage-preset-id="builtin-playbook"]').getByRole("button", { name: "Unpin", exact: true }),
   ).toBeVisible()
 
-  // Edit with baseRevision CAS then delete.
-  await workbench
-    .locator('[data-manage-preset-id="quarterly-ops"]')
-    .getByRole("button", { name: "Edit", exact: true })
-    .click()
-  await form.getByLabel("Title", { exact: true }).fill("Quarterly Ops v2")
+  // Edit loads the content asynchronously while the create form is still mounted.
+  const content = await holdRoute(page, (url) => url.origin === SERVER && url.pathname === "/work-preset/content", {
+    method: "GET",
+  })
+
+  const title = form.getByLabel("Title", { exact: true })
+
+  try {
+    await customRow.getByRole("button", { name: "Edit", exact: true }).click()
+    await content.arrived
+    await title.focus()
+    await expect(title).not.toBeFocused()
+    await expect(workbench.getByRole("button", { name: "New Playbook", exact: true })).toBeDisabled()
+  } finally {
+    content.release()
+  }
+
+  await expect(form).toHaveAccessibleName("Edit Playbook: quarterly-ops")
+  await expect(title).toHaveValue("Quarterly Ops")
+  await title.fill("Quarterly Ops v2")
   const applyCall = page.waitForRequest(
     (request) => request.method() === "POST" && new URL(request.url()).pathname === "/work-preset/apply",
   )
   await form.getByRole("button", { name: "Save Playbook", exact: true }).click()
   const applyRequest = await applyCall
-  expect(
-    Schema.decodeUnknownSync(Schema.Struct({ baseRevision: Schema.String }))(applyRequest.postDataJSON()).baseRevision,
-  ).toBeTruthy()
+  const applied = Schema.decodeUnknownSync(WorkPreset.ApplyInput)(applyRequest.postDataJSON())
+  expect(applied.baseRevision).toBeTruthy()
+  expect(applied.overwrite).toBe(true)
+  expect(applied.candidate.id).toBe("quarterly-ops")
+  expect(applied.candidate.title).toBe("Quarterly Ops v2")
   await expect(workbench.locator('[data-manage-preset-id="quarterly-ops"]')).toContainText("Quarterly Ops v2")
 
   await workbench

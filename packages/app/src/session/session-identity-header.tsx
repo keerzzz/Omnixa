@@ -292,7 +292,9 @@ export function useOpenSessionRoute() {
     open({ server: server.key, from, sessionID: id, parentID: server.ctx.data.session.get(id)?.parentID, reveal })
 }
 
-export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; session?: SessionInfo }>) {
+export function SessionIdentityHeader(
+  props: ParentProps<{ sessionID: string; session?: SessionInfo; composition?: { open: boolean } }>,
+) {
   const server = useServer()
   const tabs = useTabs()
   const language = useLanguage()
@@ -401,8 +403,8 @@ export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; se
             </div>
           </div>
         </div>
-        <Show when={props.session?.mode === "custom" ? props.session : undefined} keyed>
-          {(session) => <SessionCompositionSummary session={session} />}
+        <Show when={props.session?.mode === "custom" ? props.session : undefined}>
+          {(session) => <SessionCompositionSummary session={session()} disclosure={props.composition} />}
         </Show>
       </SessionTitleHeader>
     </Show>

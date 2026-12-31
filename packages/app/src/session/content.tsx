@@ -109,6 +109,9 @@ export function createSessionContent(input: {
     visible: input.visible,
   })
 
+  // The identity header is replaced when history arrives. Keep the disclosure with this session.
+  const composition = createMemo(on(input.session.identity.sessionKey, () => ({ open: false })))
+
   const timelineView = createTimelineCache(
     input.session,
     (source, active) => {
@@ -124,11 +127,13 @@ export function createSessionContent(input: {
         : undefined
 
       const target = untrack(() => input.target?.() ?? own?.())
+      const disclosure = untrack(composition)
 
       return (
         <MessageTimeline
           active={active()}
           hideHeader={input.hideHeader()}
+          composition={disclosure}
           session={source}
           view={own?.()}
           source={input.source?.() ?? own?.()}
@@ -186,7 +191,11 @@ export function createSessionContent(input: {
           }}
         </Show>
         <Show when={!timeline.ready() && !input.hideHeader()}>
-          <SessionIdentityHeader sessionID={input.session.identity.params.id ?? ""} session={input.session.data.info()}>
+          <SessionIdentityHeader
+            sessionID={input.session.identity.params.id ?? ""}
+            session={input.session.data.info()}
+            composition={composition()}
+          >
             <SessionRunningMenu
               sessionID={input.session.identity.params.id}
               owner={composer.requests.background.running.sessionID()}

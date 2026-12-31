@@ -75,6 +75,7 @@ export function BackgroundMoveHint(props: { keybind?: string[]; onMove?: () => v
 
 type MessageTimelineProps = {
   hideHeader?: boolean
+  composition: { open: boolean }
   active?: boolean
   session: TimelineSessionSource
   view?: MountedSession
@@ -768,7 +769,7 @@ function MessageTimelineView(
               </Show>
             </div>
             <Show when={props.session.data.info()?.mode === "custom" ? props.session.data.info() : undefined}>
-              {(session) => <SessionCompositionSummary session={session()} />}
+              {(session) => <SessionCompositionSummary session={session()} disclosure={props.composition} />}
             </Show>
           </SessionTitleHeader>
         </Show>
