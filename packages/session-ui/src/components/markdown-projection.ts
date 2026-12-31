@@ -1,4 +1,4 @@
-import { isSmallMarkdown } from "@omnixa/ui/context/marked-base"
+import { isPlainMarkdown, isSmallMarkdown } from "@omnixa/ui/context/marked-base"
 import { Marked, type Token, type Tokens } from "marked"
 import remend from "remend"
 import type { Block, Projection } from "./markdown-stream"
@@ -18,11 +18,19 @@ export function canReusePendingBlock(current: Pick<Block, "mode" | "raw"> | unde
 let smallLexer: Marked | undefined
 
 export function initialStreamProjection(text: string): Projection | undefined {
-  if (!isSmallMarkdown(text)) return undefined
+  // Allow a group of short plain paragraphs, but bound the input before tokenizing it on the main thread.
+  if (text.length > 4096) return undefined
+
+  if (!isSmallMarkdown(text) && (text.includes("$") || !isPlainMarkdown(text))) return undefined
 
   // The small parser excludes math. Keep block boundaries and the healed tail identical to the worker.
   try {
-    return { text, blocks: streamBlocks(text, (smallLexer ??= new Marked())) }
+    const blocks = streamBlocks(text, (smallLexer ??= new Marked()))
+
+    // Every block needs its own sanitization and DOM update, even if it contains only one character.
+    if (blocks.length > 64 || blocks.some((block) => !isSmallMarkdown(block.src))) return undefined
+
+    return { text, blocks }
   } catch {
     // The worker owns parser failures and fallback rendering.
     return undefined

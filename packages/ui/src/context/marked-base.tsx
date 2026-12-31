@@ -59,15 +59,19 @@ export function isSmallMarkdown(text: string) {
   return text.length <= 1024 && !text.includes("\\(") && text.indexOf("$") === text.lastIndexOf("$")
 }
 
+export function isPlainMarkdown(text: string) {
+  // Ordinary prose does not need the block/inline lexer's cold regular expressions.
+  // Keep every possible Markdown construct, autolink, and hard break on that lexer.
+  return (
+    /^[\p{L}\p{N} \t\r\n,.;:!?'"’“”()\-–—…$%]+$/u.test(text) &&
+    !/(?:^|[\r\n])(?:[ \t]|\d|[-])| {2}(?:\r\n?|\n)|www\./.test(text)
+  )
+}
+
 export function parseSmallMarkdown(text: string) {
   if (!isSmallMarkdown(text)) return
 
-  // Ordinary prose does not need the block/inline lexer's cold regular expressions.
-  // Keep every possible Markdown construct, autolink, and hard break on that lexer.
-  if (
-    /^[\p{L}\p{N} \t\r\n,.;:!?'"’“”()\-–—…$%]+$/u.test(text) &&
-    !/(?:^|[\r\n])(?:[ \t]|\d|[-])| {2}(?:\r\n?|\n)|www\./.test(text)
-  ) {
+  if (isPlainMarkdown(text)) {
     return text
       .replace(/\r\n?/g, "\n")
       .replace(/^\n+|\n+$/g, "")

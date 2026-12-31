@@ -571,6 +571,33 @@ story("renders short live Markdown immediately and retains the active paragraph 
   await expect(harness.getByRole("button", { name: "Chart", exact: true })).toHaveCount(1)
 })
 
+story("renders a longer stream of short paragraphs immediately and keeps its reading anchor", async ({ page }) => {
+  const text = "Reading earlier output.\n\n".repeat(60)
+
+  const result = await page.evaluate(
+    async ({ fixture, text }) => {
+      const { mountMarkdown } = await import(fixture)
+      await mountMarkdown({ text, streaming: true })
+      const markdown = document.querySelector('[data-testid="markdown-fixture"] [data-component="markdown"]')!
+      const paragraphs = markdown.querySelectorAll("p")
+      paragraphs[0]?.setAttribute("data-retained", "true")
+
+      return {
+        ready: markdown.hasAttribute("data-markdown-ready"),
+        count: paragraphs.length,
+        last: markdown.querySelector('[data-markdown-mode="live"] p')?.textContent,
+      }
+    },
+    { fixture, text },
+  )
+
+  expect(result).toEqual({ ready: true, count: 60, last: "Reading earlier output." })
+  const harness = page.getByTestId("markdown-fixture")
+  await harness.getByLabel("Markdown text").fill(text + "More output.")
+  await expect(harness.locator('[data-markdown-mode="live"] p')).toHaveText("More output.")
+  await expect(harness.locator('p[data-retained="true"]')).toHaveText("Reading earlier output.")
+})
+
 story("renders the trailing chunk while the stream is paused", async ({ page }) => {
   await page.evaluate(async (fixture) => {
     const { mountMarkdown } = await import(fixture)

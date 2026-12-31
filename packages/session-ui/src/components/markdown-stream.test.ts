@@ -18,6 +18,36 @@ describe("markdown stream", () => {
     expect(initialStreamProjection(text)).toEqual(project(undefined, text, true))
   })
 
+  test("projects a group of short plain paragraphs before the worker starts", () => {
+    const paragraphs = Array.from({ length: 60 }, (_, index) => `Reading earlier output ${index}.`)
+    const text = paragraphs.join("\n\n") + "\n\n"
+    expect(initialStreamProjection(text)).toEqual(project(undefined, text, true))
+  })
+
+  test("bounds synchronous work by both block count and total text length", () => {
+    const text = ("a".repeat(62) + "\n\n").repeat(64)
+
+    expect(initialStreamProjection(text)).toEqual(project(undefined, text, true))
+    expect(initialStreamProjection("a" + text)).toBeUndefined()
+    expect(initialStreamProjection("a\n\n".repeat(65))).toBeUndefined()
+  })
+
+  test("leaves long blocks, markup, math and large groups on the worker", () => {
+    const first = "Short plain paragraph.\n\n".repeat(50)
+
+    for (const text of [
+      first + "a".repeat(1025),
+      first + "**formatting**",
+      first + "a $b$ expression",
+      first + "a \\(b\\) expression",
+      first + "```ts\nconst value = 1",
+      first.repeat(4),
+      "One two three.\n\n".repeat(200),
+    ]) {
+      expect(initialStreamProjection(text)).toBeUndefined()
+    }
+  })
+
   test("leaves math and long streams to the worker", () => {
     for (const text of ["a".repeat(1025), "$x$", "\\(x\\)", "$$\na\n\nb\n$$"]) {
       expect(initialStreamProjection(text)).toBeUndefined()
