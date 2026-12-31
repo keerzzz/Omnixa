@@ -3284,6 +3284,8 @@ test("the selected side panel owns the resize limit and preserves the requested 
   })
   await page.reload()
   await expect(side).toBeVisible()
+  // The review controls precede the bottom separator in the tab order and mount after the diff loads.
+  await expect(side.getByRole("button", { name: "Split diff", exact: true })).toHaveAttribute("aria-pressed", "true")
   await page.keyboard.press("Control+Backquote")
   const bottom = page.locator('[data-slot="terminal-panel-presence"]')
   const bottomHandle = bottom.getByRole("separator", { name: "Resize bottom panel", exact: true })
