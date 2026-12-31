@@ -649,13 +649,16 @@ export function Markdown(
     return pendingProjection(local.text)
   }
 
-  const initial = initialResult(
-    local.text,
-    local.cacheKey,
-    local.streaming ? initialStreamProjection(local.text) : completedProjection(local.text),
-    owner,
-    local.deferUntilReady,
-  )
+  const preview = () =>
+    initialResult(
+      local.text,
+      local.cacheKey,
+      local.streaming ? initialStreamProjection(local.text) : completedProjection(local.text),
+      owner,
+      local.deferUntilReady,
+    )
+
+  const initial = preview()
 
   const [html] = createResource(
     () => {
@@ -667,6 +670,14 @@ export function Markdown(
         }
       const value = !(local.streaming ?? false) && !streamed ? completedProjection(local.text) : projection.latest
 
+      // More text can arrive before the first worker response. Keep the last complete preview
+      // when the new text is too large or needs the worker for math or highlighting.
+      if (local.streaming && !value?.text) {
+        const result = local.text === initial.text ? initial : preview()
+
+        return result.ready ? result : undefined
+      }
+
       if (!value || value.text !== local.text) return
 
       return {
@@ -676,6 +687,8 @@ export function Markdown(
       }
     },
     (src): RenderResult | Promise<RenderResult> => {
+      if ("ready" in src) return src
+
       if (isServer)
         return {
           text: src.text,
