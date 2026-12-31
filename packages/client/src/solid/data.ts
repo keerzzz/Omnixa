@@ -297,6 +297,11 @@ function createSync() {
       })
       return matched
     },
+    reading(key: string) {
+      const active = state.get(key)
+
+      return active !== undefined && active !== true && active.started && !active.invalidated
+    },
     pending(key: string) {
       const active = state.get(key)
       return active !== undefined && active !== true
@@ -1181,6 +1186,10 @@ export function createData(config: CreateDataInput) {
   }
 
   const message = {
+    // A first page can be in flight before a transcript exists. An evicted read no longer owns live events.
+    observed(sessionID: string) {
+      return store.session.message[sessionID] !== undefined || sync.reading(`session.message:${sessionID}`)
+    },
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
       setStore(
         "session",
@@ -1675,7 +1684,7 @@ export function createData(config: CreateDataInput) {
         return
       case "session.external_message.started":
         result.session.invalidate(event.data.sessionID)
-        if (store.session.message[event.data.sessionID])
+        if (message.observed(event.data.sessionID))
           message.insert(event.data.sessionID, {
             id: event.data.messageID,
             type: "assistant",
@@ -1690,7 +1699,7 @@ export function createData(config: CreateDataInput) {
         return
       case "session.external_message.recorded":
         result.session.invalidate(event.data.sessionID)
-        if (store.session.message[event.data.sessionID]) {
+        if (message.observed(event.data.sessionID)) {
           message.update(event.data.sessionID, (draft, index) => {
             const position = index.get(event.data.messageID)
             const existing = position === undefined ? undefined : draft[position]

@@ -2784,10 +2784,12 @@ test("resource display preferences preserve file order and terminal while hidden
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-dialog-layer]")).toHaveCount(0)
   await expect(page.locator('[data-component="terminal"]')).toBeVisible()
-  await page.locator('[data-component="composer-editor"]').click()
+  await page.locator('[data-component="composer-editor"]').focus()
   await expect(page.locator('[data-component="composer-editor"]')).toBeFocused()
   await page.keyboard.press("Control+,")
   const settings = page.getByTestId("settings-screen")
+
+  await expect(settings).toBeVisible()
 
   for (const label of ["Show Files", "Show Review", "Show Browser"]) {
     await settings.getByRole("switch", { name: label, exact: true }).press("Space")
@@ -3265,7 +3267,9 @@ test("the selected side panel owns the resize limit and preserves the requested 
   const files = page.locator("#file-tree-panel")
   const fileHandle = files.getByRole("separator", { name: "Resize files sidebar", exact: true })
   await expect(fileHandle).toBeVisible()
+  await expect(files.getByRole("button", { name: "changed.ts M", exact: true })).toBeVisible()
   const fileWidth = Number(await fileHandle.getAttribute("aria-valuenow"))
+
   await fileHandle.focus()
   await keyboardReachable("outer-files", fileHandle)
   await fileHandle.press("ArrowLeft")
@@ -7831,12 +7835,17 @@ test.describe("Prompt proposal panel", () => {
     }
 
     await expect.poll(() => api.readReplies.length).toBe(3)
+
+    // Returning to Alpha starts a separate catalog refresh without a content path.
+    const insertion = api.reads[2]
+    expect(insertion?.pathname).toBe("/prompt-asset/content")
+    expect(insertion?.searchParams.get("scope")).toBe("project")
+    expect(insertion?.searchParams.get("path")).toBe("Review.md")
+    expect(api.readReplies).toContain(insertion)
     await expect(workspace.editor).toHaveText("Beta draft")
     await page.locator("[data-titlebar-tab-slot]", { hasText: "Prompt Alpha" }).click()
     await expectSessionTitle(page, "Prompt Alpha")
     await expect(workspace.editor).toHaveText("Alpha draft")
-    expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
-    expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
   })

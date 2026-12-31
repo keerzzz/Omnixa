@@ -875,6 +875,8 @@ test("SC07 cancels the pending first question, reopens its saved reference and c
   const panel = page.locator('[data-slot="session-btw-panel"]')
   const sourceEditor = main.locator('[data-component="composer-editor"]')
   await sourceEditor.fill("/btw " + firstQuestion)
+  await expect(main.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  await expect(sourceEditor).toBeFocused()
   await sourceEditor.press("Enter")
   await expect.poll(() => creates.length).toBe(1)
   const targetID = creates[0]?.body.id
@@ -927,6 +929,15 @@ test("SC07 cancels the pending first question, reopens its saved reference and c
   const targetEditor = panel.locator('[data-component="composer-editor"]')
   await expect(targetEditor).toBeEditable()
   await targetEditor.fill(nextQuestion)
+  await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  await expect(targetEditor).toBeFocused()
+
+  const admission = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/session/" + targetID + "/prompt",
+  )
+
   await targetEditor.press("Enter")
   await expect.poll(() => prompts.length).toBe(1)
   expect(prompts[0]?.sessionID).toBe(targetID)
@@ -934,6 +945,11 @@ test("SC07 cancels the pending first question, reopens its saved reference and c
   expect(prompts[0]?.body.id).not.toBe(firstID)
   expect(prompts[0]?.body).toMatchObject({ text: nextQuestion, metadata: { displayText: nextQuestion } })
   const nextID = Schema.decodeUnknownSync(SessionConsultation.Prompt)(prompts[0]?.body).id
+
+  // The optimistic row can appear before the server acknowledges this message.
+  const response = await admission
+  expect(response.ok()).toBe(true)
+  expect(await response.json()).toMatchObject({ data: { id: nextID, sessionID: targetID } })
 
   const continued = panel.locator(`[data-timeline-row="UserMessage"][data-message-id="${nextID}"]`)
   await expect(continued.getByText(nextQuestion, { exact: true })).toBeVisible()

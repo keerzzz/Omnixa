@@ -4572,10 +4572,23 @@ function taskFixture(
   }))
 }
 
-test.each([true, false])(
-  "external assistant settlement replaces live text once, with placeholder=%s",
-  async (placeholder) => {
-    const setup = taskFixture(() => Response.json({ data: [], cursor: {} }))
+test.each([
+  { placeholder: true, history: "loaded" },
+  { placeholder: false, history: "loaded" },
+  { placeholder: true, history: "loading" },
+  { placeholder: false, history: "loading" },
+  { placeholder: false, history: "evicted" },
+] as const)(
+  "external assistant settlement replaces live text once for placeholder and history %j",
+  async ({ placeholder, history }) => {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const setup = taskFixture(async () => {
+      started.resolve()
+      await release.promise
+
+      return Response.json({ data: [], cursor: {} })
+    })
     const source = {
       sourceID: "codex",
       contributionID: "builtin:codex",
@@ -4591,8 +4604,18 @@ test.each([true, false])(
       executionMeta: source,
     }
     const streamIdentity = { sessionID: identity.sessionID, assistantMessageID: identity.messageID, ordinal: 0 }
+    const reading = setup.data.session.message.sync(identity.sessionID)
+
     try {
-      await setup.data.session.message.sync(identity.sessionID)
+      await started.promise
+
+      if (history === "loaded") {
+        release.resolve()
+        await reading
+      }
+
+      if (history === "evicted") setup.data.session.evict(identity.sessionID)
+
       if (placeholder) {
         setup.emit({
           id: "evt_external_start",
@@ -4635,6 +4658,15 @@ test.each([true, false])(
           completed: 19,
         },
       })
+      release.resolve()
+      await reading
+
+      if (history === "evicted") {
+        expect(setup.data.session.message.list(identity.sessionID)).toEqual([])
+
+        return
+      }
+
       expect(unwrap(setup.data.session.message.list(identity.sessionID))).toMatchObject([
         {
           id: identity.messageID,
@@ -4648,6 +4680,8 @@ test.each([true, false])(
       ])
       expect(setup.data.session.message.list(identity.sessionID)).toHaveLength(1)
     } finally {
+      release.resolve()
+      await reading
       setup.dispose()
     }
   },
