@@ -288,6 +288,7 @@ export const FileToolFallbacks = {
     malformedDiagnostic: boolean
   }) => {
     const [state, setState] = createStore({ completed: false, open: false })
+    const open = () => (args.controlled ? state.open : undefined)
 
     return (
       <section class="mx-auto flex w-full max-w-[860px] flex-col gap-4 p-6">
@@ -317,7 +318,7 @@ export const FileToolFallbacks = {
                   }
                 : {},
             }}
-            open={args.controlled ? state.open : undefined}
+            open={open()}
             onOpenChange={(open) => setState("open", open)}
             forceOpen={args.forceOpen}
           />

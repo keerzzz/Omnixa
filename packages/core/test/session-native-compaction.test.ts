@@ -148,9 +148,9 @@ const setup = Effect.fnUntraced(function* (
       }),
     ),
     (server) =>
-      Effect.sync(() => {
+      Effect.promise(() => {
         hanging.resolve(new Response("cancelled"))
-        void server.stop(true)
+        return server.stop(true)
       }),
   )
   const native = OpenAI.configure({ apiKey: "fixture", baseURL: server.url.toString() }).responses("gpt-5.4-mini")

@@ -736,6 +736,9 @@ test("keeps an IME composition from submitting the prompt", async ({ page }) => 
   const { editor } = await openSession(page, { name: "ComposerIme", provider: NO_PROVIDER })
 
   await editor.fill("ni")
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  await expect(editor).toBeFocused()
+
   // A composition Enter arrives while `isComposing` is true; the Composer must not treat it as a submit.
   const composing = await editor.evaluate((element) => {
     const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })

@@ -391,6 +391,41 @@ story("a dialog service kept from before a reload opens and closes nothing under
   expect(result).toEqual({ stale: false, fresh: true })
 })
 
+story("only open dialogs block commands while dismissed layers finish closing", async ({ page }) => {
+  const result = await page.evaluate(async (fixture) => {
+    const { mountExtensionHost, until } = await import(fixture)
+    const host = mountExtensionHost()
+    const ready = Promise.withResolvers<Dialogs>()
+
+    try {
+      host.load((ctx: Context) => ready.resolve(ctx.dialogs), 0)
+
+      const dialogs = await ready.promise
+      const below = document.createElement("div")
+      const above = document.createElement("div")
+      const first = dialogs.open(() => below)
+      const second = dialogs.open(() => above)
+
+      await until(() => below.isConnected && above.isConnected)
+      const opened = dialogs.active()
+
+      second.close()
+      const covered = dialogs.active()
+
+      first.close()
+      const dismissed = dialogs.active()
+
+      await until(() => !above.isConnected && !below.isConnected)
+
+      return { opened, covered, dismissed, closed: dialogs.active() }
+    } finally {
+      host.unmount()
+    }
+  }, fixture)
+
+  expect(result).toEqual({ opened: true, covered: true, dismissed: false, closed: false })
+})
+
 story("a dialog handle closes its own dialog, and a dialog closes with the scope that opened it", async ({ page }) => {
   const result = await page.evaluate(async (fixture) => {
     const { mountExtensionHost, createKeyed, createSignal } = await import(fixture)

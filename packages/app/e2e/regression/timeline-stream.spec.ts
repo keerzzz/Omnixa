@@ -877,8 +877,15 @@ test.describe("Working", () => {
   for (const outcome of ["completed", "failed", "interrupted", "unknown"] as const) {
     test(`settles one external assistant after streamed text: ${outcome}`, async ({ page }) => {
       const snapshot: SessionMessageInfo[] = [user]
+      const requested = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
       const timeline = await setupTimeline(page, {
         sessionMessages: snapshot,
+        beforeMessagesResponse: () => {
+          requested.resolve()
+
+          return release.promise
+        },
         pageMessages: () => ({ items: snapshot }),
       })
       const identity = {
@@ -895,10 +902,28 @@ test.describe("Working", () => {
         },
       }
       const textIdentity = { sessionID, assistantMessageID: identity.messageID, ordinal: 0 }
-      await timeline.send(status("busy"))
-      await timeline.send(makeEvent("session.external_message.started", identity))
-      await timeline.send(makeEvent("session.text.started", textIdentity))
-      await timeline.send(makeEvent("session.text.delta", { ...textIdentity, delta: "Visible before completion" }))
+
+      // Exercise both orders of the initial transcript read and the live external events.
+      const initial = page.locator('[data-timeline-row="UserMessage"][data-message-id="msg_user"]')
+
+      try {
+        await requested.promise
+
+        if (outcome !== "failed") {
+          release.resolve()
+          await expect(initial).toBeVisible()
+        }
+
+        await timeline.send(status("busy"))
+        await timeline.send(makeEvent("session.external_message.started", identity))
+        await timeline.send(makeEvent("session.text.started", textIdentity))
+        await timeline.send(makeEvent("session.text.delta", { ...textIdentity, delta: "Visible before completion" }))
+        await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+      } finally {
+        release.resolve()
+      }
+
+      await expect(initial).toBeVisible()
       const text = page.locator(`[data-timeline-part-id="${identity.messageID}:text:0"]`)
       await expect(text).toContainText("Visible before completion")
       await expect(page.locator('[data-component="session-working"]')).toHaveCount(0)

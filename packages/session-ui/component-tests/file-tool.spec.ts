@@ -54,8 +54,12 @@ for (const tool of ["edit", "write"]) {
   })
 }
 
-// Product regression from 010cd6131e: an empty write renders no file row. Remove `fail` once it is fixed.
-story.fail("empty writes still show a file row", async ({ mount }) => {
+story("empty writes still show a file row", async ({ mount, page }) => {
+  const warnings: string[] = []
+  page.on("console", (message) => {
+    if (message.text().includes("computations created outside")) warnings.push(message.text())
+  })
+
   const root = await mount("current-session-file-changes--file-tool-fallbacks", {
     args: { tool: "write", empty: true },
   })
@@ -67,4 +71,5 @@ story.fail("empty writes still show a file row", async ({ mount }) => {
   await expect(file).toHaveAttribute("aria-expanded", "true")
   await expect(root.locator('[data-component="file"]')).toBeAttached()
   await expect(file).toBeVisible()
+  expect(warnings).toEqual([])
 })

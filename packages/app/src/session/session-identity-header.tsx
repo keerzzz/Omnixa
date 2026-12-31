@@ -6,7 +6,7 @@ import { displayName, getProjectAvatarSource, getProjectAvatarVariant, ProjectAv
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useNavigate } from "@solidjs/router"
-import { createMemo, For, Show, type ParentProps } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useServer } from "@/runtime/server/current"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -41,7 +41,16 @@ export function SessionTitleHeader(props: ParentProps) {
   )
 }
 
+export function createSessionHeaderState() {
+  const [projectOpen, setProjectOpen] = createSignal(false)
+
+  return { composition: { open: false }, projectOpen, setProjectOpen, restoreProjectFocus: false }
+}
+
+export type SessionHeaderState = ReturnType<typeof createSessionHeaderState>
+
 export function SessionProjectMenu(props: {
+  header?: SessionHeaderState
   project?: Omit<LocalProject, "expanded">
   directory?: string
   workspace: boolean
@@ -53,12 +62,32 @@ export function SessionProjectMenu(props: {
   const settingsSurface = useSettingsSurface()
   const navigate = useNavigate()
 
+  const header = createMemo(() => props.header ?? createSessionHeaderState())
+
   const [state, setState] = createStore({
-    open: false,
     projectTruncated: false,
     pathTruncated: false,
     pathFocused: false,
   })
+
+  // Preserve keyboard focus only when history replaces the focused trigger in this session.
+  const bindTrigger = (button: HTMLElement) => {
+    const controls = header()
+
+    onCleanup(() => {
+      controls.restoreProjectFocus = button === document.activeElement
+    })
+    onMount(() => {
+      if (controls.restoreProjectFocus && document.activeElement === document.body)
+        button.focus({ preventScroll: true })
+      controls.restoreProjectFocus = false
+    })
+  }
+
+  const changeOpen = (open: boolean) => {
+    header().setProjectOpen(open)
+    setState("pathFocused", false)
+  }
 
   const projectName = createMemo(() => displayName(props.project ?? { worktree: props.directory ?? "" }))
 
@@ -91,12 +120,13 @@ export function SessionProjectMenu(props: {
       gutter={4}
       shift={-10}
       modal={false}
-      open={state.open}
-      onOpenChange={(open) => setState({ open, pathFocused: false })}
+      open={header().projectOpen()}
+      onOpenChange={changeOpen}
     >
       <Tooltip placement="bottom" value={<bdi>{projectName()}</bdi>} class="flex shrink-0">
         <Menu.Trigger
           as={IconButton}
+          ref={bindTrigger}
           variant="ghost-muted"
           aria-label={projectName()}
           data-slot="session-project-trigger"
@@ -172,7 +202,7 @@ export function SessionProjectMenu(props: {
                 if (event.key !== "Escape") return
                 event.preventDefault()
                 event.stopPropagation()
-                setState({ open: false, pathFocused: false })
+                changeOpen(false)
               }}
             >
               <span class="session-project-link-content">
@@ -292,7 +322,9 @@ export function useOpenSessionRoute() {
     open({ server: server.key, from, sessionID: id, parentID: server.ctx.data.session.get(id)?.parentID, reveal })
 }
 
-export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; session?: SessionInfo }>) {
+export function SessionIdentityHeader(
+  props: ParentProps<{ sessionID: string; session?: SessionInfo; header?: SessionHeaderState }>,
+) {
   const server = useServer()
   const tabs = useTabs()
   const language = useLanguage()
@@ -370,7 +402,12 @@ export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; se
         <div class="flex h-12 w-full items-center justify-between gap-2">
           <div class="flex min-w-0 flex-1 items-center gap-1">
             <div class="flex min-w-0 w-full flex-1 items-center gap-0.5">
-              <SessionProjectMenu project={project()} directory={directory()} workspace={workspaceSession()} />
+              <SessionProjectMenu
+                header={props.header}
+                project={project()}
+                directory={directory()}
+                workspace={workspaceSession()}
+              />
               <Show when={parentID()}>
                 {(id) => (
                   <SessionAncestorTrail
@@ -401,8 +438,8 @@ export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; se
             </div>
           </div>
         </div>
-        <Show when={props.session?.mode === "custom" ? props.session : undefined} keyed>
-          {(session) => <SessionCompositionSummary session={session} />}
+        <Show when={props.session?.mode === "custom" ? props.session : undefined}>
+          {(session) => <SessionCompositionSummary session={session()} disclosure={props.header?.composition} />}
         </Show>
       </SessionTitleHeader>
     </Show>

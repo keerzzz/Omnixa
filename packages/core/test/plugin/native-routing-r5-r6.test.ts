@@ -134,7 +134,7 @@ function adaptWorkBuddyResponse(response: Response): Response {
 }
 
 describe("Native multi-connection routing, WorkBuddy hooks, R5 offline, and R6 counting", () => {
-  it.effect(
+  it.live(
     "R5/R6 + WorkBuddy direct loopback: zero offline traffic, per-connection routing, 11128/11140 SSE error, missing finish_reason, and pre-output 401 refresh vs permanent 403",
     () =>
       Effect.gen(function* () {
@@ -239,7 +239,7 @@ describe("Native multi-connection routing, WorkBuddy hooks, R5 offline, and R6 c
           },
         })
 
-        try {
+        yield* Effect.gen(function* () {
           const baseOrigin = `http://127.0.0.1:${upstream.port}`
           const integrationID = Integration.ID.make("pool-wb")
           const providerID = Provider.ID.make("pool-wb")
@@ -537,9 +537,7 @@ describe("Native multi-connection routing, WorkBuddy hooks, R5 offline, and R6 c
           serviceEnabled = false
           yield* plugins.activate([{ ...fromPromise(poolPlugin), revision: "r5-4" }])
           expect(yield* models.available()).toEqual([])
-        } finally {
-          upstream.stop(true)
-        }
+        }).pipe(Effect.ensuring(Effect.promise(() => upstream.stop(true))))
       }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 })

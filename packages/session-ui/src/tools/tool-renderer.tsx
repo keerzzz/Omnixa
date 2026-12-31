@@ -2459,12 +2459,12 @@ ToolRegistry.register({
   render(props) {
     const fileComponent = useFileComponent()
     const path = createMemo(() => (Predicate.isString(props.input.path) ? props.input.path : ""))
-    const content = createMemo(() => (Predicate.isString(props.input.content) ? props.input.content : ""))
+    const content = createMemo(() => (Predicate.isString(props.input.content) ? props.input.content : undefined))
     const diagnostics = createMemo(() => getDiagnostics(props.metadata.diagnostics, path()))
 
     return (
       <div data-component="write-tool">
-        <Show when={content() && path()}>
+        <Show when={content() !== undefined && path()}>
           <ToolFileAccordion
             path={path()}
             defaultOpen={props.defaultOpen}
@@ -2479,8 +2479,8 @@ ToolRegistry.register({
                 mode="text"
                 file={{
                   name: path(),
-                  contents: content(),
-                  cacheKey: checksum(content()),
+                  contents: content() ?? "",
+                  cacheKey: checksum(content() ?? ""),
                 }}
                 overflow="scroll"
                 onRendered={props.onContentRendered}

@@ -282,7 +282,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
           }),
         ]
         return Effect.gen(function* () {
-          yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)))
+          yield* Effect.addFinalizer(() => Effect.promise(() => server.stop(true)))
           yield* Effect.promise(async () => {
             await fs.mkdir(path.join(directory, "rules"), { recursive: true })
             await fs.writeFile(path.join(directory, "CLAUDE.md"), "project protocol")
@@ -354,7 +354,9 @@ describe("ConfigInstructionPlugin.Plugin", () => {
                 : new Response("updated remote protocol")
             },
           })
-          yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)))
+          yield* Effect.addFinalizer(() =>
+            Deferred.succeed(release, undefined).pipe(Effect.andThen(Effect.promise(() => server.stop(true)))),
+          )
           const entries = [Document.make({ type: "document", info: Info.make({ instructions: [server.url.href] }) })]
           yield* Effect.gen(function* () {
             const bus = yield* Bus.Service

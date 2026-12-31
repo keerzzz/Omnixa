@@ -54,6 +54,8 @@ type QuestionDraft = {
   optionsText: string
 }
 
+type PlaybookMutation = { kind: "load" | "update"; id: string } | { kind: "save" }
+
 type PlaybookFormState = {
   mode: "create" | "edit"
   scope: AssetPlacementScope
@@ -300,7 +302,6 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
   const lifetime = {
     active: true,
     loadGeneration: 0,
-    mutateGeneration: 0,
     loadAbort: new AbortController(),
     mutateAbort: new AbortController(),
   }
@@ -331,8 +332,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     manageKind: MountableKind
     manageAssetSelection: string
     form: PlaybookFormState
-    saving: boolean
-    mutatingId: string
+    mutation: PlaybookMutation | undefined
     manageError: string
     manageNotice: string
   }>({
@@ -361,8 +361,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     manageKind: "prompt",
     manageAssetSelection: "",
     form: emptyForm(),
-    saving: false,
-    mutatingId: "",
+    mutation: undefined,
     manageError: "",
     manageNotice: "",
   })
@@ -373,12 +372,8 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     kind === "prompt" ? promptAssets.available() : kind === "skill" ? skillAssets.available() : true
   const mountableKinds = () => MOUNTABLE_KINDS.filter((kind) => assetAvailable(kind))
 
-  const isCurrentMutate = (generation: number, signal: AbortSignal) =>
-    lifetime.active && props.current() && generation === lifetime.mutateGeneration && !signal.aborted
-
   const cancelPending = () => {
     lifetime.loadGeneration += 1
-    lifetime.mutateGeneration += 1
     lifetime.loadAbort.abort()
     lifetime.loadAbort = new AbortController()
     lifetime.mutateAbort.abort()
@@ -534,8 +529,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
           skills: [],
           commands: [],
           mcps: [],
-          saving: false,
-          mutatingId: "",
+          mutation: undefined,
         })
       })
 
@@ -817,17 +811,29 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     )
   }
 
+  const loadingForm = () => state.mutation?.kind === "load"
+
+  const saving = () => state.mutation?.kind === "save"
+
+  const rowDisabled = (id: string) =>
+    !props.owner.directory || (state.mutation?.kind !== "save" && state.mutation?.id === id)
+
+  function beginMutation(mutation: PlaybookMutation) {
+    lifetime.mutateAbort.abort()
+    lifetime.mutateAbort = new AbortController()
+    const signal = lifetime.mutateAbort.signal
+    setState({ mutation, manageError: "", manageNotice: "" })
+
+    return { signal, current: () => !signal.aborted && props.current() }
+  }
+
   async function populateFormFromPreset(preset: WorkPresetPreset, mode: "edit" | "clone") {
     const client = props.owner.client
     const directory = props.owner.directory
 
     if (!client || !directory) return
 
-    lifetime.mutateAbort.abort()
-    const controller = new AbortController()
-    lifetime.mutateAbort = controller
-    const generation = ++lifetime.mutateGeneration
-    setState({ mutatingId: preset.id, manageError: "", manageNotice: "" })
+    const request = beginMutation({ kind: "load", id: preset.id })
 
     try {
       const full = await client["work-preset"].content(
@@ -838,10 +844,10 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
             ? { scope: preset.origin, path: preset.relativePath }
             : {}),
         },
-        { signal: controller.signal },
+        { signal: request.signal },
       )
 
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
 
       const cloneID = `${full.id}-custom`
       const editScope: AssetPlacementScope =
@@ -849,7 +855,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
 
       setState({
         tab: "manage",
-        mutatingId: "",
+        mutation: undefined,
         form: {
           mode: mode === "edit" ? "edit" : "create",
           scope: mode === "edit" ? editScope : "location",
@@ -877,9 +883,9 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
         },
       })
     } catch (cause) {
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
       setState({
-        mutatingId: "",
+        mutation: undefined,
         manageError: errorMessage(cause, language.t("home.work.loadError")),
       })
     }
@@ -891,25 +897,21 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
 
     if (!client || !directory) return
 
-    lifetime.mutateAbort.abort()
-    const controller = new AbortController()
-    lifetime.mutateAbort = controller
-    const generation = ++lifetime.mutateGeneration
-    setState({ mutatingId: preset.id, manageError: "", manageNotice: "" })
+    const request = beginMutation({ kind: "update", id: preset.id })
 
     try {
       await client["work-preset"].preferences(
         { directory, id: preset.id, scope: "location", ...patch },
-        { signal: controller.signal },
+        { signal: request.signal },
       )
 
-      if (!isCurrentMutate(generation, controller.signal)) return
-      setState({ mutatingId: "" })
+      if (!request.current()) return
+      setState({ mutation: undefined })
       await loadAll()
     } catch (cause) {
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
       setState({
-        mutatingId: "",
+        mutation: undefined,
         manageError: errorMessage(cause, language.t("common.requestFailed")),
       })
     }
@@ -920,13 +922,9 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     const client = props.owner.client
     const directory = props.owner.directory
 
-    if (!client || !directory || state.saving) return
+    if (!client || !directory || saving() || loadingForm()) return
 
-    lifetime.mutateAbort.abort()
-    const controller = new AbortController()
-    lifetime.mutateAbort = controller
-    const generation = ++lifetime.mutateGeneration
-    setState({ saving: true, manageError: "", manageNotice: "" })
+    const request = beginMutation({ kind: "save" })
 
     const form = state.form
     const trimmedDir = form.artifactRelativeDir.trim()
@@ -974,12 +972,12 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
             linkedAssets: form.linkedAssets,
           },
         },
-        { signal: controller.signal },
+        { signal: request.signal },
       )
 
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
       setState({
-        saving: false,
+        mutation: undefined,
         manageNotice: language.t("home.work.manage.savedNotice"),
         form: {
           ...state.form,
@@ -990,9 +988,9 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
       })
       await loadAll()
     } catch (cause) {
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
       setState({
-        saving: false,
+        mutation: undefined,
         manageError: errorMessage(cause, language.t("common.requestFailed")),
       })
     }
@@ -1006,11 +1004,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
 
     if (preset.origin !== "global" && preset.origin !== "project" && preset.origin !== "location") return
 
-    lifetime.mutateAbort.abort()
-    const controller = new AbortController()
-    lifetime.mutateAbort = controller
-    const generation = ++lifetime.mutateGeneration
-    setState({ mutatingId: preset.id, manageError: "", manageNotice: "" })
+    const request = beginMutation({ kind: "update", id: preset.id })
 
     try {
       await client["work-preset"].remove(
@@ -1020,20 +1014,20 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
           relativePath: preset.relativePath,
           baseRevision: preset.revision,
         },
-        { signal: controller.signal },
+        { signal: request.signal },
       )
 
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
       setState({
-        mutatingId: "",
+        mutation: undefined,
         manageNotice: language.t("home.work.manage.deletedNotice"),
         ...(state.form.mode === "edit" && state.form.id === preset.id ? { form: emptyForm() } : {}),
       })
       await loadAll()
     } catch (cause) {
-      if (!isCurrentMutate(generation, controller.signal)) return
+      if (!request.current()) return
       setState({
-        mutatingId: "",
+        mutation: undefined,
         manageError: errorMessage(cause, language.t("common.requestFailed")),
       })
     }
@@ -1130,7 +1124,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
         )}
       </Show>
 
-      <Show when={state.loading}>
+      <Show when={state.loading || loadingForm()}>
         <p role="status" class="text-[12px] text-v2-text-text-muted">
           {language.t("home.work.loading")}
         </p>
@@ -1227,7 +1221,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                           type="button"
                           size="small"
                           variant="ghost"
-                          disabled={!props.owner.directory || state.mutatingId === preset.id}
+                          disabled={rowDisabled(preset.id)}
                           onClick={() =>
                             void populateFormFromPreset(preset, preset.origin === "builtin" ? "clone" : "edit")
                           }
@@ -1490,6 +1484,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                 type="button"
                 size="small"
                 variant="ghost"
+                disabled={loadingForm()}
                 onClick={() => setState({ form: emptyForm(), manageError: "", manageNotice: "" })}
               >
                 {language.t("home.work.manage.newPlaybook")}
@@ -1518,7 +1513,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                       type="button"
                       size="small"
                       variant="ghost"
-                      disabled={!props.owner.directory || state.mutatingId === preset.id}
+                      disabled={rowDisabled(preset.id)}
                       onClick={() => void togglePreference(preset, { pinned: !preset.pinned })}
                     >
                       {language.t(preset.pinned ? "home.work.manage.unpin" : "home.work.manage.pin")}
@@ -1527,7 +1522,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                       type="button"
                       size="small"
                       variant="ghost"
-                      disabled={!props.owner.directory || state.mutatingId === preset.id}
+                      disabled={rowDisabled(preset.id)}
                       onClick={() => void togglePreference(preset, { enabled: preset.enabled === false })}
                     >
                       {language.t(preset.enabled === false ? "home.work.manage.enable" : "home.work.manage.disable")}
@@ -1536,7 +1531,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                       type="button"
                       size="small"
                       variant="ghost"
-                      disabled={!props.owner.directory || state.mutatingId === preset.id}
+                      disabled={rowDisabled(preset.id)}
                       onClick={() => void populateFormFromPreset(preset, "clone")}
                     >
                       {language.t("home.work.manage.clone")}
@@ -1546,7 +1541,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                         type="button"
                         size="small"
                         variant="ghost"
-                        disabled={!props.owner.directory || state.mutatingId === preset.id}
+                        disabled={rowDisabled(preset.id)}
                         onClick={() => void populateFormFromPreset(preset, "edit")}
                       >
                         {language.t("home.work.manage.edit")}
@@ -1555,7 +1550,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                         type="button"
                         size="small"
                         variant="ghost"
-                        disabled={!props.owner.directory || state.mutatingId === preset.id}
+                        disabled={rowDisabled(preset.id)}
                         onClick={() => void deletePreset(preset)}
                       >
                         {language.t("home.work.manage.delete")}
@@ -1569,6 +1564,8 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
 
           <form
             data-component="work-manage-form"
+            inert={loadingForm()}
+            aria-busy={loadingForm()}
             aria-label={
               state.form.mode === "edit"
                 ? language.t("home.work.manage.formTitleEdit", { id: state.form.id })
@@ -1930,8 +1927,8 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
             </div>
 
             <div data-slot="work-card-actions">
-              <Button type="submit" size="small" variant="contrast" disabled={!props.owner.directory || state.saving}>
-                {language.t(state.saving ? "home.work.manage.saving" : "home.work.manage.save")}
+              <Button type="submit" size="small" variant="contrast" disabled={!props.owner.directory || saving()}>
+                {language.t(saving() ? "home.work.manage.saving" : "home.work.manage.save")}
               </Button>
             </div>
           </form>

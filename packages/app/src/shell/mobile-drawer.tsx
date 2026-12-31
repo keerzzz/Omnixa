@@ -22,6 +22,16 @@ export function MobileDrawer(
       side="bottom"
       initialFocusEl={props.initialFocus?.()}
       finalFocusEl={props.returnFocus?.()}
+      onInitialFocus={(event) => {
+        // The focus trap can run after navigation has already restored the trigger.
+        if (props.initialFocus || !(event.currentTarget instanceof HTMLElement)) return
+
+        const active = document.activeElement
+
+        if (!active || active === event.currentTarget || !event.currentTarget.contains(active)) return
+
+        if (!active.closest("[hidden], [inert], :disabled")) event.preventDefault()
+      }}
       onFinalFocus={props.onFinalFocus}
       closeOnOutsideFocus={props.closeOnOutsideFocus}
     >

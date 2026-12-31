@@ -23,6 +23,9 @@ for (const direction of ["ltr", "rtl"]) {
         alternate === "none" ? 0 : 1,
       )
 
+      // The delivery label changes the space left for controls when its web font arrives.
+      await page.evaluate(() => document.fonts.ready)
+
       for (const width of [1024, 360]) {
         await page.setViewportSize({ width, height: 720 })
         await expect

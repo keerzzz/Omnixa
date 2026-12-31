@@ -30,6 +30,7 @@ import { CustomProfileFixture } from "../utils/custom-profile"
 import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
 import { SessionTask } from "@omnixa/schema/session-task"
+import { WorkPreset } from "@omnixa/schema/work-preset"
 import { Composition } from "@omnixa/schema/composition"
 import { Model } from "@omnixa/schema/model"
 import { CustomCompositionFixture } from "../utils/custom-composition"
@@ -1212,9 +1213,12 @@ for (const state of [
     await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
 
     for (const loaded of state.recovery ? [false, true] : [true]) {
-      if (state.recovery && loaded) {
+      if (loaded) {
+        if (state.recovery) await trigger.focus()
         messages.resolve()
         await expect(header.getByRole("button", { name: "More options", exact: true })).toBeVisible()
+
+        if (state.recovery) await expect(trigger).toBeFocused()
       }
 
       await expect(trigger.locator("use")).toHaveAttribute("href", `#omnixa-v2-icon-${state.icon}`)
@@ -1285,7 +1289,10 @@ for (const state of [
 }
 
 test("the project menu path arrow has a glyph when the page has an older icon sprite", async ({ page }) => {
-  await mockStressTimeline(page)
+  const history = Promise.withResolvers<void>()
+  await mockStressTimeline(page, {
+    beforeMessagesResponse: (input) => (input.sessionID === fixture.targetID ? history.promise : Promise.resolve()),
+  })
   await seed(page, { projects: { local: [{ worktree: fixture.directory, expanded: true }] }, tabs: [fixture.targetID] })
   // A page cached before the arrow icon shipped carries a sprite without it.
   await page.route(
@@ -1301,13 +1308,23 @@ test("the project menu path arrow has a glyph when the page has an older icon sp
       })
     },
   )
-  await page.goto(sessionHref(fixture.targetID))
   const header = page.getByRole("heading", { name: fixture.expected.targetTitle, exact: true }).locator("..")
-  await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
-  await header.getByRole("button", { name: fixture.project.name, exact: true }).click()
+  const trigger = header.getByRole("button", { name: fixture.project.name, exact: true })
+  const menu = page.getByRole("menu", { name: fixture.project.name, exact: true })
 
-  const arrow = page
-    .getByRole("menu")
+  try {
+    await page.goto(sessionHref(fixture.targetID))
+    await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
+    await trigger.click()
+    await expect(menu).toBeVisible()
+  } finally {
+    history.resolve()
+  }
+
+  // The project menu opened on the identity header must survive the switch to the loaded timeline.
+  await expect(header.getByRole("button", { name: "More options", exact: true })).toBeVisible()
+
+  const arrow = menu
     .getByRole("menuitem", { name: fixture.directory, exact: true })
     .locator('[data-slot="session-project-open-icon"]')
 
@@ -1316,6 +1333,9 @@ test("the project menu path arrow has a glyph when the page has an older icon sp
     .poll(() => arrow.locator("svg").evaluate((element: SVGSVGElement) => element.getBBox().width))
     .toBeGreaterThan(0)
   await expect(page.locator("#omnixa-v2-icon-sprite")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(menu).toBeHidden()
+  await expect(trigger).toBeFocused()
 })
 
 test("B06 exposes explicit builtin roots on Custom and requires a selected project before preview", async ({
@@ -2253,7 +2273,10 @@ test("global mode navigation drives Home and New without changing an existing dr
   await expect(restore).toBeVisible()
   await expect(navigation).toHaveCount(0)
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('[data-slot="mobile-tabs-trigger"]')).toBeVisible()
+  await expect(restore).toHaveAttribute("aria-expanded", "false")
   await restore.focus()
+  await expect(restore).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(navigation).toBeVisible()
   await expect(page.locator("#global-mode-navigation")).toHaveJSProperty("inert", false)
@@ -3434,20 +3457,36 @@ test("WK03 Work Home Manage Playbooks supports pin, disable, create, edit CAS, d
     workbench.locator('[data-manage-preset-id="builtin-playbook"]').getByRole("button", { name: "Unpin", exact: true }),
   ).toBeVisible()
 
-  // Edit with baseRevision CAS then delete.
-  await workbench
-    .locator('[data-manage-preset-id="quarterly-ops"]')
-    .getByRole("button", { name: "Edit", exact: true })
-    .click()
-  await form.getByLabel("Title", { exact: true }).fill("Quarterly Ops v2")
+  // Edit loads the content asynchronously while the create form is still mounted.
+  const content = await holdRoute(page, (url) => url.origin === SERVER && url.pathname === "/work-preset/content", {
+    method: "GET",
+  })
+
+  const title = form.getByLabel("Title", { exact: true })
+
+  try {
+    await customRow.getByRole("button", { name: "Edit", exact: true }).click()
+    await content.arrived
+    await title.focus()
+    await expect(title).not.toBeFocused()
+    await expect(workbench.getByRole("button", { name: "New Playbook", exact: true })).toBeDisabled()
+  } finally {
+    content.release()
+  }
+
+  await expect(form).toHaveAccessibleName("Edit Playbook: quarterly-ops")
+  await expect(title).toHaveValue("Quarterly Ops")
+  await title.fill("Quarterly Ops v2")
   const applyCall = page.waitForRequest(
     (request) => request.method() === "POST" && new URL(request.url()).pathname === "/work-preset/apply",
   )
   await form.getByRole("button", { name: "Save Playbook", exact: true }).click()
   const applyRequest = await applyCall
-  expect(
-    Schema.decodeUnknownSync(Schema.Struct({ baseRevision: Schema.String }))(applyRequest.postDataJSON()).baseRevision,
-  ).toBeTruthy()
+  const applied = Schema.decodeUnknownSync(WorkPreset.ApplyInput)(applyRequest.postDataJSON())
+  expect(applied.baseRevision).toBeTruthy()
+  expect(applied.overwrite).toBe(true)
+  expect(applied.candidate.id).toBe("quarterly-ops")
+  expect(applied.candidate.title).toBe("Quarterly Ops v2")
   await expect(workbench.locator('[data-manage-preset-id="quarterly-ops"]')).toContainText("Quarterly Ops v2")
 
   await workbench

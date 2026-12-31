@@ -41,11 +41,12 @@ test("routes typing to the composer unless the open terminal is focused", async 
   await expect(editor).toBeFocused()
   await page.keyboard.press("Control+Backquote")
   await expect(terminal).toBeVisible()
-  await expect.poll(() => terminal.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  await expect.poll(() => pty.sockets.length).toBe(1)
+  await expect(terminal.locator("textarea")).toBeFocused()
 
   await page.keyboard.type("x")
+  await expect.poll(() => pty.sockets[0]?.input.join("")).toBe("x")
   await expect(editor).toHaveText("")
-  await expect.poll(() => pty.sockets.length).toBe(1)
   pty.send("ready")
   await expect(terminal).toHaveCSS("opacity", "1")
   await page.evaluate(() => {

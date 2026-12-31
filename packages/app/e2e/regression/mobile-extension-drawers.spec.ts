@@ -170,6 +170,34 @@ test("mobile extension drawers keep configured lists, retry, refresh, and MCP to
   await expect(plugins.getByText("extra-plugin", { exact: true })).toBeVisible()
   await plugins.getByRole("button", { name: "Navigate back", exact: true }).click()
 
+  const trigger = details.getByRole("button", { name: "Plugins", exact: true })
+  await trigger.click()
+  await expect(plugins.getByText("extra-plugin", { exact: true })).toBeVisible()
+
+  // Return while the trap is handling an empty focus after the contents changed.
+  const back = plugins.getByRole("button", { name: "Navigate back", exact: true })
+  await back.evaluate(
+    (button: HTMLElement) =>
+      new Promise<void>((resolve) => {
+        const drawer = button.closest('[role="dialog"]')
+
+        if (!drawer) throw new Error("Missing extension drawer")
+
+        drawer.addEventListener(
+          "focusTrap.initialFocus",
+          () => {
+            button.click()
+            resolve()
+          },
+          { capture: true, once: true },
+        )
+        button.focus()
+        button.blur()
+        button.tabIndex = 0
+      }),
+  )
+  await expect(trigger).toBeFocused()
+
   for (const [name, item] of [
     ["Skills", "drawer-skill"],
     ["LSP", "drawer-lsp"],

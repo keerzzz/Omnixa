@@ -2,13 +2,16 @@ import { expect, type Page } from "@playwright/test"
 
 export async function openSidePanel(page: Page, title: string) {
   if ((page.viewportSize()?.width ?? (await page.evaluate(() => window.innerWidth))) < 768) {
-    await page
+    const more = page
       .getByRole("tablist", { name: "Session view", exact: true })
       .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    const drawer = page.getByRole("dialog")
+
+    await more.click()
+    const drawer = page.getByRole("dialog", { name: "More options", exact: true })
     await drawer.getByRole("button", { name: title, exact: true }).click()
     await expect(drawer).toBeHidden()
+    // The drawer restores focus after it closes. An earlier Enter can reopen it.
+    await expect(more).toBeFocused()
 
     return
   }

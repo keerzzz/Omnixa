@@ -20,7 +20,7 @@ import { SessionTask } from "@omnixa/schema/session-task"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { expect, test, type Page } from "@playwright/test"
 import { Schema } from "effect"
-import { expectPath, project, provider, session, sessionHref, SERVER } from "../utils/app"
+import { expectPath, holdRoute, project, provider, session, sessionHref, SERVER } from "../utils/app"
 import { CustomCompositionFixture } from "../utils/custom-composition"
 import { CustomProfileFixture } from "../utils/custom-profile"
 import { selectGlobalMode } from "../utils/home-mode"
@@ -28,6 +28,8 @@ import { openSidePanel } from "../utils/side-panel"
 import { mockWorkspace } from "../utils/workspace"
 import { installSseTransport } from "../utils/sse-transport"
 import { expectAppVisible } from "../utils/waits"
+
+test.use({ serviceWorkers: "block" })
 
 const revA = "a".repeat(64)
 const revB = "b".repeat(64)
@@ -1537,7 +1539,7 @@ test("Surface 4: Session Detail separates adopted Snapshot from actual participa
 
   await page.goto(sessionHref(rootID))
   // Pending child permission renders in the canonical owning Session Composer request dock.
-  await expect(page.getByText("Permission required", { exact: true })).toBeVisible()
+  await expectAppVisible(page.getByText("Permission required", { exact: true }))
 
   // Session header has NO asset library buttons piled into it.
   await expect(page.getByRole("banner").getByRole("button", { name: /Asset|资产/i })).toHaveCount(0)
@@ -1584,8 +1586,24 @@ test("Surface 4: Session Detail separates adopted Snapshot from actual participa
   await expect.poll(() => plans).toEqual([directory])
   const description = compose.getByRole("textbox", { name: "Profile description", exact: true })
   await description.fill("Keep sandbox changes")
-  await page.goto(sessionHref(rootID))
-  await page.locator('summary[aria-label="Adopted composition"]').click()
+
+  const history = await holdRoute(
+    page,
+    (url) => url.origin === SERVER && url.pathname === `/api/session/${rootID}/message`,
+    { method: "GET" },
+  )
+
+  try {
+    await page.goto(sessionHref(rootID))
+    await history.arrived
+    await page.locator('summary[aria-label="Adopted composition"]').click()
+    await expect(adoptedSummary.getByRole("button", { name: "Edit in Compose workspace", exact: true })).toBeEnabled()
+  } finally {
+    history.release()
+  }
+
+  await expectAppVisible(page.locator('[data-slot="session-timeline-scroll"] [data-session-title]'))
+  await expect(adoptedSummary).toBeVisible()
   await adoptedSummary.getByRole("button", { name: "Edit in Compose workspace", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "Unsaved composition draft", exact: true })
   await expect(dialog).toBeVisible()
