@@ -4142,7 +4142,10 @@ test.describe("session management", () => {
   }
 })
 
-test("project sessions follow message activity and remain stable while viewed", async ({ page }) => {
+// A cold start can stall before the first title. The retry has a fresh browser context.
+const traced = test.extend({ trace: "retain-on-failure-and-retries" })
+
+traced("project sessions follow message activity and remain stable while viewed", async ({ page }) => {
   const latest = {
     id: "ses_sidebar_message_latest",
     title: "Latest message session",
@@ -4180,6 +4183,7 @@ test("project sessions follow message activity and remain stable while viewed", 
 
   const workspace = await mockWorkspace(page, {
     name: "Message order",
+    seed: { tabs: [latest.id] },
     sessions: [legacy, copied, older, empty, latest],
     pageMessages: (id) => ({
       items:
