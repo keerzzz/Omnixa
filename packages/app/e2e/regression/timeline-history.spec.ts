@@ -20,7 +20,7 @@ import {
   makeEvent,
   session,
 } from "../utils/timeline"
-import { expectSessionTitle } from "../utils/waits"
+import { expectAppVisible, expectSessionTitle } from "../utils/waits"
 
 test.describe.configure({ mode: "parallel" })
 test.use({ serviceWorkers: "block" })
@@ -753,6 +753,8 @@ test.describe("timeline history", () => {
         },
       })
 
+      // Cold entry reveals the timeline only after Markdown and the bottom anchor settle.
+      await expectAppVisible(page.locator("[data-timeline-virtual-content]"))
       await expect(page.locator(`[data-timeline-part-id="${last.id}:text:0"]`)).toBeVisible()
       await expect(page.locator(`[data-timeline-part-id="${messages.at(-2)!.id}:text:0"]`)).toBeVisible()
       await timelineScroller(page).hover()

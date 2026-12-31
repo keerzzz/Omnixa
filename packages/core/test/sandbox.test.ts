@@ -761,7 +761,7 @@ describe("Sandbox redirect, mask & runtime contract regressions", () => {
               },
             }),
           ),
-          (srv) => Effect.sync(() => srv.stop(true)),
+          (srv) => Effect.promise(() => srv.stop(true)),
         )
         const allowedServer = yield* Effect.acquireRelease(
           Effect.sync(() =>
@@ -775,7 +775,7 @@ describe("Sandbox redirect, mask & runtime contract regressions", () => {
                 }),
             }),
           ),
-          (srv) => Effect.sync(() => srv.stop(true)),
+          (srv) => Effect.promise(() => srv.stop(true)),
         )
 
         const webFetchToolNode = makeLocationNode({

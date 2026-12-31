@@ -2,6 +2,7 @@ import type { LocalPackage } from "@omnixa/schema/local-package"
 import type { Bridge, WebPanelPortTransfer } from "@omnixa/gui-extensions/sdk/bridge"
 import type { PackageStorageAction, Platform } from "../src/runtime/platform/platform"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
+import type { mountComposerPackage } from "./extension-host.fixture"
 
 const fixture = sourceURL(new URL("./extension-host.fixture.tsx", import.meta.url))
 
@@ -885,21 +886,23 @@ story(
   async ({ page }) => {
     const digest = "d".repeat(64)
 
-    const host = await page.evaluateHandle(
-      async ({ fixture, digest }) => {
-        const { mountComposerPackage } = await import(fixture)
-        const mounted = mountComposerPackage(digest)
-        mounted.pending({
-          action: "enable",
-          version: "2.0.0",
-          phase: "window",
-          error: "window_version_conflict:1.0.0:2.0.0",
-        })
-
-        return mounted
-      },
-      { fixture, digest },
+    // Mount synchronously so Playwright can receive the host handle without awaiting an extra promise.
+    await using extensionFixture = await page.evaluateHandle(
+      (url): Promise<{ mountComposerPackage: typeof mountComposerPackage }> => import(url),
+      fixture,
     )
+
+    await using host = await extensionFixture.evaluateHandle((module, digest) => {
+      const mounted = module.mountComposerPackage(digest)
+      mounted.pending({
+        action: "enable",
+        version: "2.0.0",
+        phase: "window",
+        error: "window_version_conflict:1.0.0:2.0.0",
+      })
+
+      return mounted
+    }, digest)
 
     try {
       await page.getByRole("combobox", { name: "Installation target" }).selectOption("/approved/a")

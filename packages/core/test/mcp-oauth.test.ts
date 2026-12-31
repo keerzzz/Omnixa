@@ -332,7 +332,7 @@ describe("MCP OAuth", () => {
   test("preserves a configured redirect URL and fixed port", async () => {
     const reservation = Bun.serve({ port: 0, fetch: () => new Response() })
     const redirect = `http://127.0.0.1:${reservation.port}/fixed-callback`
-    reservation.stop(true)
+    await reservation.stop(true)
 
     expect(await authorize(redirect)).toBe(redirect)
   })
@@ -451,33 +451,33 @@ describe("MCP OAuth", () => {
   test("uses configured authorization server metadata when the resource publishes none", async () => {
     const { server: issuer } = authorizationServer({})
     const resource = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 404 }) })
-    const url = `${resource.url.origin}/mcp`
-    const oauth = {
-      client_id: "client",
-      auth_server_metadata_url: `${issuer.url.origin}/.well-known/oauth-authorization-server`,
-    }
-
-    const { url: authorization } = await Effect.runPromise(Effect.scoped(start(url, oauth)))
-    expect(authorization.origin).toBe(issuer.url.origin)
-    expect(authorization.pathname).toBe("/authorize")
-    expect(authorization.searchParams.get("resource")).toBe(url)
-
     const { server, tokenRequests } = authorizationServer({})
-    const store = memoryCredentials([credential({ access: "expired", refresh: "refresh", url })])
-    const oauthProvider = await connectProvider(
-      new ConfigMCP.Remote({
-        type: "remote",
-        url,
-        oauth: { ...oauth, auth_server_metadata_url: `${server.url.origin}/.well-known/oauth-authorization-server` },
-      }),
-      store,
-    )
-    await auth(oauthProvider, { serverUrl: url }).finally(() => {
-      resource.stop(true)
-      issuer.stop(true)
-      server.stop(true)
-    })
-    expect(tokenRequests[0]?.get("grant_type")).toBe("refresh_token")
+    try {
+      const url = `${resource.url.origin}/mcp`
+      const oauth = {
+        client_id: "client",
+        auth_server_metadata_url: `${issuer.url.origin}/.well-known/oauth-authorization-server`,
+      }
+
+      const { url: authorization } = await Effect.runPromise(Effect.scoped(start(url, oauth)))
+      expect(authorization.origin).toBe(issuer.url.origin)
+      expect(authorization.pathname).toBe("/authorize")
+      expect(authorization.searchParams.get("resource")).toBe(url)
+
+      const store = memoryCredentials([credential({ access: "expired", refresh: "refresh", url })])
+      const oauthProvider = await connectProvider(
+        new ConfigMCP.Remote({
+          type: "remote",
+          url,
+          oauth: { ...oauth, auth_server_metadata_url: `${server.url.origin}/.well-known/oauth-authorization-server` },
+        }),
+        store,
+      )
+      await auth(oauthProvider, { serverUrl: url })
+      expect(tokenRequests[0]?.get("grant_type")).toBe("refresh_token")
+    } finally {
+      await Promise.all([resource.stop(true), issuer.stop(true), server.stop(true)])
+    }
   })
 
   test("requests offline_access without forcing a consent prompt", async () => {

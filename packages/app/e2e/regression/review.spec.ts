@@ -649,6 +649,45 @@ test("file tree expands Windows paths and scrolls long names in both directions"
   await expect(panel.getByText("contents:frontend/app.ts", { exact: true })).toBeVisible()
 })
 
+test("keeps a changed file focused when the directory listing replaces its placeholder", async ({ page }) => {
+  const directory = "C:/Omnixa/TreeFocus"
+  const listing = Promise.withResolvers<void>()
+  const response = page.waitForResponse((item) => new URL(item.url()).pathname === "/api/fs/list")
+
+  await openSession(page, {
+    name: "TreeFocus",
+    directory,
+    vcsDiff: [fileDiff("changed.ts")],
+    fileList: async () => {
+      await listing.promise
+
+      return [fileNode(directory, "changed.ts")]
+    },
+    seed: {
+      settings: { general: { showFileTree: true } },
+      storage: { "omnixa.global.dat:layout": { fileTree: { opened: true, width: 240, tab: "changes" } } },
+    },
+  })
+
+  const files = page.locator("#file-tree-panel")
+  const changed = files.getByRole("button", { name: "changed.ts M", exact: true })
+  const handle = files.getByRole("separator", { name: "Resize files sidebar", exact: true })
+
+  try {
+    await expect(changed).toBeVisible()
+    await handle.focus()
+    await page.keyboard.press("Shift+Tab")
+    await expect(changed).toBeFocused()
+  } finally {
+    listing.resolve()
+  }
+
+  expect(await (await response).finished()).toBeNull()
+  await expect(changed).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(handle).toBeFocused()
+})
+
 test("a restored file tab keeps the file tree on Files Changed", async ({ page }) => {
   const directory = "C:/Omnixa/TreeRestore"
   await openSession(page, {

@@ -323,10 +323,17 @@ export function createComposerEditor(input: {
 
   const restoreFocus = (cursor = draft.state.cursor ?? promptLength(draft.state.prompt)) => {
     requestAnimationFrame(() => {
-      // Do not steal focus from a newly opened menu if a previous close callback settles late.
-      if (typeof document !== "undefined" && document.querySelector('[role="menu"][data-expanded]')) return
-      editor?.focus()
-      setEditorCursor(editor, cursor)
+      if (!editor) return
+
+      // A previous menu can finish closing after the next menu or mode picker has opened.
+      if (
+        editor.ownerDocument.querySelector(
+          '[role="menu"][data-expanded], [aria-haspopup="listbox"][aria-expanded="true"]',
+        )
+      )
+        return
+      editor.focus()
+      setCursorPosition(editor, cursor)
     })
   }
 
@@ -344,7 +351,7 @@ export function createComposerEditor(input: {
     if (!selection?.isCollapsed || !editor.contains(selection.anchorNode)) return false
     const text = draft.state.prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
-    if (!canNavigateHistory(direction, text, editorCursor(editor), state.historyIndex >= 0)) return false
+    if (!canNavigateHistory(direction, text, getCursorPosition(editor), state.historyIndex >= 0)) return false
     const entries = input.history.entries(state.mode)
 
     if (direction === "up") {
@@ -626,13 +633,4 @@ function canNavigateHistory(direction: "up" | "down", text: string, cursor: numb
   if (direction === "up") return position === 0 && text.length === 0
 
   return position === text.length
-}
-
-function editorCursor(editor: HTMLElement) {
-  return getCursorPosition(editor)
-}
-
-function setEditorCursor(editor: HTMLElement | undefined, cursor: number) {
-  if (!editor) return
-  setCursorPosition(editor, cursor)
 }

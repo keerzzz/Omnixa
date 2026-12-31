@@ -27,6 +27,7 @@ import {
 } from "../utils/app"
 import { sampleExecutionSources } from "../utils/execution-source"
 import { installSseTransport } from "../utils/sse-transport"
+import { expectSessionReady } from "../utils/waits"
 import { openWithDirection } from "../utils/direction"
 import { mockOmnixaServer, type MockServerConfig } from "../utils/mock-server"
 import {
@@ -193,8 +194,11 @@ test("model groups preserve member order, variants, target conflicts and selecti
     }
   }
 
+  const target = { server: SERVER, sessionID: "ses_model_groups", title: "Model group selection" }
+
   const { settings, push } = await open(page, {
-    sessions: [{ id: "ses_model_groups", title: "Model group selection", directory }],
+    sessions: [{ id: target.sessionID, title: target.title, directory }],
+    seed: { tabs: [target.sessionID] },
     provider: {
       all: [
         {
@@ -370,16 +374,20 @@ test("model groups preserve member order, variants, target conflicts and selecti
     patch: { set: { members: [alphaMember], strategy: "rotate", affinity: "off" } },
   })
   await override.locator("form").getByRole("button", { name: "Close", exact: true }).click()
-  await page.goto(sessionHref("ses_model_groups"))
+  const tab = page.locator(`[data-titlebar-tab-link][href="${sessionHref(target.sessionID)}"]`)
+  await tab.click()
+  await expectSessionReady(page, target)
   const model = page.locator('[data-action="composer-model"]')
   await expect(model).toBeEnabled()
   await model.click()
   await page.getByRole("menuitemradio", { name: "Project route", exact: true }).click()
   await expect(model).toContainText("Group · Project route")
   await page.reload()
+  await expectSessionReady(page, target)
   await expect(model).toContainText("Group · Project route")
-  await page.goto("/settings")
-  await page.getByTestId("settings-screen").getByRole("tab", { name: "Models", exact: true }).click()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await expect(settings).toBeFocused()
+  await settings.getByRole("tab", { name: "Models", exact: true }).click()
   await page
     .getByRole("region", { name: "Model groups", exact: true })
     .getByRole("button", { name: "Edit Project route", exact: true })
@@ -440,7 +448,8 @@ test("model groups preserve member order, variants, target conflicts and selecti
     target: { scope: "project", path: projectTarget.path },
   })
   await removal.locator("form").getByRole("button", { name: "Close", exact: true }).click()
-  await page.goto(sessionHref("ses_model_groups"))
+  await tab.click()
+  await expectSessionReady(page, target)
   await expect(model).toContainText("Group · Fast route")
   expect(activations).toEqual([])
 })
@@ -2151,6 +2160,7 @@ test("Ctrl+, opens settings as soon as the app loads", async ({ page }) => {
     seed: { tabs: [] },
   })
   await page.goto("/")
+  await expect(page.getByRole("complementary", { name: "Projects", exact: true })).toBeVisible()
   await page.keyboard.press("Control+,")
   await expect(page.getByTestId("settings-screen")).toBeVisible()
   await expect(page).toHaveURL("/settings")

@@ -47,6 +47,7 @@ function init() {
   const closing = new Map<string, ReturnType<typeof setTimeout> | undefined>()
   // The same ids, reactive, so the top dialog that stays open owns the focus trap during an exit animation.
   const [exiting, setExiting] = createSignal<ReadonlySet<string>>(new Set())
+  const top = () => stack().findLast((item) => !exiting().has(item.id))
   const lock = { value: false }
   const state = { disposed: false }
 
@@ -78,8 +79,8 @@ function init() {
         closing.delete(current.id)
 
         if (closing.size === 0) lock.value = false
-        setExiting((ids) => new Set([...ids].filter((id) => id !== current.id)))
         setStack((items) => items.filter((item) => item.id !== current.id))
+        setExiting((ids) => new Set([...ids].filter((id) => id !== current.id)))
         current.dispose()
       }, 100),
     )
@@ -103,6 +104,7 @@ function init() {
     const current = stack().at(-1)
 
     if (!current || (id && current.id !== id) || closing.has(current.id) || lock.value) return
+
     if (current.beforeDismiss?.() === false) return
     closing.set(current.id, undefined)
     lock.value = true
@@ -149,7 +151,7 @@ function init() {
 
         return (
           <Kobalte
-            modal={stack().findLast((item) => !exiting().has(item.id))?.id === id}
+            modal={top()?.id === id}
             open={!closing()}
             onOpenChange={(open: boolean) => {
               if (!open) dismiss(id)
@@ -202,6 +204,7 @@ function init() {
       setClosing,
       beforeDismiss: () => beforeDismiss?.() ?? true,
     }
+
     setStack((items) => [...items, active])
   }
 
@@ -218,6 +221,7 @@ function init() {
 
   return {
     stack,
+    top,
     close,
     show,
     push,
@@ -260,7 +264,7 @@ export function useDialog() {
 
   return {
     get active() {
-      return ctx.stack().at(-1)
+      return ctx.top()
     },
     /**
      * id lets the caller close this dialog later rather than whichever is on top. Opening is deferred; once

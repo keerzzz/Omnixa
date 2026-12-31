@@ -59,6 +59,8 @@ import type { WorkspaceInput } from "../utils/workspace"
 
 test.describe.configure({ mode: "parallel" })
 
+test.use({ serviceWorkers: "block" })
+
 test("preserves an explicit account in a replacement Meta dispatch draft across reload", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 })
   const sessionID = "ses_meta_replacement_account"
@@ -2782,10 +2784,12 @@ test("resource display preferences preserve file order and terminal while hidden
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-dialog-layer]")).toHaveCount(0)
   await expect(page.locator('[data-component="terminal"]')).toBeVisible()
-  await page.locator('[data-component="composer-editor"]').click()
+  await page.locator('[data-component="composer-editor"]').focus()
   await expect(page.locator('[data-component="composer-editor"]')).toBeFocused()
   await page.keyboard.press("Control+,")
   const settings = page.getByTestId("settings-screen")
+
+  await expect(settings).toBeVisible()
 
   for (const label of ["Show Files", "Show Review", "Show Browser"]) {
     await settings.getByRole("switch", { name: label, exact: true }).press("Space")
@@ -3263,7 +3267,9 @@ test("the selected side panel owns the resize limit and preserves the requested 
   const files = page.locator("#file-tree-panel")
   const fileHandle = files.getByRole("separator", { name: "Resize files sidebar", exact: true })
   await expect(fileHandle).toBeVisible()
+  await expect(files.getByRole("button", { name: "changed.ts M", exact: true })).toBeVisible()
   const fileWidth = Number(await fileHandle.getAttribute("aria-valuenow"))
+
   await fileHandle.focus()
   await keyboardReachable("outer-files", fileHandle)
   await fileHandle.press("ArrowLeft")
@@ -3282,6 +3288,8 @@ test("the selected side panel owns the resize limit and preserves the requested 
   })
   await page.reload()
   await expect(side).toBeVisible()
+  // The review controls precede the bottom separator in the tab order and mount after the diff loads.
+  await expect(side.getByRole("button", { name: "Split diff", exact: true })).toHaveAttribute("aria-pressed", "true")
   await page.keyboard.press("Control+Backquote")
   const bottom = page.locator('[data-slot="terminal-panel-presence"]')
   const bottomHandle = bottom.getByRole("separator", { name: "Resize bottom panel", exact: true })
@@ -4252,7 +4260,8 @@ test("SC06 asset draft freezes the exact cross-server side response and Location
   )
   expect(creates).toEqual([])
   expect(prompts).toEqual([])
-  await page.goto(sessionHref(id))
+  await page.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(id)}"])`).click()
+  await expectSessionTitle(page, "SC06 local source")
   const earlier = page.locator('[data-component="text-part"]', { hasText: "SC06 earlier local response" })
   await earlier.hover()
   await expect(earlier.getByRole("button", { name: "Save as asset", exact: true })).toHaveCount(0)
@@ -4349,7 +4358,8 @@ test("SC06 asset draft freezes the exact cross-server side response and Location
   const edit = " User edit: create a review skill candidate for this captured response."
   const edited = expected + edit
   await editor.press("ControlOrMeta+End")
-  await editor.pressSequentially(edit)
+  await page.keyboard.insertText(edit)
+  await expect(editor).toHaveJSProperty("textContent", edited)
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
 
   const createResponse = page.waitForResponse(
@@ -6608,14 +6618,7 @@ test.describe("Command proposal panel", () => {
           }),
           seed: { theme: { id: "oc-2", scheme } },
         })
-        await page
-          .locator('[data-slot="session-mobile-view-tabs"]')
-          .getByRole("tab", { name: "More...", exact: true })
-          .click()
-        await page
-          .locator('[data-slot="session-mobile-view-options"]')
-          .getByRole("button", { name: "Command proposals", exact: true })
-          .click()
+        await openSidePanel(page, "Command proposals")
         const panel = page.locator('[data-component="command-proposals-panel"]')
         const content = panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre')
         await expect(content).toHaveJSProperty("textContent", source)
@@ -6874,14 +6877,7 @@ test.describe("Prompt proposal panel", () => {
 
     await workspace.editor.fill("Keep legacy draft")
 
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Prompt proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Prompt proposals")
     const panel = page.locator('[data-component="prompt-proposals-panel"]')
     await expect(panel.getByRole("button", { name: "Legacy location", exact: true })).toHaveAttribute(
       "aria-pressed",
@@ -7839,12 +7835,17 @@ test.describe("Prompt proposal panel", () => {
     }
 
     await expect.poll(() => api.readReplies.length).toBe(3)
+
+    // Returning to Alpha starts a separate catalog refresh without a content path.
+    const insertion = api.reads[2]
+    expect(insertion?.pathname).toBe("/prompt-asset/content")
+    expect(insertion?.searchParams.get("scope")).toBe("project")
+    expect(insertion?.searchParams.get("path")).toBe("Review.md")
+    expect(api.readReplies).toContain(insertion)
     await expect(workspace.editor).toHaveText("Beta draft")
     await page.locator("[data-titlebar-tab-slot]", { hasText: "Prompt Alpha" }).click()
     await expectSessionTitle(page, "Prompt Alpha")
     await expect(workspace.editor).toHaveText("Alpha draft")
-    expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
-    expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
   })
@@ -8268,14 +8269,7 @@ test.describe("Agent proposal panel", () => {
       },
     })
 
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Agent proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Agent proposals")
     const panel = page.locator('[data-component="agent-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save agent", exact: true }).press("Enter")
@@ -8481,14 +8475,7 @@ test.describe("MCP proposal panel", () => {
       pageMessages: pageMessagesFrom({ [sessionID]: McpAssets.history("replace") }),
       seed: { theme: { id: "oc-2", scheme: "dark" } },
     })
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "MCP proposals", exact: true })
-      .click()
+    await openSidePanel(page, "MCP proposals")
     const panel = page.locator('[data-component="mcp-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save MCP file", exact: true }).press("Enter")
@@ -8622,14 +8609,7 @@ test.describe("Plugin proposal panel", () => {
       pageMessages: pageMessagesFrom({ [sessionID]: PluginAssets.history("replace") }),
       seed: { theme: { id: "oc-2", scheme: "dark" } },
     })
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Plugin proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Plugin proposals")
     const panel = page.locator('[data-component="plugin-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save declaration", exact: true }).press("Enter")
@@ -8837,14 +8817,7 @@ test.describe("Workflow proposal panel", () => {
       },
     })
 
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Workflow proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Workflow proposals")
     const panel = page.locator('[data-component="workflow-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save declaration", exact: true }).press("Enter")

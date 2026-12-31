@@ -2850,7 +2850,7 @@ describe("MCP Phase 1b sandbox governance", () => {
       )
       expect(hits).toBe(0)
     } finally {
-      server.stop(true)
+      await server.stop(true)
     }
   })
 
@@ -2902,8 +2902,7 @@ describe("MCP Phase 1b sandbox governance", () => {
       expect(allowedHits).toBeGreaterThanOrEqual(1)
       expect(deniedHits).toBe(0)
     } finally {
-      allowedServer.stop(true)
-      deniedServer.stop(true)
+      await Promise.all([allowedServer.stop(true), deniedServer.stop(true)])
     }
   })
 })

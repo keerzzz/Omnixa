@@ -692,7 +692,13 @@ effectTest.live(
       const mechanicalText =
         mechanical.tool.state.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ?? ""
       expect(mechanicalText).toContain("typecheck 失败")
+      expect(mechanicalText).toContain("TS2322")
       expect(mechanicalText).toContain("[验证来源] verification.source=")
+      const actualFailed = Schema.decodeUnknownSync(Verifier.Result)(mechanical.tool.state.metadata?.verification)
+      expect(actualFailed).toMatchObject({
+        status: "failed",
+        packages: [{ status: "failed", executed: true, exitCode: 2 }],
+      })
       const observations = JSON.stringify({
         observations: [
           { kind: "contradiction", quote: "typecheck 失败", detail: "The declared string received a number." },
@@ -738,12 +744,12 @@ effectTest.live(
       const judged = yield* mc07Consumed(fixture, "mc04b-l1-judge")
       expect(judged.tool.state.status).toBe("completed")
       if (judged.tool.state.status !== "completed") return yield* Effect.die(new Error("MC04b Judge result is missing"))
-      expect(mechanical.tool.state.metadata?.verification).toMatchObject({ status: "failed" })
       expect(judged.tool.state.metadata?.verification).toMatchObject({
         level: "l1",
         state: { level: "l2", failures: 0 },
       })
       const output = Schema.decodeUnknownSync(Schema.fromJsonString(TaskTool.JudgeOutput))(judged.text)
+      expect(output.status).toBe("completed")
       expect(output.workers.map((worker) => worker.text)).toEqual([observations, observations])
       expect(output.workers.every((worker) => worker.receipt !== undefined)).toBe(true)
       expect(output.input.text).toContain(mechanicalText)
@@ -929,41 +935,15 @@ effectTest.live(
         state: { level: "l0", failures: 0 },
       })
       const sources = [judged, r1, rejected, repair, approved, refused, retracted, completed, childReset]
-      const requests = yield* fixture.llm.requests()
+      // GitHub Actions also matches compiler diagnostics nested inside serialized Judge input.
       console.info(
         "MC04B_FULL_CONSUMER",
         JSON.stringify({
-          mechanical: mechanical.tool.state.metadata?.verification,
-          visibleMechanical: { text: mechanicalText, source: verification.source, taskInput: requestedJudges[0] },
-          judge: output,
-          repairedMechanical: passed.state.metadata?.verification,
-          results: sources.map((result) => ({
-            source: { messageID: result.assistant.id, id: result.tool.id },
-            body: result.text,
-            metadata: result.tool.state.status === "completed" ? result.tool.state.metadata : undefined,
-          })),
-          consumers: sources.map((result) => ({
-            id: result.tool.id,
-            bodySha256: createHash("sha256").update(result.text).digest("hex"),
-            requests: requests.flatMap((request, index) =>
-              request.messages
-                .flatMap((message) => (message.role === "tool" ? message.content : []))
-                .some(
-                  (part) =>
-                    part.type === "tool-result" &&
-                    part.id === result.tool.id &&
-                    part.result.type === "text" &&
-                    part.result.value === result.text,
-                )
-                ? [index]
-                : [],
-            ),
-          })),
-          modelRequests: requests.map((request) => ({
-            provider: request.model.provider,
-            id: request.model.id,
-            route: request.model.route.id,
-          })),
+          source: verification.source.id,
+          mechanical: actualFailed.status,
+          judge: output.status,
+          repairedMechanical: actualPassed.status,
+          consumers: sources.map((result) => result.tool.id),
         }),
       )
       return undefined

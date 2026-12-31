@@ -1,4 +1,5 @@
-import { createMemo, For, Match, Show, splitProps, Switch, type ComponentProps, type ParentProps } from "solid-js"
+import { createMemo, Match, Show, splitProps, Switch, type ComponentProps, type ParentProps } from "solid-js"
+import { Key } from "@solid-primitives/keyed"
 import { Dynamic } from "solid-js/web"
 import { Collapsible } from "@omnixa/ui/collapsible"
 import { FileIcon } from "@omnixa/ui/file-icon"
@@ -365,27 +366,28 @@ export default function FileTree(props: {
 
   return (
     <div data-component="filetree" class={`flex flex-col gap-0.5 ${props.class ?? ""}`}>
-      <For each={nodes()}>
+      {/* A changed path can start as a placeholder until the directory listing arrives. */}
+      <Key each={nodes()} by="path">
         {(node) => {
-          const expanded = () => file.tree.state(node.path)?.expanded ?? false
-          const deep = () => deeps().get(node.path) ?? -1
-          const kind = () => visibleKind(node, kinds(), marks())
-          const active = () => !!kind() && !node.ignored
+          const expanded = () => file.tree.state(node().path)?.expanded ?? false
+          const deep = () => deeps().get(node().path) ?? -1
+          const kind = () => visibleKind(node(), kinds(), marks())
+          const active = () => !!kind() && !node().ignored
 
           return (
             <Switch>
-              <Match when={node.type === "directory"}>
+              <Match when={node().type === "directory"}>
                 <Collapsible
                   variant="ghost"
                   class="w-full"
                   data-scope="filetree"
                   forceMount={false}
                   open={expanded()}
-                  onOpenChange={(open) => (open ? file.tree.expand(node.path) : file.tree.collapse(node.path))}
+                  onOpenChange={(open) => (open ? file.tree.expand(node().path) : file.tree.collapse(node().path))}
                 >
                   <Collapsible.Trigger>
                     <FileTreeNode
-                      node={node}
+                      node={node()}
                       level={level}
                       active={props.active}
                       nodeClass={props.nodeClass}
@@ -408,13 +410,13 @@ export default function FileTree(props: {
                       style={`left: ${Math.max(0, 8 + level * 12 - 4) + 8}px`}
                     />
                     <Show
-                      when={level < MAX_DEPTH && !chain.includes(key(node.path))}
+                      when={level < MAX_DEPTH && !chain.includes(key(node().path))}
                       fallback={<div class="px-2 py-1 text-12-regular text-text-weak">…</div>}
                     >
                       <FileTree
                         session={props.session}
                         screen={props.screen}
-                        path={node.path}
+                        path={node().path}
                         level={level + 1}
                         allowed={props.allowed}
                         modified={props.modified}
@@ -433,9 +435,9 @@ export default function FileTree(props: {
                   </Collapsible.Content>
                 </Collapsible>
               </Match>
-              <Match when={node.type === "file"}>
+              <Match when={node().type === "file"}>
                 <FileTreeNode
-                  node={node}
+                  node={node()}
                   level={level}
                   active={props.active}
                   nodeClass={props.nodeClass}
@@ -444,14 +446,14 @@ export default function FileTree(props: {
                   marks={marks()}
                   as="button"
                   type="button"
-                  onClick={() => props.onFileClick?.(node)}
-                  onDblClick={() => props.onFileDoubleClick?.(node)}
+                  onClick={() => props.onFileClick?.(node())}
+                  onDblClick={() => props.onFileDoubleClick?.(node())}
                 >
                   <div class="w-4 shrink-0" />
                   <Switch>
-                    <Match when={node.ignored}>
+                    <Match when={node().ignored}>
                       <FileIcon
-                        node={node}
+                        node={node()}
                         class="size-4 filetree-icon filetree-icon--mono"
                         style="color: var(--icon-weak-base)"
                         mono
@@ -459,20 +461,20 @@ export default function FileTree(props: {
                     </Match>
                     <Match when={active()}>
                       <FileIcon
-                        node={node}
+                        node={node()}
                         class="size-4 filetree-icon filetree-icon--mono"
                         style={kindTextColor(kind()!)}
                         mono
                       />
                     </Match>
-                    <Match when={!node.ignored}>
+                    <Match when={!node().ignored}>
                       <span class="filetree-iconpair size-4">
                         <FileIcon
-                          node={node}
+                          node={node()}
                           class="size-4 filetree-icon filetree-icon--color opacity-0 group-hover/filetree:opacity-100"
                         />
                         <FileIcon
-                          node={node}
+                          node={node()}
                           class="size-4 filetree-icon filetree-icon--mono group-hover/filetree:opacity-0"
                           mono
                         />
@@ -484,7 +486,7 @@ export default function FileTree(props: {
             </Switch>
           )
         }}
-      </For>
+      </Key>
     </div>
   )
 }

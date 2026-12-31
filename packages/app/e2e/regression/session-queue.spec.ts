@@ -884,6 +884,7 @@ test("/undo withdraws a pending steer without interrupting the running session",
   })
   const text = "U2: Also check the retry path."
   await view.input.fill(text)
+  await expect(view.composer.locator('[data-action="composer-alternate-delivery"]')).toContainText("Queue")
   await view.input.press("Enter")
   await expect.poll(() => mock.rows.map((row) => row.delivery)).toEqual(["steer"])
   await expect(view.input).toHaveText("")

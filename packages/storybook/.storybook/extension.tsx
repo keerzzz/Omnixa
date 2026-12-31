@@ -16,16 +16,7 @@ import {
   type Servers,
   type Workspaces,
 } from "../../gui-extensions/src/sdk"
-
-const definitions = import.meta.glob<Definition>(
-  ["../../gui-extensions/src/*/index.ts", "!../../gui-extensions/src/sdk/index.ts"],
-  { eager: true, import: "default" },
-)
-const styles = import.meta.glob<string>("../../gui-extensions/src/*/*.css", {
-  eager: true,
-  query: "?inline",
-  import: "default",
-})
+import { definitions, styles } from "./extension-assets"
 
 /**
  * Renders a story from `gui-extensions/src/<id>/` the way the host renders that extension's contributions: inside its

@@ -17,6 +17,7 @@ for (const { width, direction } of [
     const editor = page.getByRole("textbox", { name: "Prompt", exact: true })
     await expect(editor).toBeEditable()
     await editor.fill("Please check focus after sending.")
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
     await expect(editor).toBeFocused()
 
     const admitted = page.waitForResponse(
