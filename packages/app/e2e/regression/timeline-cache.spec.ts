@@ -2,9 +2,10 @@ import { expect, test, type Page } from "@playwright/test"
 import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
 import { expected, messages } from "../utils/markdown-sessions"
-import { expectPath, seed, sessionHref, type SeedInput } from "../utils/app"
+import { expectPath, pageMessagesFrom, seed, sessionHref, type SeedInput } from "../utils/app"
 import type { MockServerConfig } from "../utils/mock-server"
 import { fixture, installTimelineSettings, mockStressTimeline } from "../utils/session-fixture"
+import { assistantMessage, textPart, userMessage, userText } from "../utils/timeline"
 
 test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" })
 
@@ -145,6 +146,117 @@ test("fills a short cold transcript before revealing it", async ({ page }) => {
     }
   }
 })
+
+for (const recovery of ["loading earlier inputs", "returning to the tab"] as const) {
+  test(`pauses failed short history until ${recovery}`, async ({ page }) => {
+    const first = userMessage([userText("Earlier input")], { id: "msg_0001" })
+    const reply = assistantMessage([textPart("prt_0002", "Earlier reply")], { id: "msg_0002", parentID: first.id })
+    const last = userMessage([userText("Latest input")], { id: "msg_0003", created: 1700000002000 })
+    const tail = assistantMessage([textPart("prt_0004", "Latest reply")], {
+      id: "msg_0004",
+      parentID: last.id,
+      created: 1700000003000,
+    })
+    const other = userMessage([userText("Other session")], { id: "msg_0005" })
+    const paginate = pageMessagesFrom({
+      [fixture.sourceID]: [first, reply, last, tail],
+      [fixture.targetID]: [other],
+    })
+    const errors: string[] = []
+    const writes: string[] = []
+    const cursors: string[] = []
+    const served: string[] = []
+    page.on("pageerror", (error) => errors.push(error.message))
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname
+
+      if (path.startsWith("/api/session/") && !["GET", "OPTIONS"].includes(request.method())) writes.push(path)
+    })
+    await openTabs(page, {
+      pageMessages: (id, limit, before) => {
+        // The second tail begins with an assistant whose parent is on the older page.
+        const size = recovery === "loading earlier inputs" ? 2 : 3
+        const items = paginate(id, Math.min(size, limit), before).items
+
+        // Even the oldest nonempty page has a next cursor on the server.
+        return { items, cursor: items[0]?.id }
+      },
+      onMessages: ({ before, phase }) => {
+        if (before && phase === "end") served.push(before)
+      },
+    })
+    await page.route(`**/api/session/${fixture.sourceID}/message?*`, (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor")
+
+      if (!cursor || route.request().method() !== "GET") return route.fallback()
+      cursors.push(cursor)
+
+      return cursors.length === 1 ? route.abort("internetdisconnected") : route.fallback()
+    })
+
+    const picker = page.getByRole("contentinfo").getByRole("button", { name: "Session inputs", exact: true })
+    const content = page.locator("[data-timeline-virtual-content]")
+    const earlier = content.locator(`[data-timeline-row="UserMessage"][data-message-id="${first.id}"]`)
+    const latest = content.getByText("Latest reply", { exact: true })
+    const failure = page.getByText("Could not load earlier inputs. Try again.", { exact: true })
+    const tailResponse = page.waitForResponse(
+      (response) => {
+        const url = new URL(response.url())
+        return (
+          response.request().method() === "GET" &&
+          url.pathname === `/api/session/${fixture.sourceID}/message` &&
+          !url.searchParams.has("cursor")
+        )
+      },
+      { timeout: 30000 },
+    )
+    await page.goto(sessionHref(fixture.sourceID), { waitUntil: "domcontentloaded" })
+    expect((await tailResponse).status()).toBe(200)
+    // An accidental retry can already succeed. Observe either outcome before counting requests.
+    await expect(failure.or(earlier)).toBeVisible()
+    expect(cursors).toHaveLength(1)
+    await expect(failure).toBeVisible()
+    await expect(latest).toBeInViewport()
+    await expect(earlier).toHaveCount(0)
+    await picker.click()
+    const inputs = page.getByRole("dialog", { name: "Session inputs", exact: true })
+    const load = inputs.getByRole("button", { name: "Load earlier inputs", exact: true })
+    await expect(inputs.getByRole("listitem")).toHaveCount(1)
+    await expect(load).toBeEnabled()
+    expect(cursors).toHaveLength(1)
+    expect(served).toEqual([])
+
+    if (recovery === "loading earlier inputs") {
+      await load.click()
+      await expect(inputs.getByRole("listitem")).toHaveCount(2)
+      await page.keyboard.press("Escape")
+    }
+
+    if (recovery === "returning to the tab") {
+      await page.keyboard.press("Escape")
+      await tab(page, fixture.targetID).click()
+      await expect(content.getByText("Other session", { exact: true })).toBeInViewport()
+      await expect(picker).toHaveText("Session inputs1/1")
+      expect(cursors).toHaveLength(1)
+      expect(served).toEqual([other.id])
+      await tab(page, fixture.sourceID).click()
+    }
+
+    await expect(picker).toHaveText("Session inputs2/2")
+    await expect(earlier).toContainText("Earlier input")
+    await expect(earlier).toBeInViewport()
+    await expect(content.locator('[data-timeline-row="UserMessage"]')).toHaveCount(2)
+    await expect(content.getByText("Earlier reply", { exact: true })).toBeInViewport()
+    await expect(latest).toBeInViewport()
+    expect(cursors).toHaveLength(3)
+    expect(cursors[1]).toBe(cursors[0])
+    expect(cursors[2]).not.toBe(cursors[0])
+    const pages = recovery === "loading earlier inputs" ? [last.id, first.id] : [other.id, reply.id, first.id]
+    expect(served).toEqual(pages)
+    expect(errors).toEqual([])
+    expect(writes).toEqual([])
+  })
+}
 
 test("recovers from a failed cold history load when another session is selected", async ({ page }) => {
   await openTabs(page, { pageMessages: placeholderHistory })

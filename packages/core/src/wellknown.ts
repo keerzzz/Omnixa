@@ -116,54 +116,113 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const cache = yield* Ref.make(new Map<string, Entry>())
     const lock = Semaphore.makeUnsafe(1)
-    const loadEntry = Effect.fn("WellKnown.loadEntry")(function* (origin: string) {
-      const manifest = yield* inspect(origin).pipe(
-        Effect.provideService(HttpClient.HttpClient, http),
-        Effect.tap((manifest) => kv.set(manifestKey(origin), manifest)),
-        // An unreachable source keeps its last manifest so its remote config still loads after a restart.
-        Effect.catch((error) =>
-          kv
-            .get(manifestKey(origin))
-            .pipe(
-              Effect.flatMap((cached) =>
-                Schema.is(Manifest)(cached)
-                  ? Effect.logWarning("failed to load wellknown manifest", { origin, error }).pipe(Effect.as(cached))
-                  : Effect.fail(error),
-              ),
-            ),
-        ),
-      )
+    const sources = kv.get(sourcesKey).pipe(Effect.map((value: unknown) => (Schema.is(Sources)(value) ? value : [])))
+    const fetchManifest = (origin: string) =>
+      inspect(origin).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.result)
+
+    const storedManifest = (origin: string) =>
+      kv.get(manifestKey(origin)).pipe(Effect.map((value) => (Schema.is(Manifest)(value) ? value : undefined)))
+
+    // Another load may have recovered the source since the HTTP failure.
+    const offlineManifest = Effect.fnUntraced(function* (origin: string, error: Error) {
+      const manifest = yield* storedManifest(origin)
+      if (!manifest) return yield* Effect.fail(error)
+      yield* Effect.logWarning("failed to load wellknown manifest", { origin, error })
+      return manifest
+    })
+
+    const commitEntry = Effect.fnUntraced(function* (
+      origin: string,
+      result: Effect.Success<ReturnType<typeof fetchManifest>>,
+      operation: "load" | "register" = "load",
+    ) {
+      const manifest = result._tag === "Success" ? result.success : yield* offlineManifest(origin, result.failure)
+      if (operation === "register" && !manifest.auth)
+        return yield* Effect.fail(new Error(`No authentication method found at ${origin}`))
+      if (result._tag === "Success") yield* kv.set(manifestKey(origin), manifest)
       return { origin, integrationID: Integration.ID.make(origin), manifest }
     })
 
+    const loadEntry = Effect.fn("WellKnown.loadEntry")(function* (origin: string) {
+      const result = yield* fetchManifest(origin)
+      return yield* commitEntry(origin, result)
+    })
+
     const load = Effect.fn("WellKnown.load")(function* () {
-      const value = yield* kv.get(sourcesKey)
-      const origins = Schema.is(Sources)(value) ? value : []
+      const origins = yield* sources
       const current = yield* Ref.get(cache)
-      const entries = yield* Effect.forEach(origins, (origin) => {
-        const cached = current.get(origin)
-        if (cached) return Effect.succeed(cached)
-        return loadEntry(origin)
+      const missing = origins.filter((origin) => !current.has(origin))
+      if (!missing.length) return origins.flatMap((origin) => current.get(origin) ?? [])
+
+      // Keep HTTP outside the lock. Only persist results still needed by the current registrations.
+      const pending = new Map<string, Effect.Effect<Entry, Error>>()
+      const collect = Effect.fnUntraced(function* (active: readonly string[], latest: ReadonlyMap<string, Entry>) {
+        const entries: Entry[] = []
+        for (const origin of active) {
+          const existing = latest.get(origin)
+          if (existing) {
+            entries.push(existing)
+            continue
+          }
+          const commit = pending.get(origin)
+          if (commit) entries.push(yield* commit)
+        }
+        return entries
       })
-      yield* Ref.set(cache, new Map(entries.map((entry) => [entry.origin, entry])))
-      return entries
+
+      for (const origin of missing) {
+        const result = yield* fetchManifest(origin)
+        if (result._tag === "Failure") {
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              const active = yield* sources
+              const latest = yield* Ref.get(cache)
+              if (latest.has(origin) || !active.includes(origin) || (yield* storedManifest(origin))) return
+              // A failed load keeps earlier successes for offline recovery without publishing a partial snapshot.
+              yield* collect(active, latest)
+              yield* Effect.fail(result.failure)
+            }),
+          )
+        }
+        pending.set(origin, commitEntry(origin, result))
+      }
+
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          const active = yield* sources
+          const latest = yield* Ref.get(cache)
+          const entries = yield* collect(active, latest)
+          yield* Ref.set(cache, new Map(entries.map((entry) => [entry.origin, entry])))
+          return entries
+        }),
+      )
     })
 
     const refresh = Effect.fn("WellKnown.refresh")(
       function* () {
-        const value = yield* kv.get(sourcesKey)
-        const origins = Schema.is(Sources)(value) ? value : []
+        const origins = yield* sources
         if (!origins.length) return false
         const entries = yield* Effect.forEach(origins, loadEntry)
-        const next = new Map(entries.map((entry) => [entry.origin, entry]))
-        const changed = !isDeepStrictEqual(Ref.getUnsafe(cache), next)
-        if (!changed) return false
+        const current = yield* Ref.get(cache)
+        // A registration also identifies its in-flight config requests. Keep unaffected registrations live.
+        const next = new Map(
+          entries.map((entry) => {
+            const prior = current.get(entry.origin)
+            return [entry.origin, prior && isDeepStrictEqual(prior.manifest, entry.manifest) ? prior : entry] as const
+          }),
+        )
+        if (isDeepStrictEqual(current, next)) return false
         yield* Ref.set(cache, next)
         yield* bus.publish(Event.Updated, {}, { global: true })
         return true
       },
       (effect) => lock.withPermit(effect),
     )
+
+    const cached = Effect.fn("WellKnown.cached")(function* (origin: string) {
+      const value: unknown = yield* kv.get(configKey(origin))
+      return Schema.is(Configs)(value) ? value.slice() : []
+    })
 
     return Service.of({
       entries: load,
@@ -172,11 +231,10 @@ const layer = Layer.effect(
       add: Effect.fn("WellKnown.add")(
         function* (value) {
           const origin = value.replace(/\/+$/, "")
-          const entry = yield* loadEntry(origin)
-          if (!entry.manifest.auth) return yield* Effect.fail(new Error(`No authentication method found at ${origin}`))
-          const sources = yield* kv.get(sourcesKey)
-          const origins = Schema.is(Sources)(sources) ? sources : []
-          yield* kv.set(sourcesKey, Array.from(new Set([...origins, origin])))
+          const result = yield* fetchManifest(origin)
+          const entry = yield* commitEntry(origin, result, "register")
+          const origins = yield* sources
+          yield* kv.set(sourcesKey, Array.from(new Set(origins).add(origin)))
           yield* Ref.update(cache, (current) => new Map(current).set(origin, entry))
           yield* bus.publish(Event.Updated, {}, { global: true })
           return entry
@@ -186,8 +244,7 @@ const layer = Layer.effect(
       remove: Effect.fn("WellKnown.remove")(
         function* (value) {
           const origin = value.replace(/\/+$/, "")
-          const sources = yield* kv.get(sourcesKey)
-          const origins = Schema.is(Sources)(sources) ? sources : []
+          const origins = yield* sources
           yield* kv.set(
             sourcesKey,
             origins.filter((item) => item !== origin),
@@ -205,13 +262,15 @@ const layer = Layer.effect(
       ),
       resolve: Effect.fn("WellKnown.resolveEntry")(function* (entry, variables) {
         const configs = yield* resolveEntry(entry, variables).pipe(Effect.provideService(HttpClient.HttpClient, http))
-        yield* kv.set(configKey(entry.origin), configs)
-        return configs
+        return yield* lock.withPermit(
+          Effect.gen(function* () {
+            if ((yield* Ref.get(cache)).get(entry.origin) !== entry) return yield* cached(entry.origin)
+            yield* kv.set(configKey(entry.origin), configs)
+            return configs
+          }),
+        )
       }),
-      cached: Effect.fn("WellKnown.cached")(function* (origin) {
-        const value = yield* kv.get(configKey(origin))
-        return Schema.is(Configs)(value) ? [...value] : []
-      }),
+      cached,
     })
   }),
 )

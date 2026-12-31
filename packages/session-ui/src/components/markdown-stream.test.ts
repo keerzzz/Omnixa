@@ -1,8 +1,59 @@
 import { describe, expect, test } from "bun:test"
-import { canReusePendingBlock } from "./markdown-projection"
+import { canReusePendingBlock, initialStreamProjection } from "./markdown-projection"
 import { project, stream } from "./markdown-stream"
 
 describe("markdown stream", () => {
+  test.each([
+    "Part 79.",
+    "Earlier image.\n\n![Diagram](./chart.png)",
+    "First.\r\n\r\nAnother **paragraph",
+    "Try [this](https://example.org/incom",
+    "Use [docs][ref].\n\n[ref]: /guide",
+    "Total: $5.",
+    "First.\n\n- One\n- Two",
+    "The answer is `incomplete",
+    "Example\n\n```typescript\nconst x = 1",
+    "a".repeat(1024),
+  ])("keeps the initial short stream in sync with the worker for %j", (text) => {
+    expect(initialStreamProjection(text)).toEqual(project(undefined, text, true))
+  })
+
+  test("projects a group of short plain paragraphs before the worker starts", () => {
+    const paragraphs = Array.from({ length: 60 }, (_, index) => `Reading earlier output ${index}.`)
+    const text = paragraphs.join("\n\n") + "\n\n"
+    expect(initialStreamProjection(text)).toEqual(project(undefined, text, true))
+  })
+
+  test("bounds synchronous work by both block count and total text length", () => {
+    const text = ("a".repeat(62) + "\n\n").repeat(64)
+
+    expect(initialStreamProjection(text)).toEqual(project(undefined, text, true))
+    expect(initialStreamProjection("a" + text)).toBeUndefined()
+    expect(initialStreamProjection("a\n\n".repeat(65))).toBeUndefined()
+  })
+
+  test("leaves long blocks, markup, math and large groups on the worker", () => {
+    const first = "Short plain paragraph.\n\n".repeat(50)
+
+    for (const text of [
+      first + "a".repeat(1025),
+      first + "**formatting**",
+      first + "a $b$ expression",
+      first + "a \\(b\\) expression",
+      first + "```ts\nconst value = 1",
+      first.repeat(4),
+      "One two three.\n\n".repeat(200),
+    ]) {
+      expect(initialStreamProjection(text)).toBeUndefined()
+    }
+  })
+
+  test("leaves math and long streams to the worker", () => {
+    for (const text of ["a".repeat(1025), "$x$", "\\(x\\)", "$$\na\n\nb\n$$"]) {
+      expect(initialStreamProjection(text)).toBeUndefined()
+    }
+  })
+
   test("heals incomplete emphasis while streaming", () => {
     expect(stream("hello **world", true)).toEqual([{ raw: "hello **world", src: "hello **world**", mode: "live" }])
     expect(stream("say `code", true)).toEqual([{ raw: "say `code", src: "say `code`", mode: "live" }])
@@ -179,8 +230,8 @@ describe("markdown stream", () => {
     const live = project(undefined, "# Plan\n\nFinished paragraph.\n\n- final", true)
     const final = project(live, `${live.text} item`, false)
 
-    expect(canReusePendingBlock(live.blocks[0], final.blocks[0]!)).toBe(true)
-    expect(canReusePendingBlock(live.blocks[1], final.blocks[1]!)).toBe(true)
+    expect(canReusePendingBlock(live.blocks[0], final.blocks[0])).toBe(true)
+    expect(canReusePendingBlock(live.blocks[1], final.blocks[1])).toBe(true)
     expect(final.blocks[2]).toEqual({ raw: "- final item", src: "- final item", mode: "full" })
   })
 
