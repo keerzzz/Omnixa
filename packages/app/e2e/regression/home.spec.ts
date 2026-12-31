@@ -1105,6 +1105,54 @@ async function expectServerPasswordChange(page: Page, status: { preview: number;
   await expect(picker.getByText("Unable to read this folder")).toHaveCount(0)
 }
 
+test("Escape discards a pending server edit and leaves the reopened editor intact", async ({ page }) => {
+  await mockRemoteServer(page, { name: "Remote" })
+  // Keep background polls on the initial result. Changing just the name does not trigger a preview.
+  await page.clock.setFixedTime(Date.now())
+  await openHome(page)
+  const rows = page.locator("[data-home-row]")
+  const remote = rows.filter({ has: page.getByText("Remote", { exact: true }) })
+  const editor = page.getByRole("dialog", { name: "Edit server", exact: true })
+  const name = editor.getByLabel("Server name (optional)", { exact: true })
+  const edit = async () => {
+    await remote.getByRole("button", { name: "More options", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
+    await expect(name).toHaveValue("Remote")
+  }
+  const expectOriginal = async () => {
+    await expect(remote.getByRole("button", { name: /Remote/ })).toBeEnabled()
+    await expect(rows.getByText("Discarded edit", { exact: true })).toHaveCount(0)
+  }
+
+  await expectOriginal()
+  await edit()
+  await name.fill("Discarded edit")
+  const save = await holdRoute(page, `${REMOTE_SERVER}/api/info`, { method: "GET" })
+
+  try {
+    await editor.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => save.requests.length).toBe(1)
+    await expect(editor.getByRole("button", { name: "Checking…", exact: true })).toBeDisabled()
+    await page.keyboard.press("Escape")
+    await expect(editor).toHaveCount(0)
+    await edit()
+    await name.fill("Current draft")
+  } finally {
+    save.release()
+  }
+
+  const response = await save.requests[0].response()
+  expect(response?.status()).toBe(200)
+  expect(await response?.finished()).toBeNull()
+  await expect(name).toBeEditable()
+  await expect(name).toHaveValue("Current draft")
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(editor).toHaveCount(0)
+  await expectOriginal()
+  await page.reload()
+  await expectOriginal()
+})
+
 const recovery = "C:/Omnixa/Worktrees/project-menu-recovery"
 
 const worktree =
