@@ -106,7 +106,9 @@ function createQueueMock(seed: string[], messages: SessionMessageInfo[] = []) {
       }
 
       if (body.metadata !== undefined) row.payload.metadata = body.metadata
+
       if (body.selection !== undefined) row.payload.selection = body.selection
+
       if (body.context !== undefined) row.payload.context = [...body.context]
 
       // Store attachments the way the server materializes them, so re-admissions round-trip.
@@ -199,6 +201,14 @@ async function openQueue(
   }
 }
 
+async function submitEdit(view: Awaited<ReturnType<typeof openQueue>>, text: string) {
+  await expect(view.input).toHaveText(text)
+  // Editing can focus the draft before the agent loads and enables submission.
+  await expect(view.composer.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  await expect(view.input).toBeFocused()
+  await view.input.press("Enter")
+}
+
 async function runSlash(page: Page, input: Awaited<ReturnType<typeof openQueue>>["input"], name: string) {
   await input.pressSequentially(`/${name}`)
   await expect(page.locator('[data-component="composer-suggestions"] [data-suggestion-id][data-active]')).toContainText(
@@ -278,11 +288,14 @@ test("queued connection bindings keep editing and reordering unavailable without
   await expect(view.rows).toHaveCount(2)
   await view.input.press("ControlOrMeta+ArrowUp")
   await expect(view.input).toHaveText("")
+
   const explanation = page.getByText(
     "Editing and reordering are unavailable while queued prompts have a fixed model selection. Cancel a prompt to replace it.",
     { exact: true },
   )
+
   await expect(explanation).toBeVisible()
+
   for (const text of ["legacy queued prompt", "bound queued prompt"]) {
     const row = view.rows.filter({ hasText: text })
     await expect(row.locator('[data-action="session-queue-edit"]')).toBeDisabled()
@@ -291,6 +304,7 @@ test("queued connection bindings keep editing and reordering unavailable without
     await expect(row.locator('[data-action="session-queue-remove"]')).toBeEnabled()
     await expect(row.locator('[data-action="session-queue-steer"]')).toBeEnabled()
   }
+
   expect(mock.log).toEqual([])
   expect(mock.prompts).toEqual([])
   expect(mock.changes).toEqual([])
@@ -340,7 +354,7 @@ for (const change of ["reorder", "edit"] as const) {
       await expect(view.input).toBeFocused()
       await view.input.press("End")
       await view.input.pressSequentially(", edited")
-      await view.input.press("Enter")
+      await submitEdit(view, "second queued prompt, edited")
     }
 
     // The replacements admitted before the failure are withdrawn; the originals stay in place.
@@ -376,8 +390,7 @@ test("editing restores the existing draft and replaces only the original queue p
   // fill() on a composer that holds text can append, so extend the loaded text instead.
   await view.input.press("End")
   await view.input.pressSequentially(" and add a retry hint")
-  await expect(view.input).toHaveText("tighten the error copy and add a retry hint")
-  await view.input.press("Enter")
+  await submitEdit(view, "tighten the error copy and add a retry hint")
 
   await expect(view.rows.locator('[data-action="session-queue-edit"]')).toHaveText([
     "first queued prompt",
@@ -468,7 +481,7 @@ test("editing drops a file whose mention was deleted and keeps unmentioned conte
   await expect(view.input).toBeFocused()
   await view.input.press("ControlOrMeta+a")
   await view.input.pressSequentially("inspect here")
-  await view.input.press("Enter")
+  await submitEdit(view, "inspect here")
 
   await expect.poll(() => mock.prompts.length).toBe(1)
   expect(mock.prompts[0].files?.map((file) => file.uri)).toEqual(["file:///repo/notes.md"])
@@ -495,8 +508,7 @@ test("editing a comment-only prompt keeps its notes once", async ({ page }) => {
   await expect(view.input).toBeFocused()
   await view.input.press("End")
   await view.input.pressSequentially(", please")
-  await expect(view.input).toHaveText(`${note}, please`)
-  await view.input.press("Enter")
+  await submitEdit(view, `${note}, please`)
 
   await expect.poll(() => mock.prompts.length).toBe(1)
   expect(mock.prompts[0].text).toBe(`${note}, please`)
@@ -565,11 +577,13 @@ test("Undo keeps a bound prompt in a separate recoverable draft while preserving
     comments: [],
     attachments: [{ path: "C:/Omnixa/SessionQueueRegression/a.txt", name: "a.txt", mime: "text/plain" }],
   }
+
   const catalog = provider({
     id: "queue-model",
     name: "Queue Model",
     capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
   })
+
   const scopes: string[] = []
   const uploads: string[] = []
   const modelWrites: unknown[] = []
@@ -577,11 +591,16 @@ test("Undo keeps a bound prompt in a separate recoverable draft while preserving
   const sessionCreates: string[] = []
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname
+
     if (request.method() !== "POST") return
+
     if (/^\/api\/session\/[^/]+\/model$/.test(path)) modelWrites.push(request.postDataJSON())
+
     if (/^\/api\/session\/[^/]+\/prompt$/.test(path)) promptSessions.push(path)
+
     if (path === "/api/session") sessionCreates.push(path)
   })
+
   const view = await openQueue(page, mock, undefined, undefined, {
     provider: catalog,
     sessions: [
@@ -595,10 +614,12 @@ test("Undo keeps a bound prompt in a separate recoverable draft while preserving
     ],
     modelCatalog: (scope) => {
       if (scope.connection.type === "credential") scopes.push(scope.connection.id)
+
       return catalog
     },
     onFileWrite: ({ path }) => uploads.push(path),
   })
+
   await expect.poll(() => scopes).toContain("account-b")
   await view.input.fill("current draft for account B")
   await expect(view.input).toHaveText("current draft for account B")
@@ -671,14 +692,17 @@ test("an unconfirmed Undo keeps one recovery draft and waits for authoritative c
   let attempts = 0
   mock.onInboxChange = (input) => {
     attempts += 1
+
     if (!confirmed)
       return new ConflictError({
         resource: input.inboxID,
         kind: "unavailable",
         message: "The original input is not pending and cancellation could not be confirmed",
       })
+
     return cancel(input)
   }
+
   const view = await openQueue(page, mock)
   await view.input.fill("keep the current draft")
   await view.rows.getByRole("button", { name: "Undo" }).click()
@@ -969,6 +993,7 @@ test("manual compaction preserves the unsent model, text, image, and file draft"
     [],
     [{ id: "msg_queue_delivered", type: "user", text: "First prompt", time: { created: 1 } }],
   )
+
   const uploads: string[] = []
   await seed(page, {
     storage: {
@@ -979,6 +1004,7 @@ test("manual compaction preserves the unsent model, text, image, and file draft"
       },
     },
   })
+
   const view = await openQueue(page, mock, undefined, undefined, {
     provider: provider(
       { id: "queue-model", name: "Queue Model" },
@@ -990,6 +1016,7 @@ test("manual compaction preserves the unsent model, text, image, and file draft"
     ),
     onFileWrite: ({ path }) => uploads.push(path),
   })
+
   const models: unknown[] = []
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/session/" + sessionID + "/model") models.push(request.postDataJSON())
@@ -1019,9 +1046,11 @@ test("manual compaction preserves the unsent model, text, image, and file draft"
   await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
   await expect(view.composer.getByRole("img", { name: "draft.png" })).toBeVisible()
   await expect.poll(() => uploads.length).toBe(1)
+
   const compact = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/session/" + sessionID + "/compact",
   )
+
   await view.input.press("ControlOrMeta+Alt+Shift+K")
   expect((await compact).ok()).toBe(true)
   await expect(page.locator('[data-timeline-row="CompactionQueued"]')).toHaveText("Session compaction queued")
@@ -1354,6 +1383,7 @@ test("keeps Review above an undelivered synthetic notice", async ({ page }) => {
       },
     ],
   )
+
   await openQueue(page, mock)
 
   const transcript = page.locator("[data-timeline-virtual-content]")

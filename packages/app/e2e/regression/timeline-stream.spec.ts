@@ -45,6 +45,7 @@ const completed = {
 test.describe("static projection", () => {
   test("loads actual external handoff omissions only when details open", async ({ page }) => {
     const reads: string[] = []
+
     const message = {
       ...completed,
       executionMeta: {
@@ -56,10 +57,12 @@ test.describe("static projection", () => {
         resolvedRuntime: { model: "actual-model", provider: "actual-provider" },
       },
     } satisfies SessionMessageAssistant
+
     await setupTimeline(page, {
       sessionMessages: [user, message],
       sessionBindings: (requestedSessionID) => {
         reads.push(requestedSessionID)
+
         return {
           sessionID: requestedSessionID,
           bindings: [],
@@ -646,15 +649,18 @@ test.describe("Working", () => {
       "data-variant",
       "agent",
     )
+
     const centers = await working.evaluate((element) => {
       const row = element.parentElement!.getBoundingClientRect()
       const content = element.getBoundingClientRect()
       const icon = element.querySelector("svg")!.getBoundingClientRect()
+
       return {
         content: content.y + content.height / 2 - row.y - row.height / 2,
         icon: icon.y + icon.height / 2 - row.y - row.height / 2,
       }
     })
+
     expect(centers).toEqual({ content: 0, icon: 0 })
     await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(0)
 
@@ -879,6 +885,7 @@ test.describe("Working", () => {
       const snapshot: SessionMessageInfo[] = [user]
       const requested = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
+
       const timeline = await setupTimeline(page, {
         sessionMessages: snapshot,
         beforeMessagesResponse: () => {
@@ -888,6 +895,7 @@ test.describe("Working", () => {
         },
         pageMessages: () => ({ items: snapshot }),
       })
+
       const identity = {
         sessionID,
         messageID: "msg_external_stream",
@@ -901,6 +909,7 @@ test.describe("Working", () => {
           requestedModel: "requested-model",
         },
       }
+
       const textIdentity = { sessionID, assistantMessageID: identity.messageID, ordinal: 0 }
 
       // Exercise both orders of the initial transcript read and the live external events.
@@ -927,6 +936,7 @@ test.describe("Working", () => {
       const text = page.locator(`[data-timeline-part-id="${identity.messageID}:text:0"]`)
       await expect(text).toContainText("Visible before completion")
       await expect(page.locator('[data-component="session-working"]')).toHaveCount(0)
+
       const error =
         outcome === "completed"
           ? undefined
@@ -934,7 +944,8 @@ test.describe("Working", () => {
               type: `external.${outcome === "failed" ? "execution_error" : outcome}`,
               message: `External run ${outcome}`,
             }
-      const settled = {
+
+      const response = {
         ...identity,
         model: { providerID: "actual-provider", id: "actual-model" },
         executionMeta: {
@@ -943,9 +954,11 @@ test.describe("Working", () => {
         },
         content: [{ type: "text" as const, text: "Authoritative complete response" }],
         tokens: { input: 12, output: 8, reasoning: 0, cache: { read: 2, write: 0 } },
-        ...(error ? { error } : {}),
         completed: 1700000003000,
       }
+
+      const settled = error ? { ...response, error } : response
+
       snapshot.push({
         ...settled,
         id: identity.messageID,
@@ -958,12 +971,14 @@ test.describe("Working", () => {
       await expect(text).toHaveCount(1)
       await expect(text).toContainText("Authoritative complete response")
       await expect(text).not.toContainText("Visible before completion")
+
       if (outcome === "interrupted") await expect(page.getByTitle("Interrupted", { exact: true })).toBeVisible()
       else if (error) await expect(page.getByText(error.message, { exact: false })).toBeVisible()
       await page.reload()
       await expect(text).toHaveCount(1)
       await expect(text).toContainText("Authoritative complete response")
       await expect(text).not.toContainText("Visible before completion")
+
       if (outcome === "interrupted") await expect(page.getByTitle("Interrupted", { exact: true })).toBeVisible()
       else if (error) await expect(page.getByText(error.message, { exact: false })).toBeVisible()
     })
@@ -1039,7 +1054,9 @@ test.describe("background shortcut", () => {
       await expect(trigger).toHaveAttribute("aria-expanded", "true")
 
       const content = group.locator(':scope > [data-component="collapsible"] > [data-slot="collapsible-content"]')
+
       if (name === "subagent") await expect(content.getByText("Inspect the timeline", { exact: true })).toBeVisible()
+
       if (name !== "subagent")
         await expect(content.locator('[data-component="text-shimmer"][data-active="true"]')).toBeVisible()
       await expect(working).toHaveCount(0)
@@ -1296,6 +1313,7 @@ test.describe("background shortcut", () => {
   test("running menu animates only executing children and preserves explicit agent color", async ({ page }) => {
     const childID = "ses_menu_motion_child"
     await page.emulateMedia({ reducedMotion: "no-preference" })
+
     const timeline = await setupTimeline(page, {
       agents: [
         Agent.Info.default(Agent.ID.make("build")),
@@ -1320,14 +1338,18 @@ test.describe("background shortcut", () => {
       sessions: [session(), session({ id: childID, parentID: sessionID, title: "Executing child", agent: "explore" })],
       sessionStatus: { [sessionID]: { type: "busy" }, [childID]: { type: "busy" } },
     })
+
     await page.locator("[data-session-title]").getByRole("button", { name: "2 working", exact: true }).click()
     const menu = page.getByRole("menu", { name: "2 working", exact: true })
+
     const executing = menu
       .getByRole("menuitem", { name: /Executing child/ })
       .locator('[data-component="session-progress-indicator-v2"]')
+
     const starting = menu
       .getByRole("menuitem", { name: /Starting child/ })
       .locator('[data-component="session-progress-indicator-v2"]')
+
     await expect(executing.locator("[data-core]")).toHaveCSS("fill", "rgb(18, 52, 86)")
     await expect(executing.locator('[data-wing="1"]')).toHaveCSS("animation-name", "session-agent-wing-chase")
     await expect(starting.locator('[data-wing="1"]')).toHaveCSS("animation-name", "none")
@@ -1350,12 +1372,15 @@ test.describe("background shortcut", () => {
       sessionStatus: { [childID]: { type: "busy" } },
     })
 
-    const header = page.locator("[data-session-title]")
-    const trigger = header.getByRole("button", { name: "1 working", exact: true })
+    const trigger = page.locator("[data-session-title]").getByRole("button", { name: "1 working", exact: true })
 
     await trigger.click()
     await page.getByRole("menuitem", { name: /Only running task/ }).click()
     await expect(page).toHaveURL(new RegExp(`/session/${childID}$`))
+
+    // The initial identity header is replaced when messages arrive. Measure the mounted timeline header.
+    const header = page.locator('[data-slot="session-timeline-scroll"] [data-session-title]')
+
     await expect(header.getByRole("heading")).toHaveText("Only running task")
     await expect(trigger).toHaveCount(0)
 
@@ -1384,7 +1409,12 @@ test.describe("background shortcut", () => {
       animations.forEach((animation) => {
         const duration = animation.effect?.getComputedTiming().activeDuration
 
-        if (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0)
+        if (
+          duration === undefined ||
+          duration instanceof CSSNumericValue ||
+          !Number.isFinite(duration) ||
+          duration <= 0
+        )
           throw new Error("The working indicator must have a finite exit animation")
 
         animation.currentTime = duration / 2
@@ -2063,12 +2093,14 @@ function pauseExitAnimations(locator: Locator) {
     // A delayed frame can dispatch animationstart and animationend together. Pause at the class change instead.
     const observer = new MutationObserver(() => {
       const active = element.getAnimations()
+
       if (!active.some((animation) => animation instanceof CSSAnimation && animation.animationName === "exit")) return
 
       observer.disconnect()
       active.forEach((animation) => animation.pause())
       animations.push(...active)
     })
+
     observer.observe(element, { attributeFilter: ["class"] })
 
     return animations
