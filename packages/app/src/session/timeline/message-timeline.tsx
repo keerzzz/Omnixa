@@ -32,7 +32,12 @@ import { containsDirectory } from "@omnixa/util/path"
 import { isWorkspaceDirectory } from "@/workspaces/paths"
 import { parseCommentNote, readPromptPresentation } from "@/composer/comment-note"
 import { useCommand, type CommandOption } from "@/shell/commands/command"
-import { SessionAncestorTrail, SessionProjectMenu, SessionTitleHeader } from "../session-identity-header"
+import {
+  SessionAncestorTrail,
+  type SessionHeaderState,
+  SessionProjectMenu,
+  SessionTitleHeader,
+} from "../session-identity-header"
 import { SessionCompositionSummary } from "../composition-summary"
 import { SessionHeaderSpacer } from "@/session/header/session-header"
 import { SessionRunningMenu } from "@/session/header/session-running-menu"
@@ -75,7 +80,7 @@ export function BackgroundMoveHint(props: { keybind?: string[]; onMove?: () => v
 
 type MessageTimelineProps = {
   hideHeader?: boolean
-  composition: { open: boolean }
+  header: SessionHeaderState
   active?: boolean
   session: TimelineSessionSource
   view?: MountedSession
@@ -299,6 +304,7 @@ function MessageTimelineView(
 
   createEffect(() => {
     if (props.active !== false) return
+    props.header.setProjectOpen(false)
     setTitle({ draft: "", editing: false, menuOpen: false, pendingRename: false })
   })
 
@@ -587,6 +593,7 @@ function MessageTimelineView(
               <div class="flex items-center gap-1 min-w-0 flex-1">
                 <div class="flex items-center gap-0.5 min-w-0 flex-1 w-full">
                   <SessionProjectMenu
+                    header={props.header}
                     project={headerProject()}
                     directory={sessionDirectory()}
                     workspace={workspaceSession()}
@@ -769,7 +776,7 @@ function MessageTimelineView(
               </Show>
             </div>
             <Show when={props.session.data.info()?.mode === "custom" ? props.session.data.info() : undefined}>
-              {(session) => <SessionCompositionSummary session={session()} disclosure={props.composition} />}
+              {(session) => <SessionCompositionSummary session={session()} disclosure={props.header.composition} />}
             </Show>
           </SessionTitleHeader>
         </Show>

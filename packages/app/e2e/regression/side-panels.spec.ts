@@ -6871,14 +6871,7 @@ test.describe("Prompt proposal panel", () => {
 
     await workspace.editor.fill("Keep legacy draft")
 
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Prompt proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Prompt proposals")
     const panel = page.locator('[data-component="prompt-proposals-panel"]')
     await expect(panel.getByRole("button", { name: "Legacy location", exact: true })).toHaveAttribute(
       "aria-pressed",
@@ -8265,14 +8258,7 @@ test.describe("Agent proposal panel", () => {
       },
     })
 
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Agent proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Agent proposals")
     const panel = page.locator('[data-component="agent-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save agent", exact: true }).press("Enter")
@@ -8478,14 +8464,7 @@ test.describe("MCP proposal panel", () => {
       pageMessages: pageMessagesFrom({ [sessionID]: McpAssets.history("replace") }),
       seed: { theme: { id: "oc-2", scheme: "dark" } },
     })
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "MCP proposals", exact: true })
-      .click()
+    await openSidePanel(page, "MCP proposals")
     const panel = page.locator('[data-component="mcp-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save MCP file", exact: true }).press("Enter")
@@ -8619,14 +8598,7 @@ test.describe("Plugin proposal panel", () => {
       pageMessages: pageMessagesFrom({ [sessionID]: PluginAssets.history("replace") }),
       seed: { theme: { id: "oc-2", scheme: "dark" } },
     })
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Plugin proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Plugin proposals")
     const panel = page.locator('[data-component="plugin-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save declaration", exact: true }).press("Enter")
@@ -8834,14 +8806,7 @@ test.describe("Workflow proposal panel", () => {
       },
     })
 
-    await page
-      .locator('[data-slot="session-mobile-view-tabs"]')
-      .getByRole("tab", { name: "More...", exact: true })
-      .click()
-    await page
-      .locator('[data-slot="session-mobile-view-options"]')
-      .getByRole("button", { name: "Workflow proposals", exact: true })
-      .click()
+    await openSidePanel(page, "Workflow proposals")
     const panel = page.locator('[data-component="workflow-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).press("Enter")
     await panel.getByRole("button", { name: "Save declaration", exact: true }).press("Enter")

@@ -33,7 +33,7 @@ import { SessionContentContext, useSessionContent } from "./content-context"
 import { SessionRunningMenu } from "./header/session-running-menu"
 import { useSessionModel, type SessionModel } from "./model"
 import { sessionTreeIDs } from "./requests/session-request-tree"
-import { SessionIdentityHeader } from "./session-identity-header"
+import { createSessionHeaderState, SessionIdentityHeader } from "./session-identity-header"
 import { createSessionResolution } from "./session-resolution"
 import { createTimelineCache } from "./timeline/cache"
 import { createSessionTimelineInteraction } from "./timeline/interaction"
@@ -109,8 +109,8 @@ export function createSessionContent(input: {
     visible: input.visible,
   })
 
-  // The identity header is replaced when history arrives. Keep the disclosure with this session.
-  const composition = createMemo(on(input.session.identity.sessionKey, () => ({ open: false })))
+  // History replaces the identity header. Keep its open controls with the current session.
+  const header = createMemo(on(input.session.identity.sessionKey, createSessionHeaderState))
 
   const timelineView = createTimelineCache(
     input.session,
@@ -127,13 +127,13 @@ export function createSessionContent(input: {
         : undefined
 
       const target = untrack(() => input.target?.() ?? own?.())
-      const disclosure = untrack(composition)
+      const controls = untrack(header)
 
       return (
         <MessageTimeline
           active={active()}
           hideHeader={input.hideHeader()}
-          composition={disclosure}
+          header={controls}
           session={source}
           view={own?.()}
           source={input.source?.() ?? own?.()}
@@ -194,7 +194,7 @@ export function createSessionContent(input: {
           <SessionIdentityHeader
             sessionID={input.session.identity.params.id ?? ""}
             session={input.session.data.info()}
-            composition={composition()}
+            header={header()}
           >
             <SessionRunningMenu
               sessionID={input.session.identity.params.id}

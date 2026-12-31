@@ -1125,9 +1125,12 @@ for (const state of [
     await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
 
     for (const loaded of state.recovery ? [false, true] : [true]) {
-      if (state.recovery && loaded) {
+      if (loaded) {
+        if (state.recovery) await trigger.focus()
         messages.resolve()
         await expect(header.getByRole("button", { name: "More options", exact: true })).toBeVisible()
+
+        if (state.recovery) await expect(trigger).toBeFocused()
       }
 
       await expect(trigger.locator("use")).toHaveAttribute("href", `#omnixa-v2-icon-${state.icon}`)
@@ -1198,7 +1201,10 @@ for (const state of [
 }
 
 test("the project menu path arrow has a glyph when the page has an older icon sprite", async ({ page }) => {
-  await mockStressTimeline(page)
+  const history = Promise.withResolvers<void>()
+  await mockStressTimeline(page, {
+    beforeMessagesResponse: (input) => (input.sessionID === fixture.targetID ? history.promise : Promise.resolve()),
+  })
   await seed(page, { projects: { local: [{ worktree: fixture.directory, expanded: true }] }, tabs: [fixture.targetID] })
   // A page cached before the arrow icon shipped carries a sprite without it.
   await page.route(
@@ -1214,13 +1220,23 @@ test("the project menu path arrow has a glyph when the page has an older icon sp
       })
     },
   )
-  await page.goto(sessionHref(fixture.targetID))
   const header = page.getByRole("heading", { name: fixture.expected.targetTitle, exact: true }).locator("..")
-  await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
-  await header.getByRole("button", { name: fixture.project.name, exact: true }).click()
+  const trigger = header.getByRole("button", { name: fixture.project.name, exact: true })
+  const menu = page.getByRole("menu", { name: fixture.project.name, exact: true })
 
-  const arrow = page
-    .getByRole("menu")
+  try {
+    await page.goto(sessionHref(fixture.targetID))
+    await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
+    await trigger.click()
+    await expect(menu).toBeVisible()
+  } finally {
+    history.resolve()
+  }
+
+  // The project menu opened on the identity header must survive the switch to the loaded timeline.
+  await expect(header.getByRole("button", { name: "More options", exact: true })).toBeVisible()
+
+  const arrow = menu
     .getByRole("menuitem", { name: fixture.directory, exact: true })
     .locator('[data-slot="session-project-open-icon"]')
 
@@ -1229,6 +1245,9 @@ test("the project menu path arrow has a glyph when the page has an older icon sp
     .poll(() => arrow.locator("svg").evaluate((element: SVGSVGElement) => element.getBBox().width))
     .toBeGreaterThan(0)
   await expect(page.locator("#omnixa-v2-icon-sprite")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(menu).toBeHidden()
+  await expect(trigger).toBeFocused()
 })
 
 test("B06 exposes explicit builtin roots on Custom and requires a selected project before preview", async ({
