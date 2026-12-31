@@ -299,7 +299,7 @@ function Open(props: { initial?: string }) {
   return <Button onClick={open}>Open SSH connection</Button>
 }
 
-export default { title: "App/Dialogs/SSH", id: "app-dialog-ssh" }
+export default { title: "App/Dialogs/SSH", id: "app-dialog-ssh", parameters: { extensionHost: true } }
 
 export const AuthenticationRequired = { render: () => <Fixture initial="required" /> }
 

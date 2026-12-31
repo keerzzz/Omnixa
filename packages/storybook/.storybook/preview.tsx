@@ -11,8 +11,9 @@ import { DialogProvider } from "@omnixa/ui/context/dialog"
 import { MarkedProvider } from "@omnixa/ui/context/marked"
 import { ThemeProvider, useTheme, type ColorScheme } from "@omnixa/ui/theme"
 import { Font } from "@omnixa/ui/font"
-import { LanguageProvider, UiI18nBridge, useLanguage } from "@/runtime/i18n/language"
+import { LanguageProvider, normalizeLocale, UiI18nBridge, useLanguage } from "@/runtime/i18n/language"
 import { ExtensionStory } from "./extension"
+import { loadExtensionStory } from "./extension-assets"
 
 function resolveScheme(value: unknown): ColorScheme {
   if (value === "light" || value === "dark" || value === "system") return value
@@ -66,11 +67,12 @@ const frame = createJSXDecorator((Story, context) => {
   const pick = override === "light" || override === "dark" ? override : selected
   const scheme = resolveScheme(pick)
   const fullscreen = context.parameters?.layout === "fullscreen"
+  const locale = context.globals?.locale
   return (
     <MetaProvider>
       <Font />
       <ThemeProvider>
-        <LanguageProvider locale={typeof context.globals?.locale === "string" ? context.globals.locale : "en"}>
+        <LanguageProvider locale={typeof locale === "string" ? normalizeLocale(locale) : "en"}>
           <UiI18nBridge>
             <Scheme value={scheme} />
             <Direction value={context.globals?.direction} />
@@ -85,7 +87,7 @@ const frame = createJSXDecorator((Story, context) => {
                     color: "var(--text-base)",
                   }}
                 >
-                  <ExtensionStory file={context.parameters?.fileName}>
+                  <ExtensionStory extension={context.loaded.omnixaExtension}>
                     <Story />
                   </ExtensionStory>
                 </div>
@@ -100,6 +102,14 @@ const frame = createJSXDecorator((Story, context) => {
 
 export default definePreview({
   addons: [addonDocs(), addonA11y()],
+  loaders: [
+    async (context) => {
+      // Stories with a real extension host already provide the context and own the contributed styles.
+      if (context.parameters.extensionHost) return {}
+
+      return { omnixaExtension: await loadExtensionStory(context.parameters.fileName) }
+    },
+  ],
   decorators: [frame],
   globalTypes: {
     theme: {

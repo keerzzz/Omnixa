@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import type { Locator } from "@playwright/test"
+import type { Locator, Request, Response } from "@playwright/test"
 
 export { expect }
 
@@ -34,10 +34,37 @@ export const story = test.extend<{
             .join(";"),
         )
       }
-      await page.goto(`/iframe.html?${query}`)
-      const root = page.locator("#storybook-root")
-      await expect(root).toBeVisible({ timeout: 30_000 })
-      return root
+      const failures = new Set<string>()
+
+      const failed = (request: Request) => {
+        if (request.resourceType() !== "script") return
+        failures.add(`${new URL(request.url()).pathname} ${request.failure()?.errorText ?? "failed"}`)
+      }
+
+      const received = (response: Response) => {
+        if (response.status() < 400 || response.request().resourceType() !== "script") return
+        failures.add(`${new URL(response.url()).pathname} HTTP ${response.status()}`)
+      }
+
+      page.on("requestfailed", failed)
+      page.on("response", received)
+      try {
+        await page.goto(`/iframe.html?${query}`)
+        // Vite also puts the preview module's load error inside #storybook-root.
+        const root = page.locator("body.sb-show-main #storybook-root")
+        const error = page.locator("body:not(.sb-show-main) #storybook-root > p").filter({
+          hasText: "Failed to load the Storybook preview file",
+        })
+
+        await expect(root.or(error)).toBeVisible({ timeout: 30_000 })
+
+        if (await error.isVisible()) throw new Error([`Storybook preview failed for ${id}`, ...failures].join("\n"))
+
+        return root
+      } finally {
+        page.off("requestfailed", failed)
+        page.off("response", received)
+      }
     })
   },
 })
