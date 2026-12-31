@@ -1,9 +1,10 @@
+import { useDialogContext } from "@kobalte/core/dialog"
 import { Button } from "@omnixa/ui/button"
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "@omnixa/ui/dialog"
 import { Divider } from "@omnixa/ui/divider"
 import { Icon } from "@omnixa/ui/icon"
 import { TextInput } from "@omnixa/ui/text-input"
-import { useDialog } from "@omnixa/ui/context/dialog"
+import { useDialog, useDialogLayer } from "@omnixa/ui/context/dialog"
 import { useMutation } from "@tanstack/solid-query"
 import {
   type Component,
@@ -45,6 +46,8 @@ export const DialogServer: Component<{
   onSave?: (server: ServerConnection.Http) => void
 }> = (props) => {
   const dialog = useDialog()
+  const layer = useDialogLayer()
+  const close = () => dialog.close(layer?.id)
   const language = useLanguage()
   const platform = usePlatform()
   const camera = createCameraAvailability()
@@ -52,7 +55,7 @@ export const DialogServer: Component<{
   const form = createFormController({
     // Close first: onSave may open the next dialog, such as the folder picker an interrupted action continues with.
     onSelect: (server) => {
-      dialog.close()
+      close()
       props.onSave?.(server)
     },
   })
@@ -74,7 +77,7 @@ export const DialogServer: Component<{
     if (!opened()) return
 
     if (form.state.open()) return
-    dialog.close()
+    close()
   })
 
   const keyDown = (event: KeyboardEvent) => {
@@ -244,7 +247,7 @@ export const DialogServer: Component<{
       </DialogBody>
       <Show when={!form.state.scanning()}>
         <DialogFooter>
-          <Button variant="neutral" disabled={form.state.busy()} onClick={() => dialog.close()}>
+          <Button variant="neutral" disabled={form.state.busy()} onClick={close}>
             {language.t("common.cancel")}
           </Button>
           <Button variant="contrast" disabled={form.state.busy()} onClick={form.submit}>
@@ -257,6 +260,7 @@ export const DialogServer: Component<{
 }
 
 function createFormController(options: { onSelect?: (server: ServerConnection.Http) => void } = {}) {
+  const dialog = useDialogContext()
   const platform = usePlatform()
   const server = useServers()
   const tabs = useTabs()
@@ -364,11 +368,15 @@ function createFormController(options: { onSelect?: (server: ServerConnection.Ht
     return { url, password: store.values.password || undefined }
   }
 
+  const open = () => store.mode !== "list"
+  // Dismissal closes the layer before cleanup. Replacement resets the form without closing the layer.
+  const current = () => open() && dialog.isOpen()
+
   const request = useMutation(() => ({
     mutationFn: async () => {
       const http = await target()
 
-      if (!http) return
+      if (!http || !current()) return
       const normalized = http.url
       const original = store.mode === "edit" ? editing() : undefined
 
@@ -399,7 +407,10 @@ function createFormController(options: { onSelect?: (server: ServerConnection.Ht
         },
       }
 
-      const result = await checkServerHealth(connection.http)
+      // The server may have changed which credentials it accepts since the preview.
+      const result = await checkServerHealth(connection.http, { fresh: true })
+
+      if (!current()) return
 
       if (!result.healthy) {
         setStore(
@@ -473,7 +484,7 @@ function createFormController(options: { onSelect?: (server: ServerConnection.Ht
   }
 
   const submit = () => {
-    if (store.mode === "list" || request.isPending) return
+    if (!current() || request.isPending) return
     setStore("error", "")
     request.mutate()
   }
@@ -494,7 +505,7 @@ function createFormController(options: { onSelect?: (server: ServerConnection.Ht
   return {
     state: {
       mode: () => store.mode,
-      open: () => store.mode !== "list",
+      open,
       adding: () => store.mode === "add",
       busy: () => request.isPending,
       method: () => store.method,
