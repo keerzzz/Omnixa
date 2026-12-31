@@ -143,9 +143,9 @@ export function useCheckServerHealth() {
   const platform = usePlatform()
   const fetcher = platform.fetch ?? globalThis.fetch
 
-  return (http: ServerConnection.HttpBase) => {
+  return (http: ServerConnection.HttpBase, options?: { fresh?: boolean }) => {
     const key = cacheKey(http)
-    const hit = healthCache.get(key)
+    const hit = options?.fresh ? undefined : healthCache.get(key)
     const now = Date.now()
 
     if (hit && hit.fetch === fetcher && (!hit.done || now - hit.at < cacheMs)) return hit.promise
