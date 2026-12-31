@@ -39,6 +39,7 @@ story("renders small completed Markdown immediately without skipping sanitizatio
 
 story("resolves code languages through the real worker", async ({ page }) => {
   const source = 'const value = "hello"'
+
   const cases = [
     { language: "typescript", resolved: "typescript", syntax: true },
     { language: "ts", resolved: "ts", syntax: true },
@@ -46,18 +47,22 @@ story("resolves code languages through the real worker", async ({ page }) => {
     { language: "constructor", resolved: "text", syntax: false },
     { language: "__proto__", resolved: "text", syntax: false },
   ]
+
   const result = await page.evaluate(
     async (input) => {
       const { disposeStreamingCode, highlightStreamingCode, parseMarkdown } = await import(input.fixture)
       const results = []
+
       for (const testcase of input.cases) {
         const key = `markdown-language:${testcase.language}`
         const live = await highlightStreamingCode(key, input.source, testcase.language)
         const complete = await highlightStreamingCode(key, input.source, testcase.language, true)
+
         const html = await parseMarkdown(
           ["```" + testcase.language, input.source, "```"].join("\n"),
           new AbortController().signal,
         )
+
         disposeStreamingCode(key)
         const code = new DOMParser().parseFromString(html, "text/html").querySelector("code")
         results.push({
@@ -76,10 +81,12 @@ story("resolves code languages through the real worker", async ({ page }) => {
           },
         })
       }
+
       return results
     },
     { fixture, cases, source },
   )
+
   expect(result).toEqual(
     cases.map((testcase) => ({
       language: testcase.language,
@@ -530,6 +537,124 @@ story("renders cached Mermaid blocks and falls back to code for invalid diagrams
   await expect(markdown.locator("pre code")).toBeVisible()
   await expect(markdown.locator("pre code")).toHaveText("not a diagram")
   await expect(markdown.getByRole("button", { name: "Copy", exact: true })).toBeVisible()
+})
+
+story("renders short live Markdown immediately and retains the active paragraph as text arrives", async ({ page }) => {
+  const initial = await page.evaluate(async (fixture) => {
+    const { mountMarkdown } = await import(fixture)
+    await mountMarkdown({ text: "Earlier words.\n\n![Chart](./chart.png)\n\nThe **answer", streaming: true })
+    const markdown = document.querySelector('[data-testid="markdown-fixture"] [data-component="markdown"]')!
+    const active = markdown.querySelector('[data-markdown-mode="live"] p')
+    active?.setAttribute("data-retained", "true")
+
+    return {
+      ready: markdown.hasAttribute("data-markdown-ready"),
+      blocks: Array.from(markdown.children, (node) => node.getAttribute("data-markdown-mode")),
+      earlier: markdown.querySelector("p")?.textContent,
+      local: markdown.querySelector("img")?.getAttribute("data-local-image"),
+      source: markdown.querySelector("img")?.getAttribute("src"),
+      answer: active?.querySelector("strong")?.textContent,
+    }
+  }, fixture)
+
+  expect(initial).toEqual({
+    ready: true,
+    blocks: ["full", "full", "live"],
+    earlier: "Earlier words.",
+    local: "./chart.png",
+    source: null,
+    answer: "answer",
+  })
+  const harness = page.getByTestId("markdown-fixture")
+  await harness.getByLabel("Markdown text").fill("Earlier words.\n\n![Chart](./chart.png)\n\nThe **answer** is ready.")
+  await expect(harness.locator('p[data-retained="true"]')).toHaveText("The answer is ready.")
+  await expect(harness.getByRole("button", { name: "Chart", exact: true })).toHaveCount(1)
+})
+
+story("renders a longer stream of short paragraphs immediately and keeps its reading anchor", async ({ page }) => {
+  const text = "Reading earlier output.\n\n".repeat(60)
+
+  const result = await page.evaluate(
+    async ({ fixture, text }) => {
+      const { mountMarkdown } = await import(fixture)
+      await mountMarkdown({ text, streaming: true })
+      const markdown = document.querySelector('[data-testid="markdown-fixture"] [data-component="markdown"]')!
+      const paragraphs = markdown.querySelectorAll("p")
+      paragraphs[0]?.setAttribute("data-retained", "true")
+
+      return {
+        ready: markdown.hasAttribute("data-markdown-ready"),
+        count: paragraphs.length,
+        last: markdown.querySelector('[data-markdown-mode="live"] p')?.textContent,
+      }
+    },
+    { fixture, text },
+  )
+
+  expect(result).toEqual({ ready: true, count: 60, last: "Reading earlier output." })
+  const harness = page.getByTestId("markdown-fixture")
+  await harness.getByLabel("Markdown text").fill(text + "More output.")
+  await expect(harness.locator('[data-markdown-mode="live"] p')).toHaveText("More output.")
+  await expect(harness.locator('p[data-retained="true"]')).toHaveText("Reading earlier output.")
+})
+
+story("shows short updates before the first worker response", async ({ page }) => {
+  const preview = await page.evaluate(async (fixture) => {
+    const { mountMarkdown } = await import(fixture)
+    await mountMarkdown({ text: "Latest output.", streaming: true })
+    const host = document.querySelector('[data-testid="markdown-fixture"]')!
+    const input = host.querySelector("textarea")!
+    const markdown = host.querySelector('[data-component="markdown"]')!
+
+    // Dispatch both updates in one task so the worker cannot reply between them.
+    return ["New stream.", "Latest stream end."].map((line) => {
+      input.value += "\n\n" + line
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+
+      return {
+        ready: markdown.hasAttribute("data-markdown-ready"),
+        lines: Array.from(markdown.querySelectorAll("p"), (node) => node.textContent),
+      }
+    })
+  }, fixture)
+
+  expect(preview).toEqual([
+    { ready: true, lines: ["Latest output.", "New stream."] },
+    { ready: true, lines: ["Latest output.", "New stream.", "Latest stream end."] },
+  ])
+
+  const harness = page.getByTestId("markdown-fixture")
+  await harness.getByLabel("Streaming").uncheck()
+  await expect(harness.locator('[data-markdown-mode="live"]')).toHaveCount(0)
+  await expect(harness.locator("p")).toHaveText(["Latest output.", "New stream.", "Latest stream end."])
+})
+
+story("shows a short final replacement when the stream ends before the first worker response", async ({ page }) => {
+  const result = await page.evaluate(async (fixture) => {
+    const { mountMarkdown } = await import(fixture)
+    await mountMarkdown({ text: "Partial", streaming: true })
+    const host = document.querySelector('[data-testid="markdown-fixture"]')!
+    const markdown = host.querySelector('[data-component="markdown"]')!
+    const input = host.querySelector("textarea")!
+
+    // The last text and completion can reach the view together, with no intervening live render.
+    host.querySelector<HTMLInputElement>('[aria-label="Streaming"]')!.click()
+    input.value = "Final after **early idle**"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+
+    return {
+      ready: markdown.hasAttribute("data-markdown-ready"),
+      text: markdown.querySelector("p")?.textContent,
+      strong: markdown.querySelector("strong")?.textContent,
+    }
+  }, fixture)
+
+  expect(result).toEqual({ ready: true, text: "Final after early idle", strong: "early idle" })
+
+  const markdown = page.getByTestId("markdown-fixture").locator('[data-component="markdown"]')
+
+  await expect(markdown.locator('[data-markdown-mode="live"]')).toHaveCount(0)
+  await expect(markdown.locator("p")).toHaveText("Final after early idle")
 })
 
 story("renders the trailing chunk while the stream is paused", async ({ page }) => {
