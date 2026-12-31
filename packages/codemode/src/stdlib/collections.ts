@@ -421,7 +421,7 @@ export const weakMapGlobal = <R>(ctx: Interpreter<R>) => {
       const target = new WeakMapObj(prototypeFrom(newTarget, proto))
       if (args[0] === undefined || args[0] === null) return Effect.succeed(target)
       return Effect.gen(function* () {
-        const cursor = yield* ctx.iterate(args[0]!)
+        const cursor = yield* ctx.iterate(args[0])
         if (cursor === undefined) {
           throw typeError(
             `new WeakMap(...) expects an iterable of [key, value] pairs, received ${describeValue(args[0])}.`,
@@ -503,7 +503,7 @@ export const weakSetGlobal = <R>(ctx: Interpreter<R>) => {
       const target = new WeakSetObj(prototypeFrom(newTarget, proto))
       if (args[0] === undefined || args[0] === null) return Effect.succeed(target)
       return Effect.gen(function* () {
-        const cursor = yield* ctx.iterate(args[0]!)
+        const cursor = yield* ctx.iterate(args[0])
         if (cursor === undefined) {
           throw typeError(`new WeakSet(...) expects a synchronous iterable, received ${describeValue(args[0])}.`)
         }

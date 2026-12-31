@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer, Option } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { CodeMode, OpenAPI, Tool } from "../src/index.js"
+import { CodeMode, OpenAPI, Tool, ToolError } from "../src/index.js"
 import { inputTypeScript, outputTypeScript } from "../src/tool-schema.js"
 
 const baseUrl = "http://localhost:4096"
@@ -199,24 +199,24 @@ describe("OpenAPI.fromSpec", () => {
     expect(resolutions).toEqual(["BearerAuth", "ApiKey", "BearerAuth"])
     expect(client.requests).toHaveLength(4)
 
-    const getUrl = new URL(client.requests[0]!.url)
+    const getUrl = new URL(client.requests[0].url)
     expect(getUrl.pathname).toBe("/users/user-1")
     expect(getUrl.searchParams.get("include")).toBe("profile,permissions")
     expect(getUrl.searchParams.get("verbose")).toBe("true")
-    expect(client.requests[0]!.headers["x-trace-id"]).toBe("trace-1")
-    expect(client.requests[0]!.headers.authorization).toBe("Bearer bearer-secret")
+    expect(client.requests[0].headers["x-trace-id"]).toBe("trace-1")
+    expect(client.requests[0].headers.authorization).toBe("Bearer bearer-secret")
 
-    const createUrl = new URL(client.requests[1]!.url)
+    const createUrl = new URL(client.requests[1].url)
     expect(createUrl.searchParams.get("api_key")).toBe("api-secret")
-    expect(client.requests[1]!.body).toEqual({ name: "Grace", email: "grace@example.test", role: "admin" })
+    expect(client.requests[1].body).toEqual({ name: "Grace", email: "grace@example.test", role: "admin" })
 
-    const searchUrl = new URL(client.requests[2]!.url)
+    const searchUrl = new URL(client.requests[2].url)
     expect(searchUrl.searchParams.get("filter[query]")).toBe("effect")
     expect(searchUrl.searchParams.get("filter[page]")).toBe("2")
     expect(searchUrl.searchParams.getAll("tags")).toEqual(["typescript", "runtime"])
-    expect(client.requests[2]!.headers.authorization).toBeUndefined()
-    expect(new URL(client.requests[3]!.url).pathname).toBe("/users/user-1")
-    expect(client.requests[3]!.headers.authorization).toBe("Bearer bearer-secret")
+    expect(client.requests[2].headers.authorization).toBeUndefined()
+    expect(new URL(client.requests[3].url).pathname).toBe("/users/user-1")
+    expect(client.requests[3].headers.authorization).toBe("Bearer bearer-secret")
   })
 
   test("generates supported operations and reports unsupported transports", async () => {
@@ -1033,17 +1033,23 @@ describe("OpenAPI.fromSpec", () => {
         .pipe(Effect.provide(client.layer)),
     )
 
-    const url = new URL(client.requests[0]!.url)
+    const url = new URL(client.requests[0].url)
     expect(url.pathname).toBe("/items/a%21,b%2A")
     expect(url.searchParams.get("tags")).toBe("x,y")
     expect(url.searchParams.get("state")).toBe("open")
     expect(url.searchParams.get("page")).toBe("2")
     expect(url.searchParams.get("nullable")).toBe("null")
     expect(url.searchParams.get("constructor")).toBe("safe")
-    expect(client.requests[0]!.headers.meta).toBe("a=b,c=d")
+    expect(client.requests[0].headers.meta).toBe("a=b,c=d")
     await expect(
       Effect.runPromise(tool.execute({ keys: [undefined] }).pipe(Effect.provide(client.layer))),
     ).rejects.toThrow("unsupported nested value")
+    await expect(
+      Effect.runPromise(
+        tool.execute({ keys: [String.fromCharCode(0xd800)], nullable: null }).pipe(Effect.provide(client.layer)),
+      ),
+    ).rejects.toBeInstanceOf(ToolError)
+    expect(client.requests).toHaveLength(1)
   })
 
   test("preserves ordered exploded and deep-object query parameters", async () => {
@@ -1084,6 +1090,9 @@ describe("OpenAPI.fromSpec", () => {
     ).rejects.toThrow("Query parameter 'filter' contains an unsupported nested value.")
     await expect(
       Effect.runPromise(tool.execute({ location: { directory: [] } }).pipe(Effect.provide(client.layer))),
+    ).rejects.toThrow("Deep-object parameter 'location' contains an unsupported nested value.")
+    await expect(
+      Effect.runPromise(tool.execute({ location: { directory: Symbol("dir") } }).pipe(Effect.provide(client.layer))),
     ).rejects.toThrow("Deep-object parameter 'location' contains an unsupported nested value.")
     expect(client.requests).toHaveLength(1)
   })
@@ -1168,7 +1177,7 @@ describe("OpenAPI.fromSpec", () => {
     await Effect.runPromise(tool.execute({}).pipe(Effect.provide(client.layer)))
 
     expect(inputTypeScript(tool)).toBe("{}")
-    expect(client.requests[0]!.headers.authorization).toBe("Bearer secret")
+    expect(client.requests[0].headers.authorization).toBe("Bearer secret")
     expect(contexts).toEqual([
       {
         name: "bearer",
@@ -1203,7 +1212,7 @@ describe("OpenAPI.fromSpec", () => {
     if (!Tool.isTool(prototype)) throw new Error("prototype auth tool was not generated")
 
     await Effect.runPromise(prototype.execute({}).pipe(Effect.provide(client.layer)))
-    expect(new URL(client.requests[0]!.url).searchParams.get("__proto__")).toBe("secret")
+    expect(new URL(client.requests[0].url).searchParams.get("__proto__")).toBe("secret")
 
     const duplicate = toolAt(
       authenticated([{ first: [], second: [] }], {
@@ -1328,6 +1337,9 @@ describe("OpenAPI.fromSpec", () => {
     await expect(
       Effect.runPromise(tool.execute({ filter: { value: undefined } }).pipe(Effect.provide(client.layer))),
     ).rejects.toThrow("unsupported nested value")
+    await expect(
+      Effect.runPromise(tool.execute({ filter: { value: () => 1 } }).pipe(Effect.provide(client.layer))),
+    ).rejects.toThrow("Query parameter 'filter' contains an unsupported nested value.")
     expect(resolutions).toEqual([])
     expect(client.requests).toEqual([])
   })
@@ -1352,7 +1364,7 @@ describe("OpenAPI.fromSpec", () => {
     if (!Tool.isTool(tool)) throw new Error("test was not generated")
 
     await Effect.runPromise(tool.execute({ body: { name: "updated" } }).pipe(Effect.provide(client.layer)))
-    expect(client.requests[0]!.headers["content-type"]).toBe("application/merge-patch+json")
+    expect(client.requests[0].headers["content-type"]).toBe("application/merge-patch+json")
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
     await expect(Effect.runPromise(tool.execute({ body: cyclic }).pipe(Effect.provide(client.layer)))).rejects.toThrow(
@@ -1481,12 +1493,12 @@ describe("OpenAPI.fromSpec", () => {
 
     expect(result).toMatchObject({ ok: true })
     expect(requests).toHaveLength(2)
-    expect(new URL(requests[0]!.url).pathname).toBe("/things/path")
-    expect(new URL(requests[0]!.url).searchParams.get("id")).toBe("query")
-    expect(new URL(requests[0]!.url).searchParams.get("path_id")).toBe("literal")
-    expect(requests[0]!.headers.id).toBe("header")
-    expect(requests[0]!.body).toStrictEqual({ id: "body" })
-    expect(requests[1]!.body).toBe("hello")
+    expect(new URL(requests[0].url).pathname).toBe("/things/path")
+    expect(new URL(requests[0].url).searchParams.get("id")).toBe("query")
+    expect(new URL(requests[0].url).searchParams.get("path_id")).toBe("literal")
+    expect(requests[0].headers.id).toBe("header")
+    expect(requests[0].body).toStrictEqual({ id: "body" })
+    expect(requests[1].body).toBe("hello")
   })
 
   test("keeps bodies nested when flattening would lose schema semantics", () => {
@@ -1498,37 +1510,39 @@ describe("OpenAPI.fromSpec", () => {
       openapi: "3.1.0",
       info: { title: "bodies", version: "1.0.0" },
       paths: Object.fromEntries(
-        [
+        (
           [
-            "optional",
-            body(
-              {
+            [
+              "optional",
+              body(
+                {
+                  type: "object",
+                  properties: { name: { type: "string" } },
+                  required: ["name"],
+                  additionalProperties: false,
+                },
+                false,
+              ),
+            ],
+            ["dictionary", body({ type: "object", additionalProperties: { type: "string" } })],
+            [
+              "composed",
+              body({
                 type: "object",
-                properties: { name: { type: "string" } },
-                required: ["name"],
+                allOf: [{ type: "object", properties: { name: { type: "string" } }, required: ["name"] }],
                 additionalProperties: false,
-              },
-              false,
-            ),
-          ],
-          ["dictionary", body({ type: "object", additionalProperties: { type: "string" } })],
-          [
-            "composed",
-            body({
-              type: "object",
-              allOf: [{ type: "object", properties: { name: { type: "string" } }, required: ["name"] }],
-              additionalProperties: false,
-            }),
-          ],
-          [
-            "nullable",
-            body({
-              type: ["object", "null"],
-              properties: { name: { type: "string" } },
-              additionalProperties: false,
-            }),
-          ],
-        ].map(([name, requestBody]) => [
+              }),
+            ],
+            [
+              "nullable",
+              body({
+                type: ["object", "null"],
+                properties: { name: { type: "string" } },
+                additionalProperties: false,
+              }),
+            ],
+          ] as const
+        ).map(([name, requestBody]) => [
           `/body/${name}`,
           {
             post: {

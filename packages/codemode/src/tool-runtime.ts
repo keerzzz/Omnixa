@@ -434,7 +434,8 @@ export const make = <R>(
               const text = JSON.stringify(decodeToolOutput(tool, raw))
               return text === undefined ? undefined : JSON.parse(text)
             },
-            catch: (cause) => new ToolRuntimeError("InvalidToolOutput", `Invalid output from tool '${name}': ${cause}`),
+            catch: (cause) =>
+              new ToolRuntimeError("InvalidToolOutput", `Invalid output from tool '${name}': ${String(cause)}`),
           })
         }),
       )

@@ -93,12 +93,11 @@ export class Pending<R> {
 
   // Re-check because a straggler can create promises before its interruption lands.
   interrupt(): Effect.Effect<Array<Diagnostic>> {
-    const self = this
-    return Effect.gen(function* () {
-      while (self.active.size > 0) {
-        yield* Fiber.interruptAll([...self.active].map((promise) => promise.fiber))
+    return Effect.gen({ self: this }, function* () {
+      while (this.active.size > 0) {
+        yield* Fiber.interruptAll([...this.active].map((promise) => promise.fiber))
       }
-      return self.diagnostics()
+      return this.diagnostics()
     })
   }
 }

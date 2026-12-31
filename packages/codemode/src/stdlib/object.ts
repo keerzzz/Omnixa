@@ -41,7 +41,8 @@ export const enumerableSource = <R>(ctx: Interpreter<R>, label: string, value: V
       node,
     )
   }
-  if (typeof value === "string") return new Arr(ctx.builtins.Array, [...value])
+  // Indexed properties use UTF-16 code units. String iteration yields code points instead.
+  if (typeof value === "string") return new Arr(ctx.builtins.Array, value.split(""))
   if (value instanceof Obj) return value
   return new Obj(ctx.builtins.Object)
 }

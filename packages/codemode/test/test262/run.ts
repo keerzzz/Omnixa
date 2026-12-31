@@ -9,7 +9,17 @@ import type { Interpreter } from "../../src/interpreter/interpreter.js"
 import { Throw } from "../../src/interpreter/model.js"
 import { createErrorValue } from "../../src/interpreter/intrinsics.js"
 import { constructor, fn, methods } from "../../src/interpreter/native.js"
-import { Callable, define, get, hidden, Arr, Fn, Obj, type Value } from "../../src/interpreter/objects.js"
+import {
+  Callable,
+  coerceToString,
+  define,
+  get,
+  hidden,
+  Arr,
+  Fn,
+  Obj,
+  type Value,
+} from "../../src/interpreter/objects.js"
 import { ToolRuntime } from "../../src/tool-runtime.js"
 
 export const root = import.meta.dir
@@ -36,7 +46,7 @@ export const run = async (file: string): Promise<Outcome> => {
   const source = await Bun.file(path.join(root, file)).text()
   const start = source.indexOf("/*---")
   const meta = Bun.YAML.parse(source.slice(start + 5, source.indexOf("---*/", start))) as Frontmatter
-  let done: { error: unknown } | undefined
+  let done: { error: Value } | undefined
   // Sloppy-only tests are never vendored, so every file runs as the strict half of test262's two-mode run.
   // A host drains the job queue after an async test's script ends; the program end interrupts un-awaited
   // work instead, so drain explicitly.
@@ -68,11 +78,11 @@ const harness = <R>(ctx: Interpreter<R>, onDone: (error: Value) => void): Readon
   const builtins = ctx.builtins
   const test262Prototype = new Obj(builtins.Object)
   define(test262Prototype, "name", "Test262Error", hidden)
-  const test262 = (args: Array<unknown>) =>
-    createErrorValue(test262Prototype, args[0] === undefined ? "" : String(args[0]))
+  const test262 = (args: Array<Value>) =>
+    createErrorValue(test262Prototype, args[0] === undefined ? "" : coerceToString(args[0]))
   const fail = (message: string) => Effect.fail(new Throw(test262([message])))
-  const prefix = (message: unknown) => (message === undefined ? "" : `${String(message)} `)
-  const compare = (a: unknown, b: unknown) =>
+  const prefix = (message: Value) => (message === undefined ? "" : `${coerceToString(message)} `)
+  const compare = (a: Value, b: Value) =>
     a instanceof Arr &&
     b instanceof Arr &&
     a.items.length === b.items.length &&
@@ -82,13 +92,13 @@ const harness = <R>(ctx: Interpreter<R>, onDone: (error: Value) => void): Readon
     call: (_, args) => Effect.succeed(test262(args)),
     construct: (args) => Effect.succeed(test262(args)),
   })
-  methods(builtins, test262Error, [["thrower", 1, (_, args) => fail(String(args[0]))]])
+  methods(builtins, test262Error, [["thrower", 1, (_, args) => fail(coerceToString(args[0]))]])
   const compareArray = fn<R>(builtins, "compareArray", 2, (_, args) => compare(args[0], args[1]))
   methods(builtins, compareArray, [["format", 1, (_, args) => show(args[0])]])
   const assert = fn<R>(builtins, "assert", 2, (_, args) =>
     args[0] === true
       ? Effect.undefined
-      : fail(args[1] === undefined ? `Expected true but got ${show(args[0])}` : String(args[1])),
+      : fail(args[1] === undefined ? `Expected true but got ${show(args[0])}` : coerceToString(args[1])),
   )
   methods(builtins, assert, [
     [
@@ -121,7 +131,7 @@ const harness = <R>(ctx: Interpreter<R>, onDone: (error: Value) => void): Readon
       "throws",
       3,
       (_, args) => {
-        const expected = args[0] instanceof Callable ? String(get(args[0], "name")) : show(args[0])
+        const expected = args[0] instanceof Callable ? coerceToString(get(args[0], "name")) : show(args[0])
         return ctx.call(args[1], undefined, []).pipe(
           Effect.matchCauseEffect({
             onFailure: (cause) => {
@@ -159,13 +169,13 @@ const harness = <R>(ctx: Interpreter<R>, onDone: (error: Value) => void): Readon
   ]
 }
 
-const show = (value: unknown): string => {
+const show = (value: Value): string => {
   if (typeof value === "string") return JSON.stringify(value)
   if (Object.is(value, -0)) return "-0"
   if (value instanceof Arr) return `[${value.items.map(show).join(", ")}]`
   if (value instanceof Fn) return "program function"
-  if (value instanceof Callable) return String(get(value, "name"))
-  if (!(value instanceof Obj)) return String(value)
+  if (value instanceof Callable) return coerceToString(get(value, "name"))
+  if (!(value instanceof Obj)) return coerceToString(value)
   const message = get(value, "message")
-  return typeof message === "string" ? `${String(get(value, "name") ?? "object")}: ${message}` : "object"
+  return typeof message === "string" ? `${coerceToString(get(value, "name") ?? "object")}: ${message}` : "object"
 }
