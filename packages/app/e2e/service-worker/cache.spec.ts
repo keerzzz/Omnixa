@@ -3,12 +3,13 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { once } from "node:events"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { join, extname, relative, sep } from "node:path"
 import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { build } from "vite"
 import { onDemandAsset, serviceWorker } from "../../vite.pwa"
+import { draftHref, sessionHref } from "../utils/app"
 
 type Site = {
   url: string
@@ -17,6 +18,35 @@ type Site = {
   requests: string[]
   release: () => void
 }
+
+const maxParam = encodeURIComponent("a".repeat(95) + "/é中😀") // 100 UTF-16 units after decoding.
+
+// Fixed origin replies, independent of the worker and the OpenAPI document.
+const networkNavigations = new Map([
+  ["/api", 404],
+  ["/api?x=1", 404],
+  ["/auth/connect/example", 200],
+  ["/auth/", 404],
+  ["/_assets/missing?file=/", 404],
+  ["/icons/missing.svg", 404],
+  ["/openapi.json", 200],
+  ["/openapi.json?docs=1", 200],
+  ["/agent-asset", 200],
+  ["/skill-asset", 200],
+  ["/skill-asset?directory=%2Fsample", 200],
+  ["/custom-composition/plan", 404],
+  ["/session/ses_r4/task/", 404],
+  ["/session/ses_r4/task?directory=%2Fsample", 404],
+  ["/session/report.pdf", 400],
+  ["/session/ses_r4?x=/task", 400],
+  ["/session//Ses_r4//TASK//?q=x", 400],
+  ["/%73kill-asset", 200],
+  ["/skill-asset;tag=1", 200],
+  ["/session/test%20test/t%61sk", 400],
+  ["/session/%2F/task", 400],
+  ["/session/ses_r4/message/msg/part/p", 404],
+  [`/session/${maxParam}/task`, 400],
+])
 
 const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<string, Buffer>> }>({
   builds: [
@@ -29,6 +59,7 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
           const root = join(directory, version)
           const outDir = join(root, "dist")
           await mkdir(join(root, "public", "nested"), { recursive: true })
+          await mkdir(join(root, "public", "assets"), { recursive: true })
           await Promise.all(
             Object.entries({
               "index.html": `<html><head></head><body><h1>Loading</h1><label>Draft<textarea></textarea></label><button>Load lazy</button><output></output><script type="module" src="/main.js"></script></body></html>`,
@@ -38,6 +69,7 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
             };`,
               "lazy.js": `export async function load() { return (await import("./nested.js")).value }`,
               "nested.js": `export const value = "${version} nested lazy loaded"`,
+              "public/assets/theme+v1.json": JSON.stringify({ theme: version }),
               "public/nested/data.json": JSON.stringify({ version }),
               "public/nested/font.woff2": `font-${version}`,
               "public/nested/module.wasm": Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
@@ -84,6 +116,10 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
       const path = url.pathname
       requests.push(path)
       response.setHeader("cache-control", "no-store")
+
+      const status = networkNavigations.get(path + url.search)
+
+      if (status) return void response.writeHead(status, { "content-type": "text/plain" }).end(request.url)
 
       if (path === "/observer.html")
         return void response.writeHead(200, { "content-type": "text/html" }).end("<title>Worker observer</title>")
@@ -133,13 +169,17 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
         [".html", "text/html"],
         [".json", "application/json"],
         [".wasm", "application/wasm"],
+        // This fixture font is text. Keep the navigation in the page instead of starting a download.
+        [".woff2", "text/plain"],
       ])
 
       response.setHeader("content-type", types.get(extname(path)) ?? "application/octet-stream")
 
       if (file) return void response.end(file)
 
-      if (extname(path)) return void response.writeHead(404).end("Not found")
+      if (path.startsWith("/_assets/") || path.startsWith("/icons/"))
+        return void response.writeHead(404).end("Not found")
+
       response.setHeader("content-type", "text/html")
       response.end(builds[state.version]["/index.html"])
     })
@@ -182,6 +222,13 @@ async function install(page: Page, url: string) {
   await expect(page.getByRole("heading")).toHaveText("old")
 }
 
+async function expectNetworkAsset(page: Page, url: string, bytes: Buffer) {
+  const response = await page.goto(url)
+  expect(response?.fromServiceWorker(), url).toBe(false)
+  expect(response?.status(), url).toBe(200)
+  expect((await response?.body())?.equals(bytes), url).toBe(true)
+}
+
 async function update(page: Page) {
   return page.evaluateHandle(async () => {
     const registration = await navigator.serviceWorker.getRegistration()
@@ -213,12 +260,48 @@ async function waiting(page: Page) {
 
 fixture(
   "opens an uncached route offline and executes never-used nested lazy chunks",
-  async ({ page, context, site }) => {
+  async ({ page, context, site, builds }) => {
     await install(page, site.url)
     await expect(page.getByRole("status")).toBeEmpty()
     await context.setOffline(true)
-    await page.goto(`${site.url}/workspace/never-visited`)
-    await expect(page.getByRole("heading")).toHaveText("old")
+
+    for (const path of [
+      draftHref("worktree"),
+      `${sessionHref("ses_r4", "local")}?directory=%2Ftest`,
+      sessionHref("with.dot", "local"),
+      "/session/ses_r4/task-info",
+      "/session/ses_r4/x/task",
+      `/session/${maxParam}x/task`,
+      "/question/id?next=/reply",
+      "/question//reply",
+      "/skill-asset/help",
+      "/skill-asset.json",
+      "/apiary?x=1",
+      "/auth?x=1",
+      "/_assets?x=1",
+      "/assets?x=1",
+      "/assets/missing.js",
+      "/workspace/unknown.json",
+      "/nested/dataXjson",
+      "/nested/data.json/help",
+      "/sw.jsx",
+      "/SW.js",
+      "/index.html?cache=1",
+      "/openapiXjson",
+      "/openapi.json/",
+      "/icons",
+      "/icons-list/missing.png",
+      "/workspace/never-visited",
+    ]) {
+      const response = await page.goto(site.url + path)
+
+      expect(response?.fromServiceWorker(), path).toBe(true)
+      expect(response?.status(), path).toBe(200)
+      expect(await response?.body(), path).toEqual(builds.old["/index.html"])
+      await expect(page).toHaveURL(site.url + path)
+      await expect(page.getByRole("heading")).toHaveText("old")
+    }
+
     await page.getByRole("button", { name: "Load lazy" }).click()
     await expect(page.getByRole("status")).toHaveText("old nested lazy loaded")
   },
@@ -367,9 +450,10 @@ fixture("upgrades the legacy shared precache only after old tabs close", async (
   await expect(observer.getByRole("status")).toHaveText("new nested lazy loaded")
 })
 
-fixture("does not substitute cached HTML for API or missing asset navigations", async ({ page, site }) => {
+fixture("does not substitute cached HTML for API or missing asset navigations", async ({ page, site, builds }) => {
   await install(page, site.url)
   const api = await page.goto(`${site.url}/api/info`)
+  expect(api?.status()).toBe(200)
   expect(await api?.json()).toEqual({
     version: "test",
     pid: 1,
@@ -379,7 +463,21 @@ fixture("does not substitute cached HTML for API or missing asset navigations", 
   expect(api?.fromServiceWorker()).toBe(false)
   const asset = await page.goto(`${site.url}/_assets/missing.js`)
   expect(asset?.status()).toBe(404)
+  expect(asset?.fromServiceWorker()).toBe(false)
   expect(await asset?.text()).toBe("Not found")
+
+  for (const [path, status] of networkNavigations) {
+    const response = await page.goto(site.url + path)
+
+    expect(response?.fromServiceWorker(), path).toBe(false)
+    expect(response?.status(), path).toBe(status)
+    expect(await response?.text(), path).toBe(path)
+  }
+
+  await expectNetworkAsset(page, `${site.url}/sw.js`, builds.old["/sw.js"])
+
+  for (const path of ["/assets/theme+v1.json", "/nested/data.json", "/nested/font.woff2"])
+    await expectNetworkAsset(page, `${site.url}${path}?v=${randomUUID()}`, builds.old[path])
 })
 
 test("the production build precaches every deployable file except on-demand Office assets", async ({
@@ -408,6 +506,9 @@ test("the production build precaches every deployable file except on-demand Offi
     const bytes = await readFile(new URL(`.${path}`, directory)).catch(() => undefined)
 
     if (!bytes) return void response.writeHead(404).end("Not found")
+
+    // The manifest and deployment metadata are text documents for these navigation probes.
+    if (path === "/site.webmanifest" || path === "/_headers") response.setHeader("content-type", "text/plain")
 
     if (path.endsWith(".js")) response.setHeader("content-type", "text/javascript")
 
@@ -447,9 +548,28 @@ test("the production build precaches every deployable file except on-demand Offi
 
     expect(cached).toEqual(files.sort())
     await context.setOffline(true)
-    const response = await page.goto(`${url}/workspace/offline-probe`)
-    expect(response?.fromServiceWorker()).toBe(true)
-    expect(await response?.text()).toBe(await readFile(new URL("index.html", directory), "utf8"))
+    const index = await readFile(new URL("index.html", directory), "utf8")
+
+    for (const [path, body] of [
+      ["/workspace/offline-probe", index],
+      ["/site.webmanifest", await readFile(new URL("site.webmanifest", directory), "utf8")],
+      ["/site.webmanifestx", index],
+      ["/favicon.svg/help", index],
+      ["/site.webmanifest/", index],
+    ]) {
+      const response = await page.goto(url + path)
+      expect(response?.fromServiceWorker(), path).toBe(true)
+      expect(response?.status(), path).toBe(200)
+      expect(await response?.text(), path).toBe(body)
+    }
+
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe("activated")
+    await context.setOffline(false)
+
+    for (const path of ["/site.webmanifest", "/_headers", "/sw.js"]) {
+      const bytes = await readFile(new URL(`.${path}`, directory))
+      await expectNetworkAsset(page, `${url}${path}?v=${randomUUID()}`, bytes)
+    }
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
