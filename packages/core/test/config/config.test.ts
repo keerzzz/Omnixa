@@ -706,7 +706,8 @@ describe("Config", () => {
               Global.node.replace(Global.layerWith({ config: global, home: path.join(global, "home") })),
               Credential.node.replace(credentialNode),
               KV.node.replace(kv),
-              Watcher.node.replace(Watcher.testLayer),
+              // Watch readiness can publish the local file change before the remote trigger below.
+              Watcher.node.replace(Watcher.configured({ enabled: false })),
             ])
           const services = Effect.gen(function* () {
             const config = yield* Config.Service
@@ -719,7 +720,9 @@ describe("Config", () => {
               yield* Effect.promise(() => fs.writeFile(path.join(project, "omnixa.json"), JSON.stringify({ shell })))
               yield* trigger
               yield* Fiber.join(updated)
-              return remote(yield* config.entries())
+              const entries = yield* config.entries()
+              expect(Config.latest(entries, "shell")).toBe(shell)
+              return remote(entries)
             })
             const switched = bus.publish(
               Credential.Event.Switched,
@@ -767,11 +770,10 @@ describe("Config", () => {
   )
 
   it.live("logs redacted source-aware diagnostics for every config source", () => {
-    const output: Array<Record<string, unknown>> = []
+    const output: unknown[] = []
     const logger = Logger.map(Logger.formatStructured, (entry) => {
       if (!Array.isArray(entry.message) || entry.message[0] !== "configuration normalization diagnostic") return
-      const details = entry.message[1]
-      if (typeof details === "object" && details !== null) output.push(details as Record<string, unknown>)
+      output.push(entry.message[1])
     })
     return Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),
@@ -844,15 +846,16 @@ describe("Config", () => {
             ),
           )
 
-          expect(output.map((item) => `${item.source}:${item.path}:${item.kind}`).toSorted()).toEqual(
-            [
-              `${path.join(global, "omnixa.json")}:$:invalid`,
-              `${path.join(project, "omnixa.json")}:$:invalid`,
-              `${malformed}:$:invalid`,
-              "https://invalid.example.com:$:invalid",
-              "OMNIXA_CONFIG_CONTENT:$:invalid",
-            ].toSorted(),
-          )
+          const sources = [
+            path.join(global, "omnixa.json"),
+            path.join(project, "omnixa.json"),
+            malformed,
+            "https://invalid.example.com",
+            "OMNIXA_CONFIG_CONTENT",
+          ]
+          expect(output).toHaveLength(sources.length)
+          for (const source of sources)
+            expect(output).toContainEqual(expect.objectContaining({ source, path: "$", kind: "invalid" }))
           expect(JSON.stringify(output)).not.toContain("secret")
         }),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
