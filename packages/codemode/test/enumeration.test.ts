@@ -85,6 +85,19 @@ describe("Object.keys over arrays", () => {
     expect(await value(`return Object.keys({ a: 1, b: 2 })`)).toEqual(["a", "b"])
   })
 
+  test("string properties enumerate UTF-16 code units while iteration yields code points", async () => {
+    expect(
+      await value(`
+        const text = "😀x"
+        const indexes = []
+        for (const key in text) indexes.push(key)
+        const { 0: first, ...rest } = text
+        return [Object.keys(text), indexes, Object.hasOwn(text, 2), { ...text }[0] === text[0],
+          Object.assign({}, text)[1] === text[1], first + rest[1], [...text]]
+      `),
+    ).toEqual([["0", "1", "2"], ["0", "1", "2"], true, true, true, "😀", ["😀", "x"]])
+  })
+
   test("non-object inputs follow ToObject, and nullish inputs name what was received", async () => {
     expect(
       await value(`return [Object.keys("ab"), Object.entries(42), Object.keys(() => 1), Object.keys(true)]`),

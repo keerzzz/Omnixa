@@ -253,6 +253,16 @@ describe("property deletion", () => {
     ).toEqual([true, 3, false, [1, null, 3]])
   })
 
+  test("sort moves holes after undefined and preserves additions beyond the original length", async () => {
+    expect(
+      await value(`
+        const values = [2, , undefined, 1]
+        values.sort((a, b) => { values[4] = 3; return a - b })
+        return [values, Object.keys(values), 2 in values, 3 in values]
+      `),
+    ).toEqual([[1, 2, null, null, 3], ["0", "1", "2", "4"], true, false])
+  })
+
   test("array length is not configurable", async () => {
     expect((await error(`const values = [1, 2]; delete values.length`)).message).toContain(
       "Cannot delete property 'length'",
@@ -1406,6 +1416,19 @@ describe("Object.getPrototypeOf and Object.create", () => {
 })
 
 describe("structuredClone", () => {
+  test("keeps trailing holes and visits only the explicit undefined element", async () => {
+    expect(
+      await value(`
+        const source = new Array(3)
+        source[1] = undefined
+        const copy = structuredClone(source)
+        const visited = []
+        copy.forEach((item, index) => visited.push([index, item === undefined]))
+        return [copy.length, 0 in copy, 1 in copy, 2 in copy, visited]
+      `),
+    ).toEqual([3, false, true, false, [[1, true]]])
+  })
+
   test("deep-copies data values and keeps shared references shared", async () => {
     expect(
       await value(`

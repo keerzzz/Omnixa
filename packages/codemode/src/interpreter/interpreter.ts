@@ -348,7 +348,7 @@ export class Interpreter<R> {
     return this.root.call(callable, thisValue, args)
   }
 
-  await(promise: PromiseObj): Effect.Effect<Value, unknown, never> {
+  await(promise: PromiseObj): Effect.Effect<Value, unknown> {
     return this.root.await(promise)
   }
 
@@ -365,10 +365,9 @@ export class Interpreter<R> {
     run: (args: Array<Json | undefined>) => Effect.Effect<Json | undefined, unknown, R>,
     args: Array<Value>,
   ): Effect.Effect<Value, unknown, R> {
-    const ctx = this
-    return Effect.gen(function* () {
-      const json = yield* Effect.forEach(args, (arg) => toBoundary(ctx, arg))
-      return fromJson(ctx, yield* run(json))
+    return Effect.gen({ self: this }, function* () {
+      const json = yield* Effect.forEach(args, (arg) => toBoundary(this, arg))
+      return fromJson(this, yield* run(json))
     })
   }
 }
@@ -388,20 +387,19 @@ class Frame<R> {
   ) {}
 
   run(program: Program): Effect.Effect<Value, unknown, R> {
-    const self = this
     // Keep top-level declarations separate so they can shadow builtins.
     this.scopes.push()
-    return Effect.gen(function* () {
-      self.predeclareLexical(program.body)
-      self.hoistFunctions(program.body)
-      self.hoistVars(program.body)
+    return Effect.gen({ self: this }, function* () {
+      this.predeclareLexical(program.body)
+      this.hoistFunctions(program.body)
+      this.hoistVars(program.body)
       let value: Value = undefined
       for (const [index, statement] of program.body.entries()) {
         if (index === program.body.length - 1 && statement.type === "ExpressionStatement") {
-          value = yield* self.evaluateExpression(statement.expression)
+          value = yield* this.evaluateExpression(statement.expression)
           break
         }
-        const result = yield* self.evaluateStatement(statement)
+        const result = yield* this.evaluateStatement(statement)
 
         if (result.kind === "return") {
           value = result.value
@@ -414,9 +412,9 @@ class Frame<R> {
       }
 
       // The implicit async body adopts returned promises before copy-out.
-      value = yield* resolvePromiseValue(self.ctx, value)
+      value = yield* resolvePromiseValue(this.ctx, value)
       return value
-    }).pipe(Effect.ensuring(Effect.sync(() => self.scopes.pop())))
+    }).pipe(Effect.ensuring(Effect.sync(() => this.scopes.pop())))
   }
 
   // Fork at the call site so admission and hooks occur when the call is made.
@@ -425,7 +423,7 @@ class Frame<R> {
   }
 
   // Fiber exits make settlement idempotent; yielding prevents inline continuation.
-  await(promise: PromiseObj): Effect.Effect<Value, unknown, never> {
+  await(promise: PromiseObj): Effect.Effect<Value, unknown> {
     const pending = this.ctx.pending
     return Effect.suspend(() => {
       pending.markObserved(promise)
@@ -482,14 +480,13 @@ class Frame<R> {
 
   private evaluateBlock(node: BlockStatement): Effect.Effect<StatementResult, unknown, R> {
     this.scopes.push()
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const body = node.body
-      self.predeclareLexical(body)
-      self.hoistFunctions(body)
+      this.predeclareLexical(body)
+      this.hoistFunctions(body)
 
       for (const statement of body) {
-        const result = yield* self.evaluateStatement(statement)
+        const result = yield* this.evaluateStatement(statement)
 
         if (result.kind !== "none") {
           return result
@@ -497,7 +494,7 @@ class Frame<R> {
       }
 
       return { kind: "none" } satisfies StatementResult
-    }).pipe(Effect.ensuring(Effect.sync(() => self.scopes.pop())))
+    }).pipe(Effect.ensuring(Effect.sync(() => this.scopes.pop())))
   }
 
   private createFunction(
@@ -583,15 +580,14 @@ class Frame<R> {
   }
 
   private evaluateSwitchStatement(node: SwitchStatement): Effect.Effect<StatementResult, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      const discriminant = yield* self.evaluateExpression(node.discriminant)
-      self.scopes.push()
-      return yield* Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
+      const discriminant = yield* this.evaluateExpression(node.discriminant)
+      this.scopes.push()
+      return yield* Effect.gen({ self: this }, function* () {
         const cases = node.cases
         const statements = cases.flatMap((branch) => branch.consequent)
-        self.predeclareLexical(statements)
-        self.hoistFunctions(statements)
+        this.predeclareLexical(statements)
+        this.hoistFunctions(statements)
         let defaultIndex: number | undefined
         let selected: number | undefined
         for (const [index, branch] of cases.entries()) {
@@ -600,7 +596,7 @@ class Frame<R> {
             defaultIndex = index
             continue
           }
-          if ((yield* self.evaluateExpression(test)) === discriminant) {
+          if ((yield* this.evaluateExpression(test)) === discriminant) {
             selected = index
             break
           }
@@ -608,8 +604,8 @@ class Frame<R> {
         const start = selected ?? defaultIndex
         if (start === undefined) return { kind: "none" } satisfies StatementResult
         for (let index = start; index < cases.length; index += 1) {
-          for (const statement of cases[index]!.consequent) {
-            const result = yield* self.evaluateStatement(statement)
+          for (const statement of cases[index].consequent) {
+            const result = yield* this.evaluateStatement(statement)
             if (result.kind === "break") {
               if (result.label === undefined) return { kind: "none" } satisfies StatementResult
               return result
@@ -618,7 +614,7 @@ class Frame<R> {
           }
         }
         return { kind: "none" } satisfies StatementResult
-      }).pipe(Effect.ensuring(Effect.sync(() => self.scopes.pop())))
+      }).pipe(Effect.ensuring(Effect.sync(() => this.scopes.pop())))
     })
   }
 
@@ -626,10 +622,9 @@ class Frame<R> {
     node: WhileStatement,
     labels?: ReadonlySet<string>,
   ): Effect.Effect<StatementResult, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      while (yield* self.evaluateExpression(node.test)) {
-        const exit = loopExit(yield* self.evaluateStatement(node.body), labels)
+    return Effect.gen({ self: this }, function* () {
+      while (yield* this.evaluateExpression(node.test)) {
+        const exit = loopExit(yield* this.evaluateStatement(node.body), labels)
         if (exit !== undefined) return exit
       }
 
@@ -641,12 +636,11 @@ class Frame<R> {
     node: DoWhileStatement,
     labels?: ReadonlySet<string>,
   ): Effect.Effect<StatementResult, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       do {
-        const exit = loopExit(yield* self.evaluateStatement(node.body), labels)
+        const exit = loopExit(yield* this.evaluateStatement(node.body), labels)
         if (exit !== undefined) return exit
-      } while (yield* self.evaluateExpression(node.test))
+      } while (yield* this.evaluateExpression(node.test))
 
       return { kind: "none" } satisfies StatementResult
     })
@@ -657,51 +651,50 @@ class Frame<R> {
     labels?: ReadonlySet<string>,
   ): Effect.Effect<StatementResult, unknown, R> {
     this.scopes.push()
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const initNode = node.init
       const testNode = node.test
       const updateNode = node.update
 
       if (initNode?.type === "VariableDeclaration" && initNode.kind !== "var") {
-        self.predeclareLexical([initNode])
+        this.predeclareLexical([initNode])
       }
 
       if (initNode) {
         if (initNode.type === "VariableDeclaration") {
-          yield* self.evaluateVariableDeclaration(initNode)
+          yield* this.evaluateVariableDeclaration(initNode)
         } else {
-          yield* self.evaluateExpression(initNode)
+          yield* this.evaluateExpression(initNode)
         }
       }
 
       const perIterationBindings =
         initNode?.type === "VariableDeclaration" && initNode.kind !== "var"
-          ? Array.from(self.scopes.current().keys())
+          ? Array.from(this.scopes.current().keys())
           : []
 
       const nextIteration = () => {
         if (perIterationBindings.length === 0) return
-        const current = self.scopes.current()
-        self.scopes.pop()
-        self.scopes.push(
+        const current = this.scopes.current()
+        this.scopes.pop()
+        this.scopes.push(
           new Map(perIterationBindings.map((name): [string, Binding] => [name, { ...current.get(name)! }])),
         )
       }
       nextIteration()
 
-      while (testNode ? yield* self.evaluateExpression(testNode) : true) {
-        const exit = loopExit(yield* self.evaluateStatement(node.body), labels)
+      while (testNode ? yield* this.evaluateExpression(testNode) : true) {
+        const exit = loopExit(yield* this.evaluateStatement(node.body), labels)
         if (exit !== undefined) return exit
 
         nextIteration()
         if (updateNode) {
-          yield* self.evaluateExpression(updateNode)
+          yield* this.evaluateExpression(updateNode)
         }
       }
 
       return { kind: "none" } satisfies StatementResult
-    }).pipe(Effect.ensuring(Effect.sync(() => self.scopes.pop())))
+    }).pipe(Effect.ensuring(Effect.sync(() => this.scopes.pop())))
   }
 
   private evaluateForOfStatement(
@@ -713,13 +706,12 @@ class Frame<R> {
     const declared = loopDeclaration(left, "for...of")
     if (declared?.lexical) this.scopes.push()
 
-    const self = this
-    return Effect.gen(function* () {
-      if (declared?.lexical) self.predeclarePattern(declared.pattern, declared.mutable, left)
-      const right = yield* self.evaluateExpression(node.right)
+    return Effect.gen({ self: this }, function* () {
+      if (declared?.lexical) this.predeclarePattern(declared.pattern, declared.mutable, left)
+      const right = yield* this.evaluateExpression(node.right)
 
-      const cursor = self.builtinCursor(right)
-      const iterator = cursor === undefined ? yield* self.customIterator(right, node, awaiting) : undefined
+      const cursor = this.builtinCursor(right)
+      const iterator = cursor === undefined ? yield* this.customIterator(right, node, awaiting) : undefined
       if (iterator === undefined && cursor === undefined) {
         throw invalidData(
           `${awaiting ? "for await...of" : "for...of"} requires an iterable value, received ${describeValue(right)}.`,
@@ -728,7 +720,7 @@ class Frame<R> {
       }
       const close = () =>
         iterator
-          ? self.closeIterator(iterator, node, awaiting)
+          ? this.closeIterator(iterator, node, awaiting)
           : awaiting
             ? Effect.andThen(cursor?.close ?? Effect.void, Effect.yieldNow)
             : (cursor?.close ?? Effect.void)
@@ -739,30 +731,30 @@ class Frame<R> {
       const assignment = left.type === "VariableDeclaration" ? undefined : left
 
       const evaluateBody = (value: Value) =>
-        Effect.gen(function* () {
+        Effect.gen({ self: this }, function* () {
           if (declared?.lexical) {
-            self.scopes.push()
-            self.predeclarePattern(declared.pattern, declared.mutable, left)
-            yield* self.declarePattern(declared.pattern, value, declared.mutable, left, true)
+            this.scopes.push()
+            this.predeclarePattern(declared.pattern, declared.mutable, left)
+            yield* this.declarePattern(declared.pattern, value, declared.mutable, left, true)
           } else if (declared) {
-            yield* self.assignPattern(declared.pattern, value, left)
+            yield* this.assignPattern(declared.pattern, value, left)
           } else if (assignment) {
-            yield* self.assignPattern(assignment, value, left)
+            yield* this.assignPattern(assignment, value, left)
           }
-          return yield* self.evaluateStatement(node.body)
+          return yield* this.evaluateStatement(node.body)
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (declared?.lexical) self.scopes.pop()
+              if (declared?.lexical) this.scopes.pop()
             }),
           ),
         )
 
       while (true) {
         const current = iterator
-          ? yield* self.nextIteratorResult(iterator, node, awaiting)
+          ? yield* this.nextIteratorResult(iterator, node, awaiting)
           : yield* cursor?.next ?? Effect.die(typeError("Iterator is unavailable.", node))
-        const step = cursor && awaiting ? { done: current.done, value: yield* self.awaitValue(current.value) } : current
+        const step = cursor && awaiting ? { done: current.done, value: yield* this.awaitValue(current.value) } : current
         if (step.done) return { kind: "none" } satisfies StatementResult
         const bodyExit = yield* Effect.exit(evaluateBody(step.value))
         if (!Exit.isSuccess(bodyExit)) {
@@ -779,7 +771,7 @@ class Frame<R> {
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          if (declared?.lexical) self.scopes.pop()
+          if (declared?.lexical) this.scopes.pop()
         }),
       ),
     )
@@ -800,12 +792,11 @@ class Frame<R> {
     node: AstNode | undefined,
     closeOnRejection: boolean,
   ): Effect.Effect<Value, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      const settled = yield* Effect.exit(self.awaitValue(value))
+    return Effect.gen({ self: this }, function* () {
+      const settled = yield* Effect.exit(this.awaitValue(value))
       if (Exit.isSuccess(settled)) return settled.value
       if (closeOnRejection && !Cause.hasInterruptsOnly(settled.cause)) {
-        yield* Effect.exit(self.closeIterator(iterator, node, false))
+        yield* Effect.exit(this.closeIterator(iterator, node, false))
       }
       return yield* Effect.failCause(settled.cause)
     })
@@ -859,14 +850,13 @@ class Frame<R> {
     const asyncMethod = allowAsync ? get(value, AsyncIteratorSymbol) : undefined
     const method = asyncMethod ?? get(value, IteratorSymbol)
     if (method === undefined || method === null) return Effect.undefined
-    const self = this
     return Effect.map(
       this.call(this.requireIteratorMethod(method, "Iterator method", node), value, [], node),
       (iterator) => {
-        const object = self.requireIteratorObject(iterator, "Iterator method result", node)
+        const object = this.requireIteratorObject(iterator, "Iterator method result", node)
         return {
           iterator: object,
-          next: self.requireIteratorMethod(get(object, "next"), "Iterator next", node),
+          next: this.requireIteratorMethod(get(object, "next"), "Iterator next", node),
           asynchronous: asyncMethod !== undefined && asyncMethod !== null,
         }
       },
@@ -874,25 +864,24 @@ class Frame<R> {
   }
 
   private nextIteratorResult(iterator: CustomIterator, node: AstNode | undefined, awaiting: boolean) {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       if (iterator.asynchronous) {
-        const object = self.requireIteratorObject(
-          yield* self.awaitValue(yield* self.call(iterator.next, iterator.iterator, [], node)),
+        const object = this.requireIteratorObject(
+          yield* this.awaitValue(yield* this.call(iterator.next, iterator.iterator, [], node)),
           "Iterator next() result",
           node,
         )
         return { done: Boolean(get(object, "done")), value: get(object, "value") }
       }
 
-      const called = yield* Effect.exit(self.call(iterator.next, iterator.iterator, [], node))
+      const called = yield* Effect.exit(this.call(iterator.next, iterator.iterator, [], node))
       if (!Exit.isSuccess(called)) {
         if (awaiting) yield* Effect.yieldNow
         return yield* Effect.failCause(called.cause)
       }
       const captured = yield* Effect.exit(
         Effect.sync(() => {
-          const object = self.requireIteratorObject(called.value, "Iterator next() result", node)
+          const object = this.requireIteratorObject(called.value, "Iterator next() result", node)
           return { done: Boolean(get(object, "done")), value: get(object, "value") }
         }),
       )
@@ -903,7 +892,7 @@ class Frame<R> {
       return {
         done: captured.value.done,
         value: awaiting
-          ? yield* self.awaitAsyncFromSyncValue(iterator, captured.value.value, node, !captured.value.done)
+          ? yield* this.awaitAsyncFromSyncValue(iterator, captured.value.value, node, !captured.value.done)
           : captured.value.value,
       }
     })
@@ -916,31 +905,30 @@ class Frame<R> {
   ): Effect.Effect<void, unknown, R> {
     const close = get(iterator.iterator, "return")
     if (close === undefined || close === null) return iterator.asynchronous || !awaiting ? Effect.void : Effect.yieldNow
-    const self = this
-    return Effect.gen(function* () {
-      const method = self.requireIteratorMethod(close, "Iterator return", node)
+    return Effect.gen({ self: this }, function* () {
+      const method = this.requireIteratorMethod(close, "Iterator return", node)
       if (iterator.asynchronous) {
-        self.requireIteratorObject(
-          yield* self.awaitValue(yield* self.call(method, iterator.iterator, [], node)),
+        this.requireIteratorObject(
+          yield* this.awaitValue(yield* this.call(method, iterator.iterator, [], node)),
           "Iterator return() result",
           node,
         )
         return
       }
 
-      const called = yield* Effect.exit(self.call(method, iterator.iterator, [], node))
+      const called = yield* Effect.exit(this.call(method, iterator.iterator, [], node))
       if (!Exit.isSuccess(called)) {
         if (awaiting) yield* Effect.yieldNow
         return yield* Effect.failCause(called.cause)
       }
       const captured = yield* Effect.exit(
-        Effect.sync(() => get(self.requireIteratorObject(called.value, "Iterator return() result", node), "value")),
+        Effect.sync(() => get(this.requireIteratorObject(called.value, "Iterator return() result", node), "value")),
       )
       if (!Exit.isSuccess(captured)) {
         if (awaiting) yield* Effect.yieldNow
         return yield* Effect.failCause(captured.cause)
       }
-      if (awaiting) yield* self.awaitValue(captured.value)
+      if (awaiting) yield* this.awaitValue(captured.value)
     })
   }
 
@@ -969,12 +957,11 @@ class Frame<R> {
     const declared = loopDeclaration(left, "for...in")
     if (declared?.lexical) this.scopes.push()
 
-    const self = this
-    return Effect.gen(function* () {
-      if (declared?.lexical) self.predeclarePattern(declared.pattern, declared.mutable, left)
-      const right = yield* self.evaluateExpression(node.right)
+    return Effect.gen({ self: this }, function* () {
+      if (declared?.lexical) this.predeclarePattern(declared.pattern, declared.mutable, left)
+      const right = yield* this.evaluateExpression(node.right)
 
-      const keys = self.enumerableKeys(right, node.right)
+      const keys = this.enumerableKeys(right, node.right)
 
       if (left.type === "RestElement" || left.type === "AssignmentPattern") {
         throw typeError("Unsupported for...in binding.", left)
@@ -982,21 +969,21 @@ class Frame<R> {
       const assignment = left.type === "VariableDeclaration" ? undefined : left
 
       for (const key of keys) {
-        const result = yield* Effect.gen(function* () {
+        const result = yield* Effect.gen({ self: this }, function* () {
           if (declared?.lexical) {
-            self.scopes.push()
-            self.predeclarePattern(declared.pattern, declared.mutable, left)
-            yield* self.declarePattern(declared.pattern, key, declared.mutable, left, true)
+            this.scopes.push()
+            this.predeclarePattern(declared.pattern, declared.mutable, left)
+            yield* this.declarePattern(declared.pattern, key, declared.mutable, left, true)
           } else if (declared) {
-            yield* self.assignPattern(declared.pattern, key, left)
+            yield* this.assignPattern(declared.pattern, key, left)
           } else if (assignment) {
-            yield* self.assignPattern(assignment, key, left)
+            yield* this.assignPattern(assignment, key, left)
           }
-          return yield* self.evaluateStatement(node.body)
+          return yield* this.evaluateStatement(node.body)
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (declared?.lexical) self.scopes.pop()
+              if (declared?.lexical) this.scopes.pop()
             }),
           ),
         )
@@ -1009,7 +996,7 @@ class Frame<R> {
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          if (declared?.lexical) self.scopes.pop()
+          if (declared?.lexical) this.scopes.pop()
         }),
       ),
     )
@@ -1055,7 +1042,6 @@ class Frame<R> {
     const body = node.block
     const handler = node.handler
     const finalizer = node.finalizer
-    const self = this
 
     const attempted = Effect.matchCauseEffect(this.evaluateStatement(body), {
       onFailure: (cause) => {
@@ -1063,13 +1049,13 @@ class Frame<R> {
           return Effect.failCause(cause)
         }
 
-        const caught = materialize(self.ctx, Cause.squash(cause))
+        const caught = materialize(this.ctx, Cause.squash(cause))
         const parameter = handler.param
-        self.scopes.push()
-        return Effect.gen(function* () {
-          if (parameter) yield* self.declarePattern(parameter, caught, true, handler)
-          return yield* self.evaluateStatement(handler.body)
-        }).pipe(Effect.ensuring(Effect.sync(() => self.scopes.pop())))
+        this.scopes.push()
+        return Effect.gen({ self: this }, function* () {
+          if (parameter) yield* this.declarePattern(parameter, caught, true, handler)
+          return yield* this.evaluateStatement(handler.body)
+        }).pipe(Effect.ensuring(Effect.sync(() => this.scopes.pop())))
       },
       onSuccess: Effect.succeed,
     })
@@ -1095,8 +1081,7 @@ class Frame<R> {
 
   private evaluateVariableDeclaration(node: VariableDeclaration): Effect.Effect<void, unknown, R> {
     const kind = node.kind
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       for (const declaration of node.declarations) {
         if (declaration.type !== "VariableDeclarator") {
           throw typeError("Unsupported variable declaration shape.", declaration)
@@ -1106,13 +1091,13 @@ class Frame<R> {
         // `var x` alone is a no-op: the binding was hoisted on function entry.
         const id = declaration.id
         const evaluate = (init: Expression) =>
-          id.type === "Identifier" ? self.evaluateNamed(init, id.name) : self.evaluateExpression(init)
+          id.type === "Identifier" ? this.evaluateNamed(init, id.name) : this.evaluateExpression(init)
         if (kind === "var") {
-          if (init) yield* self.assignPattern(id, yield* evaluate(init), declaration)
+          if (init) yield* this.assignPattern(id, yield* evaluate(init), declaration)
           continue
         }
         const value = init ? yield* evaluate(init) : undefined
-        yield* self.declarePattern(declaration.id, value, kind !== "const", declaration, true)
+        yield* this.declarePattern(declaration.id, value, kind !== "const", declaration, true)
       }
     })
   }
@@ -1124,18 +1109,17 @@ class Frame<R> {
     node: AstNode,
     initialize = false,
   ): Effect.Effect<void, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       if (pattern.type === "Identifier") {
         const name = pattern.name
-        if (initialize) self.scopes.initialize(name, value, node)
-        else self.scopes.declare(name, value, mutable, node)
+        if (initialize) this.scopes.initialize(name, value, node)
+        else this.scopes.declare(name, value, mutable, node)
         return
       }
 
       if (pattern.type === "AssignmentPattern") {
-        const resolved = value === undefined ? yield* self.evaluateDefault(pattern) : value
-        yield* self.declarePattern(pattern.left, resolved, mutable, node, initialize)
+        const resolved = value === undefined ? yield* this.evaluateDefault(pattern) : value
+        yield* this.declarePattern(pattern.left, resolved, mutable, node, initialize)
         return
       }
 
@@ -1147,17 +1131,17 @@ class Frame<R> {
         const consumed = new Set<PropertyKey>()
         for (const property of pattern.properties) {
           if (property.type === "RestElement") {
-            const rest = new Obj(self.ctx.builtins.Object)
-            assign(rest, enumerableSource(self.ctx, "Object destructuring", value, pattern), consumed)
-            yield* self.declarePattern(property.argument, rest, mutable, property, initialize)
+            const rest = new Obj(this.ctx.builtins.Object)
+            assign(rest, enumerableSource(this.ctx, "Object destructuring", value, pattern), consumed)
+            yield* this.declarePattern(property.argument, rest, mutable, property, initialize)
             continue
           }
 
-          const key = yield* self.destructuringPropertyKey(property)
+          const key = yield* this.destructuringPropertyKey(property)
           consumed.add(typeof key === "symbol" ? key : String(key))
-          yield* self.declarePattern(
+          yield* this.declarePattern(
             property.value,
-            self.destructuredProperty(value, key, property),
+            this.destructuredProperty(value, key, property),
             mutable,
             property,
             initialize,
@@ -1167,9 +1151,10 @@ class Frame<R> {
       }
 
       if (pattern.type === "ArrayPattern") {
-        return yield* self.destructureArrayPattern(pattern, value, (target, item, context) =>
-          self.declarePattern(target, item, mutable, context, initialize),
+        yield* this.destructureArrayPattern(pattern, value, (target, item, context) =>
+          this.declarePattern(target, item, mutable, context, initialize),
         )
+        return
       }
 
       throw typeError(`Unsupported binding pattern '${pattern.type}'.`, pattern)
@@ -1177,21 +1162,20 @@ class Frame<R> {
   }
 
   private assignPattern(pattern: Pattern, value: Value, node: AstNode): Effect.Effect<void, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       if (pattern.type === "Identifier") {
-        self.scopes.set(pattern.name, value, pattern)
+        this.scopes.set(pattern.name, value, pattern)
         return
       }
 
       if (pattern.type === "MemberExpression") {
-        yield* self.writeMember(pattern, value)
+        yield* this.writeMember(pattern, value)
         return
       }
 
       if (pattern.type === "AssignmentPattern") {
-        const resolved = value === undefined ? yield* self.evaluateDefault(pattern) : value
-        yield* self.assignPattern(pattern.left, resolved, node)
+        const resolved = value === undefined ? yield* this.evaluateDefault(pattern) : value
+        yield* this.assignPattern(pattern.left, resolved, node)
         return
       }
 
@@ -1203,22 +1187,23 @@ class Frame<R> {
         const consumed = new Set<PropertyKey>()
         for (const property of pattern.properties) {
           if (property.type === "RestElement") {
-            const rest = new Obj(self.ctx.builtins.Object)
-            assign(rest, enumerableSource(self.ctx, "Object destructuring", value, pattern), consumed)
-            yield* self.assignPattern(property.argument, rest, property)
+            const rest = new Obj(this.ctx.builtins.Object)
+            assign(rest, enumerableSource(this.ctx, "Object destructuring", value, pattern), consumed)
+            yield* this.assignPattern(property.argument, rest, property)
             continue
           }
-          const key = yield* self.destructuringPropertyKey(property)
+          const key = yield* this.destructuringPropertyKey(property)
           consumed.add(typeof key === "symbol" ? key : String(key))
-          yield* self.assignPattern(property.value, self.destructuredProperty(value, key, property), property)
+          yield* this.assignPattern(property.value, this.destructuredProperty(value, key, property), property)
         }
         return
       }
 
       if (pattern.type === "ArrayPattern") {
-        return yield* self.destructureArrayPattern(pattern, value, (target, item, context) =>
-          self.assignPattern(target, item, context),
+        yield* this.destructureArrayPattern(pattern, value, (target, item, context) =>
+          this.assignPattern(target, item, context),
         )
+        return
       }
 
       throw typeError(`Unsupported assignment pattern '${pattern.type}'.`, node)
@@ -1236,9 +1221,8 @@ class Frame<R> {
     value: Value,
     consume: (target: Pattern, value: Value, context: AstNode) => Effect.Effect<void, unknown, R>,
   ): Effect.Effect<void, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      const cursor = yield* self.iterate(value, pattern)
+    return Effect.gen({ self: this }, function* () {
+      const cursor = yield* this.iterate(value, pattern)
       if (cursor === undefined) {
         throw typeError("Array destructuring requires a supported iterable value.", pattern)
       }
@@ -1248,7 +1232,7 @@ class Frame<R> {
           if (element === null) continue
           yield* consume(
             element.type === "RestElement" ? element.argument : element,
-            element.type === "RestElement" ? new Arr(self.ctx.builtins.Array) : undefined,
+            element.type === "RestElement" ? new Arr(this.ctx.builtins.Array) : undefined,
             element,
           )
           if (element.type === "RestElement") return
@@ -1265,7 +1249,7 @@ class Frame<R> {
             done = next.done
             if (!done) rest.push(next.value)
           }
-          yield* consume(element.argument, new Arr(self.ctx.builtins.Array, rest), element)
+          yield* consume(element.argument, new Arr(this.ctx.builtins.Array, rest), element)
           return
         }
         const consumed = consume(element, step.done ? undefined : step.value, pattern)
@@ -1308,11 +1292,10 @@ class Frame<R> {
       case "AssignmentExpression":
         return this.evaluateAssignmentExpression(node)
       case "SequenceExpression": {
-        const self = this
-        return Effect.gen(function* () {
+        return Effect.gen({ self: this }, function* () {
           let result: Value
           for (const expression of node.expressions) {
-            result = yield* self.evaluateExpression(expression)
+            result = yield* this.evaluateExpression(expression)
           }
           return result
         })
@@ -1354,12 +1337,9 @@ class Frame<R> {
   }
 
   private evaluateNewExpression(node: NewExpression): Effect.Effect<Value, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      const callee = yield* self.evaluateExpression(node.callee)
-      // Globals are built with this interpreter's R; `instanceof` cannot recover the type argument.
-      const construct = callee instanceof Native ? (callee as Native<R>).construct : undefined
-      if (construct === undefined) {
+    return Effect.gen({ self: this }, function* () {
+      const callee = yield* this.evaluateExpression(node.callee)
+      if (!this.isNative(callee) || callee.construct === undefined) {
         // `new` itself is supported, so a non-constructible callee is a TypeError like JS rather than
         // unsupported syntax. Built-ins like Number are real constructors in JS, so do not claim
         // otherwise; say `new` is unsupported for them and point at the plain call.
@@ -1372,8 +1352,9 @@ class Frame<R> {
               : `${name} is not a constructor.`
         throw typeError(message, node)
       }
-      const args = yield* self.evaluateCallArguments(node.arguments)
-      return yield* self.native(() => construct(args, callee as Native<R>), node)
+      const construct = callee.construct
+      const args = yield* this.evaluateCallArguments(node.arguments)
+      return yield* this.native(() => construct(args, callee), node)
     })
   }
 
@@ -1381,13 +1362,12 @@ class Frame<R> {
     const operator = node.operator
     const left = node.left
     if (left.type === "PrivateIdentifier") throw unsupportedSyntax(left.type, left)
-    const self = this
-    return Effect.gen(function* () {
-      const lhs = yield* self.evaluateExpression(left)
-      const rhs = yield* self.evaluateExpression(node.right)
+    return Effect.gen({ self: this }, function* () {
+      const lhs = yield* this.evaluateExpression(left)
+      const rhs = yield* this.evaluateExpression(node.right)
       if (operator === "instanceof") return instanceofValue(lhs, rhs, node)
-      if (lhs instanceof Obj || rhs instanceof Obj) return yield* self.applyOperator(operator, lhs, rhs, node)
-      return self.applyBinaryOperator(operator, lhs, rhs, node)
+      if (lhs instanceof Obj || rhs instanceof Obj) return yield* this.applyOperator(operator, lhs, rhs, node)
+      return this.applyBinaryOperator(operator, lhs, rhs, node)
     })
   }
 
@@ -1414,11 +1394,10 @@ class Frame<R> {
       (equality && other !== null && other !== undefined && typeof other !== "object")
     if (!converts) return Effect.succeed(this.applyBinaryOperator(operator, lhs, rhs, node))
     const hint = operator === "+" || equality ? "default" : "number"
-    const self = this
-    return Effect.gen(function* () {
-      const l = yield* self.toPrimitive(lhs, hint, node)
-      const r = yield* self.toPrimitive(rhs, hint, node)
-      return self.applyBinaryOperator(operator, l, r, node)
+    return Effect.gen({ self: this }, function* () {
+      const l = yield* this.toPrimitive(lhs, hint, node)
+      const r = yield* this.toPrimitive(rhs, hint, node)
+      return this.applyBinaryOperator(operator, l, r, node)
     })
   }
 
@@ -1494,7 +1473,7 @@ class Frame<R> {
       if (operator === "||") return left ? Effect.succeed(left) : this.evaluateExpression(node.right)
       if (operator === "??")
         return left !== null && left !== undefined ? Effect.succeed(left) : this.evaluateExpression(node.right)
-      throw typeError(`Unsupported logical operator '${operator}'.`, node)
+      throw typeError(`Unsupported logical operator '${node.operator}'.`, node)
     })
   }
 
@@ -1506,31 +1485,25 @@ class Frame<R> {
     if (operator === "typeof" && argument.type === "Identifier" && !this.scopes.resolve(argument.name)) {
       return Effect.succeed("undefined")
     }
-    const self = this
-    return Effect.gen(function* () {
-      const value = yield* self.evaluateExpression(argument)
+    return Effect.gen({ self: this }, function* () {
+      const value = yield* this.evaluateExpression(argument)
       if (operator === "typeof") return typeofValue(value)
       if (operator === "!") return !value
       if (operator === "void") return undefined
-      const operand = yield* self.toPrimitive(value, "number", node)
+      const operand = yield* this.toPrimitive(value, "number", node)
       if (isOpaque(operand)) {
         throw invalidData("Unary operators require data values.", node)
       }
-      let result: Value
       switch (operator) {
         case "+":
-          result = +(operand as number)
-          break
+          return coerceToNumber(operand)
         case "-":
-          result = -(operand as number)
-          break
+          return -coerceToNumber(operand)
         case "~":
-          result = ~(operand as number)
-          break
+          return ~coerceToNumber(operand)
         default:
-          throw typeError(`Unsupported unary operator '${operator}'.`, node)
+          throw typeError(`Unsupported unary operator '${node.operator}'.`, node)
       }
-      return result
     })
   }
 
@@ -1539,38 +1512,37 @@ class Frame<R> {
     const operator = node.operator
     // The binary operator a compound assignment applies: `+=` is `+`.
     const binary = operator.slice(0, -1)
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       if (operator === "??=" || operator === "||=" || operator === "&&=") {
-        return yield* self.evaluateLogicalAssignment(node, left, operator)
+        return yield* this.evaluateLogicalAssignment(node, left, operator)
       }
       if (operator !== "=" && !compoundOperators.has(operator)) {
         throw typeError(`Unsupported assignment operator '${operator}'.`, node)
       }
       if (operator === "=" && (left.type === "ObjectPattern" || left.type === "ArrayPattern")) {
-        const rightValue = yield* self.evaluateExpression(node.right)
-        yield* self.assignPattern(left, rightValue, node)
+        const rightValue = yield* this.evaluateExpression(node.right)
+        yield* this.assignPattern(left, rightValue, node)
         return rightValue
       }
       if (left.type === "Identifier") {
         const name = left.name
         if (operator !== "=") {
-          const current = self.scopes.get(name, left)
-          const rightValue = yield* self.evaluateExpression(node.right)
+          const current = this.scopes.get(name, left)
+          const rightValue = yield* this.evaluateExpression(node.right)
           const next =
             current instanceof Obj || rightValue instanceof Obj
-              ? yield* self.applyOperator(binary, current, rightValue, node)
-              : self.applyBinaryOperator(binary, current, rightValue, node)
-          return self.scopes.set(name, next, left)
+              ? yield* this.applyOperator(binary, current, rightValue, node)
+              : this.applyBinaryOperator(binary, current, rightValue, node)
+          return this.scopes.set(name, next, left)
         }
-        const rightValue = yield* self.evaluateNamed(node.right, name)
-        return self.scopes.set(name, rightValue, left)
+        const rightValue = yield* this.evaluateNamed(node.right, name)
+        return this.scopes.set(name, rightValue, left)
       }
       if (left.type === "MemberExpression") {
-        return yield* self.modifyMember(left, (current) =>
-          Effect.flatMap(self.evaluateExpression(node.right), (rightValue) => {
+        return yield* this.modifyMember(left, (current) =>
+          Effect.flatMap(this.evaluateExpression(node.right), (rightValue) => {
             if (operator === "=") return Effect.succeed({ write: true, next: rightValue, result: rightValue })
-            return Effect.map(self.applyOperator(binary, current, rightValue, node), (next) => ({
+            return Effect.map(this.applyOperator(binary, current, rightValue, node), (next) => ({
               write: true,
               next,
               result: next,
@@ -1587,22 +1559,21 @@ class Frame<R> {
     left: Pattern,
     operator: string,
   ): Effect.Effect<Value, unknown, R> {
-    const self = this
     const shouldAssign = (current: Value): boolean =>
       operator === "??=" ? current === null || current === undefined : operator === "||=" ? !current : Boolean(current)
     if (left.type === "Identifier") {
       const name = left.name
-      return Effect.gen(function* () {
-        const current = self.scopes.get(name, left)
+      return Effect.gen({ self: this }, function* () {
+        const current = this.scopes.get(name, left)
         if (!shouldAssign(current)) return current
-        const rightValue = yield* self.evaluateNamed(node.right, name)
-        return self.scopes.set(name, rightValue, left)
+        const rightValue = yield* this.evaluateNamed(node.right, name)
+        return this.scopes.set(name, rightValue, left)
       })
     }
     if (left.type === "MemberExpression") {
-      return self.modifyMember(left, (current) =>
+      return this.modifyMember(left, (current) =>
         shouldAssign(current)
-          ? Effect.map(self.evaluateExpression(node.right), (rightValue) => ({
+          ? Effect.map(this.evaluateExpression(node.right), (rightValue) => ({
               write: true,
               next: rightValue,
               result: rightValue,
@@ -1662,18 +1633,17 @@ class Frame<R> {
   private evaluateCallExpression(node: CallExpression): Effect.Effect<Value, unknown, R> {
     const callee = node.callee
 
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       if (callee.type === "Super") throw unsupportedSyntax(callee.type, callee)
       const { callable, thisValue } =
         callee.type === "MemberExpression"
-          ? yield* self.readMethod(callee)
-          : { callable: yield* self.evaluateExpression(callee), thisValue: undefined }
+          ? yield* this.readMethod(callee)
+          : { callable: yield* this.evaluateExpression(callee), thisValue: undefined }
       if (callable === OptionalShortCircuit) return OptionalShortCircuit
       if ((callable === null || callable === undefined) && node.optional) return OptionalShortCircuit
 
-      const args = yield* self.evaluateCallArguments(node.arguments)
-      return yield* self.call(callable, thisValue, args, node, callee)
+      const args = yield* this.evaluateCallArguments(node.arguments)
+      return yield* this.call(callable, thisValue, args, node, callee)
     })
   }
 
@@ -1694,20 +1664,24 @@ class Frame<R> {
     node?: AstNode,
     callee?: Expression,
   ): Effect.Effect<Value, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       if (callable instanceof ToolReference) {
         if (callable.path.length === 0) {
           throw typeError("The tools root is not callable.", callee ?? node)
         }
-        return yield* self.createToolCallPromise(callable.path, args)
+        return yield* this.createToolCallPromise(callable.path, args)
       }
-      if (callable instanceof Fn) return yield* self.invokeFunction(callable, thisValue, args, node)
-      if (callable instanceof Native) {
-        return yield* self.native(() => (callable as Native<R>).call(thisValue, args), node)
+      if (callable instanceof Fn) return yield* this.invokeFunction(callable, thisValue, args, node)
+      if (this.isNative(callable)) {
+        return yield* this.native(() => callable.call(thisValue, args), node)
       }
       throw typeError(`${calleeDescription(callee) ?? "The called value"} is not a function.`, callee ?? node)
     })
+  }
+
+  // Only this interpreter's built-ins can introduce Native values into its frames.
+  private isNative(value: Value): value is Native<R> {
+    return value instanceof Native
   }
 
   // Built-ins throw without a location, synchronously or inside their Effect; the call site supplies it.
@@ -1722,13 +1696,12 @@ class Frame<R> {
   private evaluateCallArguments(
     argNodes: ReadonlyArray<Expression | SpreadElement>,
   ): Effect.Effect<Array<Value>, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const args: Array<Value> = []
       for (const argNode of argNodes) {
         if (argNode.type === "SpreadElement") {
-          const spread = yield* self.evaluateExpression(argNode.argument)
-          const cursor = yield* self.iterate(spread, argNode)
+          const spread = yield* this.evaluateExpression(argNode.argument)
+          const cursor = yield* this.iterate(spread, argNode)
           if (cursor === undefined) throw typeError("Spread arguments require a synchronous iterable.", argNode)
           while (true) {
             const step = yield* cursor.next
@@ -1736,7 +1709,7 @@ class Frame<R> {
             args.push(step.value)
           }
         } else {
-          args.push(yield* self.evaluateExpression(argNode))
+          args.push(yield* this.evaluateExpression(argNode))
         }
       }
       return args
@@ -1745,9 +1718,8 @@ class Frame<R> {
 
   // A callback invoked by a built-in runs below the call that invoked the built-in, so the deeper of the two counts.
   invokeFunction(fn: Fn, thisValue: Value, args: Array<Value>, node?: AstNode): Effect.Effect<Value, unknown, R> {
-    const self = this
     return Effect.flatMap(CallSite, (site) => {
-      const depth = Math.max(self.depth, site.depth) + 1
+      const depth = Math.max(this.depth, site.depth) + 1
       if (depth > MAX_CALL_DEPTH) throw rangeError("Maximum call stack size exceeded", node)
       const invocation = new Frame(this.ctx, new ScopeStack([...fn.capturedScopes, new Map()]), depth)
       const paramScope = invocation.scopes.current()
@@ -1757,7 +1729,7 @@ class Frame<R> {
       if (!fn.arrow && usesArguments(fn)) {
         paramScope.set("arguments", {
           mutable: true,
-          value: new Arguments(self.ctx.builtins.Object, args),
+          value: new Arguments(this.ctx.builtins.Object, args),
           initialized: true,
         })
       }
@@ -1775,7 +1747,7 @@ class Frame<R> {
           if (parameter.type === "RestElement") {
             yield* invocation.declarePattern(
               parameter.argument,
-              new Arr(self.ctx.builtins.Array, args.slice(index)),
+              new Arr(invocation.ctx.builtins.Array, args.slice(index)),
               true,
               parameter,
               true,
@@ -1881,18 +1853,17 @@ class Frame<R> {
   }
 
   private completeGeneratorRequests(state: GeneratorState, asynchronous: boolean): Effect.Effect<void, never, R> {
-    const self = this
-    const result = (value: Value, done: boolean) => record(self.ctx.builtins.Object, { value, done })
-    return Effect.gen(function* () {
+    const result = (value: Value, done: boolean) => record(this.ctx.builtins.Object, { value, done })
+    return Effect.gen({ self: this }, function* () {
       while (true) {
-        const pending = self.dequeueGeneratorRequest(state)
+        const pending = this.dequeueGeneratorRequest(state)
         if (!pending) return
         if (pending.kind === "throw") {
           Deferred.doneUnsafe(pending.response, Exit.fail(new Throw(pending.value)))
           continue
         }
         if (asynchronous && pending.kind === "return") {
-          const resolved = yield* Effect.exit(self.awaitValue(pending.value))
+          const resolved = yield* Effect.exit(this.awaitValue(pending.value))
           Deferred.doneUnsafe(
             pending.response,
             Exit.isSuccess(resolved) ? Exit.succeed(result(resolved.value, true)) : resolved,
@@ -1930,16 +1901,15 @@ class Frame<R> {
 
   private evaluateYieldExpression(node: YieldExpression): Effect.Effect<Value, unknown, R> {
     const argument = node.argument
-    const self = this
-    return Effect.gen(function* () {
-      if (!self.generatorState) throw typeError("yield is only valid inside a generator.", node)
+    return Effect.gen({ self: this }, function* () {
+      if (!this.generatorState) throw typeError("yield is only valid inside a generator.", node)
       if (node.delegate) {
-        const value = argument ? yield* self.evaluateExpression(argument) : undefined
-        return yield* self.delegateYield(value, node)
+        const value = argument ? yield* this.evaluateExpression(argument) : undefined
+        return yield* this.delegateYield(value, node)
       }
-      const value = argument ? yield* self.evaluateExpression(argument) : undefined
-      const yielded = self.generatorAsync ? yield* self.awaitValue(value) : value
-      return yield* self.suspendGenerator(yielded, node)
+      const value = argument ? yield* this.evaluateExpression(argument) : undefined
+      const yielded = this.generatorAsync ? yield* this.awaitValue(value) : value
+      return yield* this.suspendGenerator(yielded, node)
     })
   }
 
@@ -1959,15 +1929,14 @@ class Frame<R> {
   }
 
   private delegateYield(value: Value, node: AstNode): Effect.Effect<Value, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      const cursor = self.builtinCursor(value)
+    return Effect.gen({ self: this }, function* () {
+      const cursor = this.builtinCursor(value)
       if (cursor !== undefined) {
         while (true) {
           const step = yield* cursor.next
           if (step.done) return undefined
           const resumed = yield* Effect.exit(
-            self.suspendGenerator(self.generatorAsync ? yield* self.awaitValue(step.value) : step.value, node),
+            this.suspendGenerator(this.generatorAsync ? yield* this.awaitValue(step.value) : step.value, node),
           )
           if (Exit.isSuccess(resumed)) continue
           const error = Cause.squash(resumed.cause)
@@ -1983,7 +1952,7 @@ class Frame<R> {
         }
       }
 
-      const iterator = yield* self.customIterator(value, node, self.generatorAsync)
+      const iterator = yield* this.customIterator(value, node, this.generatorAsync)
       if (!iterator) throw typeError("yield* requires a compatible iterable value.", node)
       let kind: GeneratorRequestKind = "next"
       let input: Value = undefined
@@ -1991,31 +1960,31 @@ class Frame<R> {
         const method = kind === "next" ? iterator.next : get(iterator.iterator, kind)
         if (method === undefined || method === null) {
           if (kind === "return") return yield* Effect.fail(new GeneratorReturn(input))
-          yield* self.closeIterator(iterator, node, self.generatorAsync)
+          yield* this.closeIterator(iterator, node, this.generatorAsync)
           throw typeError("The delegated iterator does not provide a throw() method.", node)
         }
-        const called = yield* self.call(
-          self.requireIteratorMethod(method, `Iterator ${kind}`, node),
+        const called = yield* this.call(
+          this.requireIteratorMethod(method, `Iterator ${kind}`, node),
           iterator.iterator,
           [input],
           node,
         )
-        const result = self.requireIteratorObject(
-          iterator.asynchronous ? yield* self.awaitValue(called) : called,
+        const result = this.requireIteratorObject(
+          iterator.asynchronous ? yield* this.awaitValue(called) : called,
           `Iterator ${kind}() result`,
           node,
         )
         const done = Boolean(get(result, "done"))
         const resultValue: Value =
-          self.generatorAsync && !iterator.asynchronous
-            ? yield* self.awaitAsyncFromSyncValue(iterator, get(result, "value"), node, kind !== "return" && !done)
+          this.generatorAsync && !iterator.asynchronous
+            ? yield* this.awaitAsyncFromSyncValue(iterator, get(result, "value"), node, kind !== "return" && !done)
             : get(result, "value")
         if (done) {
           if (kind === "return") return yield* Effect.fail(new GeneratorReturn(resultValue))
           return resultValue
         }
 
-        const resumed: Exit.Exit<Value, unknown> = yield* Effect.exit(self.suspendGenerator(resultValue, node))
+        const resumed: Exit.Exit<Value, unknown> = yield* Effect.exit(this.suspendGenerator(resultValue, node))
         if (Exit.isSuccess(resumed)) {
           kind = "next"
           input = resumed.value
@@ -2033,13 +2002,12 @@ class Frame<R> {
 
   private evaluateObjectExpression(node: ObjectExpression): Effect.Effect<Obj, unknown, R> {
     const objectValue = new Obj(this.ctx.builtins.Object)
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       for (const property of node.properties) {
         if (property.type === "SpreadElement") {
-          const spread = yield* self.evaluateExpression(property.argument)
+          const spread = yield* this.evaluateExpression(property.argument)
           if (spread === null || spread === undefined) continue
-          assign(objectValue, enumerableSource(self.ctx, "Object spread", spread, property))
+          assign(objectValue, enumerableSource(this.ctx, "Object spread", spread, property))
           continue
         }
 
@@ -2052,7 +2020,7 @@ class Frame<R> {
         let key: PropertyKey
 
         if (property.computed) {
-          key = yield* self.toPropertyKey(yield* self.evaluateExpression(keyNode), keyNode)
+          key = yield* this.toPropertyKey(yield* this.evaluateExpression(keyNode), keyNode)
         } else if (keyNode.type === "Identifier") {
           key = keyNode.name
         } else if (keyNode.type === "Literal") {
@@ -2067,7 +2035,7 @@ class Frame<R> {
             : key === AsyncIteratorSymbol
               ? "[Symbol.asyncIterator]"
               : String(key)
-        define(objectValue, key, yield* self.evaluateNamed(property.value, name))
+        define(objectValue, key, yield* this.evaluateNamed(property.value, name))
       }
 
       return objectValue
@@ -2077,8 +2045,7 @@ class Frame<R> {
   private evaluateArrayExpression(node: ArrayExpression): Effect.Effect<Arr, unknown, R> {
     const values: Array<Value> = []
 
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       for (const element of node.elements) {
         if (element === null) {
           // A literal elision is a real hole, like JS: extend length without an own index.
@@ -2086,8 +2053,8 @@ class Frame<R> {
           continue
         }
         if (element.type === "SpreadElement") {
-          const spread = yield* self.evaluateExpression(element.argument)
-          const cursor = yield* self.iterate(spread, element)
+          const spread = yield* this.evaluateExpression(element.argument)
+          const cursor = yield* this.iterate(spread, element)
           if (cursor === undefined) throw typeError("Array spread requires a synchronous iterable.", element)
           while (true) {
             const step = yield* cursor.next
@@ -2095,10 +2062,10 @@ class Frame<R> {
             values.push(step.value)
           }
         } else {
-          values.push(yield* self.evaluateExpression(element))
+          values.push(yield* this.evaluateExpression(element))
         }
       }
-      return new Arr(self.ctx.builtins.Array, values)
+      return new Arr(this.ctx.builtins.Array, values)
     })
   }
 
@@ -2108,10 +2075,9 @@ class Frame<R> {
 
     let output = ""
 
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       for (let index = 0; index < quasis.length; index += 1) {
-        const quasi = quasis[index]!
+        const quasi = quasis[index]
         // acorn only omits `cooked` for invalid escapes, which are a parse error outside a tagged template.
         if (typeof quasi.value.cooked !== "string") {
           throw typeError("Invalid template literal quasi.", quasi)
@@ -2120,8 +2086,8 @@ class Frame<R> {
         checkStringLength(output.length)
 
         if (index < expressions.length) {
-          const raw = yield* self.evaluateExpression(expressions[index])
-          output += coerceToString(yield* self.toPrimitive(raw, "string", expressions[index]))
+          const raw = yield* this.evaluateExpression(expressions[index])
+          output += coerceToString(yield* this.toPrimitive(raw, "string", expressions[index]))
           checkStringLength(output.length)
         }
       }
@@ -2133,15 +2099,14 @@ class Frame<R> {
   // `tag\`a${x}b\`` is `tag(strings, x)`: the tag is read like a callee (a member keeps its receiver), the
   // substitutions are evaluated in order, and `strings` carries the escaped source as `strings.raw`.
   private evaluateTaggedTemplate(node: TaggedTemplateExpression): Effect.Effect<Value, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const { callable, thisValue } =
         node.tag.type === "MemberExpression"
-          ? yield* self.readMethod(node.tag)
-          : { callable: yield* self.evaluateExpression(node.tag), thisValue: undefined }
-      const strings = self.ctx.templates.get(node) ?? self.createTemplateObject(node)
-      const values = yield* Effect.forEach(node.quasi.expressions, (expression) => self.evaluateExpression(expression))
-      return yield* self.call(callable, thisValue, [strings, ...values], node, node.tag)
+          ? yield* this.readMethod(node.tag)
+          : { callable: yield* this.evaluateExpression(node.tag), thisValue: undefined }
+      const strings = this.ctx.templates.get(node) ?? this.createTemplateObject(node)
+      const values = yield* Effect.forEach(node.quasi.expressions, (expression) => this.evaluateExpression(expression))
+      return yield* this.call(callable, thisValue, [strings, ...values], node, node.tag)
     })
   }
 
@@ -2178,23 +2143,22 @@ class Frame<R> {
     const propertyNode = node.property
     if (objectNode.type === "Super") throw unsupportedSyntax(objectNode.type, objectNode)
     if (propertyNode.type === "PrivateIdentifier") throw unsupportedSyntax(propertyNode.type, propertyNode)
-    const self = this
-    return Effect.gen(function* () {
-      const objectValue = yield* self.evaluateExpression(objectNode)
+    return Effect.gen({ self: this }, function* () {
+      const objectValue = yield* this.evaluateExpression(objectNode)
       if (objectValue === OptionalShortCircuit) return OptionalShortCircuit
       if ((objectValue === null || objectValue === undefined) && node.optional) return OptionalShortCircuit
 
       const keyValue =
         !node.computed && propertyNode.type === "Identifier"
           ? propertyNode.name
-          : yield* self.evaluateExpression(propertyNode)
+          : yield* this.evaluateExpression(propertyNode)
       // GetValue applies ToObject to the base before ToPropertyKey, so a nullish base throws before the key's own
       // toString runs.
       if (objectValue === null || objectValue === undefined) {
         throw typeError(`Cannot read properties of ${objectValue} (reading '${coerceToString(keyValue)}').`, objectNode)
       }
-      const key = yield* self.toPropertyKey(keyValue, propertyNode)
-      return self.resolveProperty(objectValue, key, objectNode, propertyNode)
+      const key = yield* this.toPropertyKey(keyValue, propertyNode)
+      return this.resolveProperty(objectValue, key, objectNode, propertyNode)
     })
   }
 
@@ -2289,21 +2253,20 @@ class Frame<R> {
     node: MemberExpression,
     compute: (current: Value) => Effect.Effect<{ write: boolean; next: Value; result: Value }, unknown, R>,
   ): Effect.Effect<Value, unknown, R> {
-    const self = this
-    return Effect.gen(function* () {
-      const reference = yield* self.getMemberReference(node)
+    return Effect.gen({ self: this }, function* () {
+      const reference = yield* this.getMemberReference(node)
       if (reference === OptionalShortCircuit || reference instanceof ToolReference || "value" in reference) {
         throw typeError("Only data fields may be assigned.", node)
       }
       if (reference.receiver !== reference.target) {
         throw typeError(
-          `Cannot create property '${String(reference.key)}' on ${typeof reference.receiver} '${String(reference.receiver)}'.`,
+          `Cannot create property '${String(reference.key)}' on ${typeof reference.receiver} '${coerceToString(reference.receiver)}'.`,
           node,
         )
       }
       const key = reference.key
-      const { write, next, result } = yield* compute(self.readReference(reference, node))
-      if (write) self.assignToReference(reference.target, key, next, node)
+      const { write, next, result } = yield* compute(this.readReference(reference, node))
+      if (write) this.assignToReference(reference.target, key, next, node)
       return result
     })
   }
