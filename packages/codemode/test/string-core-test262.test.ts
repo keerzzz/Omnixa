@@ -652,7 +652,7 @@ add(
     [4294967295, 65535],
     [4294967294, 65534],
     [4294967296, 0],
-  ].map(([input, expected]) => ({ label: String(input), args: [input!], expected })),
+  ].map(([input, expected]) => ({ label: String(input), args: [input], expected })),
   true,
 )
 add(
@@ -671,7 +671,7 @@ add(
     [131071, 65535],
     [131072, 0],
     [131073, 1],
-  ].map(([input, expected]) => ({ label: String(input), args: [input!], expected })),
+  ].map(([input, expected]) => ({ label: String(input), args: [input], expected })),
   true,
 )
 add(

@@ -118,6 +118,11 @@ export class Arr extends Obj {
   override iterator() {
     return this.items.values()
   }
+  /** Callers check element attributes before deleting a property or writing a sorted range. */
+  leaveHole(index: number) {
+    // oxlint-disable-next-line typescript-eslint/no-array-delete -- A hole must preserve length and later indices, and be skipped by callbacks.
+    return delete this.items[index]
+  }
 }
 
 /** An object with the [[ErrorData]] slot: what `Error.prototype.toString` and the host boundary recognize as an error. */
@@ -458,7 +463,11 @@ export class Bytes extends Wrapper {
 export type Value = string | number | boolean | null | undefined | symbol | Obj | ToolReference
 
 /** ToString without consulting program-defined methods. */
-export const coerceToString = (value: Value): string => (value instanceof Obj ? value.toString() : String(value))
+export const coerceToString = (value: Value): string => {
+  if (value instanceof Obj) return value.toString()
+  if (value instanceof ToolReference) return "[object Object]"
+  return String(value)
+}
 
 /** ToNumber without consulting program-defined methods; tool references are not numbers. */
 export const coerceToNumber = (value: Value): number => {
@@ -621,7 +630,7 @@ export const remove = (target: Obj, key: PropertyKey): boolean => {
     if (at !== undefined) {
       if (target instanceof Bytes) return !(at in target.bytes)
       if (at in target.items && !target.elements.configurable) return false
-      return delete target.items[at]
+      return target.leaveHole(at)
     }
     if (target instanceof Arr && name === "length") return false
   }

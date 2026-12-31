@@ -101,6 +101,13 @@ export const sortArray = <R>(
   return Effect.map(mergeSort(defined), (items) => [...items, ...Array(undefinedCount).fill(undefined)])
 }
 
+// Setting length leaves indexes absent. map and forEach skip holes but visit explicit undefined values.
+export const sparseItems = (length: number) => {
+  const items: Array<Value> = []
+  items.length = length
+  return items
+}
+
 // Array constructs identically with or without new, like JS.
 export const arrayGlobal = <R>(ctx: Interpreter<R>) => {
   const builtins = ctx.builtins
@@ -111,8 +118,7 @@ export const arrayGlobal = <R>(ctx: Interpreter<R>) => {
     const first = args[0]
     if (typeof first !== "number") return new Arr(into, [first])
     if (!Number.isInteger(first) || first < 0 || first > MAX_ARRAY_LENGTH) throw rangeError("Invalid array length.")
-    // Sparse like JS: Array(3) has holes, and combinator loops already skip them.
-    return new Arr(into, new Array(first))
+    return new Arr(into, sparseItems(first))
   }
   const array = constructor<R>(builtins, proto, {
     name: "Array",
@@ -236,15 +242,14 @@ export const arrayGlobal = <R>(ctx: Interpreter<R>) => {
         const target = mutable(self(thisValue, "sort"))
         const items = target.items
         const length = items.length
-        const holeCount = Array.from({ length }, (_, index) => Object.hasOwn(items, index)).filter((o) => !o).length
-        const itemCount = length - holeCount
+        // Snapshot the occupied range before a comparator can change the array's length.
+        let itemCount = 0
+        for (let index = 0; index < length; index++) {
+          if (Object.hasOwn(items, index)) itemCount++
+        }
         return Effect.map(sortArray(ctx, items, args[0], "Array.sort"), (sorted) => {
-          sorted.slice(0, itemCount).forEach((item, index) => {
-            items[index] = item
-          })
-          Array.from({ length: holeCount }, (_, index) => itemCount + index).forEach((index) => {
-            delete items[index]
-          })
+          for (let index = 0; index < itemCount; index++) items[index] = sorted[index]
+          for (let index = itemCount; index < length; index++) target.leaveHole(index)
           return target
         })
       },
@@ -423,8 +428,7 @@ export const callbackMethods = <R, T extends Obj>(
     iterate("map", 1, (target, receiver, apply) =>
       Effect.gen(function* () {
         const length = target.length
-        const values: Array<Value> = []
-        values.length = length
+        const values = sparseItems(length)
         for (let index = 0; index < length; index += 1) {
           if (!(index in target)) continue
           values[index] = yield* apply([target[index], index, receiver])

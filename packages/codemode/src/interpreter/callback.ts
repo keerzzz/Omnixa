@@ -78,9 +78,7 @@ export const withPrimitives = <R>(
 ): Value | Effect.Effect<Value, unknown, R> => {
   if (!values.some((value) => value instanceof Obj)) return body(values)
   return Effect.flatMap(
-    Effect.forEach(values, (value, index) =>
-      toPrimitive(ctx, value, typeof hints === "string" ? hints : hints[index]!),
-    ),
+    Effect.forEach(values, (value, index) => toPrimitive(ctx, value, typeof hints === "string" ? hints : hints[index])),
     (primitives) => {
       const result = body(primitives)
       return Effect.isEffect(result) ? result : Effect.succeed(result)
