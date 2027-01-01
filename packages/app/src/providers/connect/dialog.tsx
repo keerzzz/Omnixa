@@ -7,7 +7,7 @@ import { Spinner } from "@omnixa/ui/spinner"
 import { TextField } from "@omnixa/ui/text-field"
 import { DialogBody, DialogHeader, DialogTitle, Dialog } from "@omnixa/ui/dialog"
 import { TextInput } from "@omnixa/ui/text-input"
-import { showToast } from "@/shell/notifications/toast"
+import { showRequestError, showToast } from "@/shell/notifications/toast"
 import {
   type Component,
   createEffect,
@@ -1059,14 +1059,16 @@ function ProviderConnection(props: {
     }
 
     dialog.close()
-    await tabs.newDraft(
-      {
-        server: ServerConnection.key(sdk.server),
-        directory: initialDirectory ?? data.location.default().directory,
-      },
-      undefined,
-      selection,
-    )
+    await tabs
+      .newDraft(
+        {
+          server: ServerConnection.key(sdk.server),
+          directory: initialDirectory ?? data.location.default().directory,
+        },
+        undefined,
+        selection,
+      )
+      .catch((cause: unknown) => showRequestError(cause, language.t("common.requestFailed")))
   }
 
   function ConnectionModelList(listProps: { items: ReturnType<typeof connectionModels> }) {

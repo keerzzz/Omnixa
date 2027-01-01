@@ -104,6 +104,38 @@ export async function switchMetaToBuild(
   ])
 }
 
+// Abort the actual IndexedDB transaction after a successful put. A request alone does not commit a draft.
+export async function abortNextDraftWrite(page: Page) {
+  return page.evaluateHandle(() => {
+    const descriptor = Object.getOwnPropertyDescriptors(IDBObjectStore.prototype).put
+    const put = descriptor.value
+    const drafts = IDBKeyRange.bound("omnixa.draft.", "omnixa.draft.\uffff")
+    const aborted = Promise.withResolvers<IDBValidKey>()
+
+    if (!put) throw new Error("Expected the IndexedDB put method")
+
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args)
+      const key = args[1]
+
+      if (
+        this.name === "documents" &&
+        this.transaction.db.name === "omnixa-drafts" &&
+        key !== undefined &&
+        drafts.includes(key)
+      ) {
+        Object.defineProperty(IDBObjectStore.prototype, "put", descriptor)
+        this.transaction.addEventListener("abort", () => aborted.resolve(key))
+        request.addEventListener("success", () => this.transaction.abort())
+      }
+
+      return request
+    }
+
+    return { aborted: aborted.promise }
+  })
+}
+
 // Opens a new-session draft (no sessions by default) and waits until its composer accepts input.
 export async function openDraft(page: Page, input: WorkspaceInput & { draftID?: string }) {
   const draftID = input.draftID ?? `draft_${input.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
