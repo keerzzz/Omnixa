@@ -11,8 +11,7 @@ import { uploads } from "./uploads"
 
 type PromptTarget = {
   current: () => ComposerPrompt
-  cursor: () => number | undefined
-  set: (prompt: ComposerPrompt, cursor?: number) => void
+  set: (prompt: ComposerPrompt) => void
 }
 
 export type ComposerAttachmentConfig = {
@@ -46,14 +45,7 @@ export function createComposerAttachments(
     input.setDraggingType(null)
   }
 
-  const capture = () => {
-    const prompt = input.capture()
-    const editor = input.editor()
-
-    if (!editor) return
-
-    return { prompt, cursor: prompt.cursor() ?? cursorPosition(editor) }
-  }
+  const capture = () => (input.editor() ? input.capture() : undefined)
 
   // Uploads this composer started; they finish (or fail) even if the composer unmounts.
   const [pending, setPending] = createStore<{ ids: string[] }>({ ids: [] })
@@ -76,27 +68,20 @@ export function createComposerAttachments(
     return true
   }
 
-  const addInline = async (
-    file: File,
-    mime: string,
-    target: NonNullable<ReturnType<typeof capture>>,
-    clipboard: boolean,
-  ) => {
+  const addInline = async (file: File, mime: string, target: PromptTarget, clipboard: boolean) => {
     const blob = input.store ? await input.store(file) : await createBlobReference(file)
     const sourcePath = input.getPathForFile?.(file) || undefined
 
+    const prompt = target.current()
+
     // Native clipboard images arrive with a fresh timestamped filename on every paste, so identical
     // clipboard content is matched on bytes alone.
-    const duplicate = target.prompt
-      .current()
-      .some(
-        (part) =>
-          part.type === "image" &&
-          part.blob.id === blob.id &&
-          (sourcePath
-            ? part.sourcePath === sourcePath
-            : !part.sourcePath && (clipboard || part.filename === file.name)),
-      )
+    const duplicate = prompt.some(
+      (part) =>
+        part.type === "image" &&
+        part.blob.id === blob.id &&
+        (sourcePath ? part.sourcePath === sourcePath : !part.sourcePath && (clipboard || part.filename === file.name)),
+    )
 
     if (duplicate) {
       input.duplicate()
@@ -105,32 +90,26 @@ export function createComposerAttachments(
     }
 
     const attachment: ImageAttachmentPart = { type: "image", id: uuid(), filename: file.name, sourcePath, mime, blob }
-    target.prompt.set([...target.prompt.current(), attachment], target.cursor)
+    target.set([...prompt, attachment])
 
     return true
   }
 
-  const addPath = (
-    target: NonNullable<ReturnType<typeof capture>>,
-    attachment: Pick<PathAttachmentPart, "filename" | "mime" | "path">,
-  ) => {
-    if (target.prompt.current().some((part) => part.type === "path" && part.path === attachment.path)) {
+  const addPath = (target: PromptTarget, attachment: Pick<PathAttachmentPart, "filename" | "mime" | "path">) => {
+    const prompt = target.current()
+
+    if (prompt.some((part) => part.type === "path" && part.path === attachment.path)) {
       input.duplicate()
 
       return true
     }
 
-    target.prompt.set([...target.prompt.current(), { type: "path", id: uuid(), ...attachment }], target.prompt.cursor())
+    target.set([...prompt, { type: "path", id: uuid(), ...attachment }])
 
     return true
   }
 
-  const stage = async (
-    file: File,
-    mime: string,
-    target: NonNullable<ReturnType<typeof capture>>,
-    destination: AttachmentDestination,
-  ) => {
+  const stage = async (file: File, mime: string, target: PromptTarget, destination: AttachmentDestination) => {
     const id = uuid()
     setPending("ids", (ids) => [...ids, id])
 
@@ -330,20 +309,6 @@ async function attachmentMime(file: File) {
   if (bytes.length > 0 && control / bytes.length > 0.3) return binary
 
   return "text/plain"
-}
-
-function cursorPosition(editor: HTMLElement) {
-  const selection = window.getSelection()
-
-  if (!selection || selection.rangeCount === 0) return 0
-  const range = selection.getRangeAt(0)
-
-  if (!editor.contains(range.startContainer)) return 0
-  const before = range.cloneRange()
-  before.selectNodeContents(editor)
-  before.setEnd(range.startContainer, range.startOffset)
-
-  return before.toString().replace(/\u200B/g, "").length
 }
 
 function largePaste(text: string) {

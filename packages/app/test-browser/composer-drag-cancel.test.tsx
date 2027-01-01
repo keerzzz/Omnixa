@@ -10,7 +10,7 @@ test("clears drag state on platform cancellation", async () => {
 
   const dispose = render(() => {
     createComposerAttachments({
-      capture: () => ({ current: () => [], cursor: () => 0, set: () => {} }),
+      capture: () => ({ current: () => [], set: () => {} }),
       editor: () => undefined,
       focusEditor: () => {},
       addPart: () => false,
