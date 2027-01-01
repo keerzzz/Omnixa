@@ -623,6 +623,7 @@ test("Undo keeps a bound prompt in a separate recoverable draft while preserving
   await expect.poll(() => scopes).toContain("account-b")
   await view.input.fill("current draft for account B")
   await expect(view.input).toHaveText("current draft for account B")
+  await expect(view.composer.locator('[data-action="composer-model"]')).toHaveText("Queue Model")
   await page.locator('input[type="file"]').setInputFiles([
     { name: "b.png", mimeType: "image/png", buffer: Buffer.from(image, "base64") },
     { name: "b.txt", mimeType: "text/plain", buffer: Buffer.from("account B attachment") },
