@@ -52,6 +52,9 @@
       "dependsOn": ["^build"],
       "outputs": []
     },
+    "@omnixa/schema#test": {
+      "outputs": []
+    },
     "@omnixa/script#test": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/script/lint-changed.ts"],
       "outputs": []
@@ -62,6 +65,10 @@
     },
     "@omnixa/app#test": {
       "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@omnixa/theme#test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/tui/src/theme/assets/omnixa.json"],
       "outputs": []
     },
     "@omnixa/ui#test": {
