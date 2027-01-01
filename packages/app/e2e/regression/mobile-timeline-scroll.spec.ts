@@ -90,6 +90,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
         })
       })
       await setupTimeline(page, {
+        heldImages: true,
         messages: [
           userMessage(),
           assistantMessage(
@@ -125,6 +126,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
         touchPoints: [{ x: bounds.x + 120, y: bounds.y + 5 }],
       })
       image.resolve()
+      await page.waitForLoadState("load")
 
       for (const [index, row] of rows.entries()) {
         await expect(images[index]).toHaveJSProperty("naturalHeight", 600)
@@ -455,6 +457,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
           })
 
         const fixture = await setupTimeline(page, {
+          heldImages: growsDuringDrag || growsBeforeDrag,
           messages: [
             userMessage(),
             assistantMessage(
@@ -544,8 +547,10 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
         await expect.poll(() => scroller.evaluate((element) => element.scrollHeight)).toBe(extent)
 
         if (growsBeforeDrag) {
-          image.resolve()
           const diagram = page.getByAltText("Earlier diagram", { exact: true })
+          await expect(diagram).toHaveJSProperty("complete", false)
+          image.resolve()
+          await page.waitForLoadState("load")
           await expect(diagram).toHaveJSProperty("naturalHeight", 4000)
           await expect
             .poll(() =>
@@ -610,8 +615,11 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
             const prefixHeight = await prefix.evaluate((element) => element.getBoundingClientRect().height)
             const extent = await scroller.evaluate((element) => element.scrollHeight)
             // More content can arrive after the thumb has already captured the pointer.
+            const diagram = page.getByAltText("Earlier diagram", { exact: true })
+            await expect(diagram).toHaveJSProperty("complete", false)
             image.resolve()
-            await expect(page.getByAltText("Earlier diagram", { exact: true })).toHaveJSProperty("naturalHeight", 300)
+            await page.waitForLoadState("load")
+            await expect(diagram).toHaveJSProperty("naturalHeight", 300)
             await expect
               .poll(() => prefix.evaluate((element) => element.getBoundingClientRect().height))
               .toBeGreaterThan(prefixHeight)
@@ -662,6 +670,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
           })
 
           const fixture = await setupTimeline(page, {
+            heldImages: true,
             messages: [
               userMessage(),
               assistantMessage(
@@ -817,8 +826,10 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
             .toBeLessThan(0)
           await expect(anchor).toBeInViewport()
           const before = await anchor.evaluate((element) => element.getBoundingClientRect().top)
-          image.resolve()
           const loaded = page.getByAltText("Delayed image", { exact: true })
+          await expect(loaded).toHaveJSProperty("complete", false)
+          image.resolve()
+          await page.waitForLoadState("load")
           await expect(loaded).toHaveJSProperty("naturalHeight", 300)
           await expect
             .poll(() =>
