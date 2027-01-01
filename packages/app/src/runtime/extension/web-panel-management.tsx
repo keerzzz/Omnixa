@@ -9,6 +9,11 @@ import type {
 import { Button } from "@omnixa/ui/button"
 import { useLanguage } from "@/runtime/i18n/language"
 
+type ManagementBridge = Pick<
+  WebPanelBridgeClient,
+  "managementStatus" | "managementMount" | "handoffPort" | "onPort" | "onMountInvalidated" | "unmount"
+>
+
 export type ManagementTargetOption = {
   readonly key: string
   readonly serverID: string
@@ -22,7 +27,7 @@ export type ManagementTargetOption = {
  * after the user clicks Manage and the entry reports available. This is not a `SettingsPage` and has no other entry.
  */
 export function WebPanelManagementEntry(props: {
-  readonly bridge: WebPanelBridgeClient
+  readonly bridge: ManagementBridge
   readonly panel: WebPanelInstalledSummary
   readonly targets: readonly ManagementTargetOption[]
 }) {
@@ -167,7 +172,7 @@ export function WebPanelManagementEntry(props: {
 
 /** Dedicated management view: mounts the isolated management page and owns its single-use port handoff. */
 function WebPanelManagementView(props: {
-  readonly bridge: WebPanelBridgeClient
+  readonly bridge: ManagementBridge
   readonly extensionId: string
   readonly title: string
   readonly target: WebPanelMountTarget

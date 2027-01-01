@@ -1479,9 +1479,7 @@ test.describe("revert", () => {
 })
 
 test.describe("session management", () => {
-  test("shows saved Delegation identities, original results, and an acknowledged control across reload", async ({
-    page,
-  }, testInfo) => {
+  async function openSavedDelegation(page: Page, status: "running" | "completed") {
     const sessionID = "ses_collaboration"
     const fullResult = "Original worker evidence: first line\nLast line retained from the actual Tool result."
     const previousResult = "Previous attempt error: first line\n\nRetained full error details."
@@ -1492,7 +1490,7 @@ test.describe("session management", () => {
         id: "dlg_ui",
         parentSessionID: sessionID,
         title: "Review the complete recovered collaboration 中文长标题",
-        status: "running",
+        status,
         rejectionBlocked: true,
         rejectionReason: "Saved reviewer rejection",
         rejectionParticipantID: "par_two",
@@ -1606,6 +1604,8 @@ test.describe("session management", () => {
       barrier: { passed: false, reason: "Pending reviewer evidence", completionEligible: false },
       softExpired: false,
     }
+
+    if (status === "completed") value.participants[0].runtimeStatus = "running"
 
     const messages: SessionMessageInfo[] = [
       { id: "msg_collaboration_prompt", type: "user", text: "Review the recovered work", time: { created: 1 } },
@@ -1772,14 +1772,38 @@ test.describe("session management", () => {
     await openTechnical()
     await showTopology()
     const node = collaboration.locator('[data-slot="monitor-diagram"] [data-slot="dag-node-button"]')
-    const indicator = collaboration.locator('[data-slot="delegation-row"] [data-slot="task-running-indicator"]')
     const runningTab = page.getByRole("tab", { name: "Task delegation", exact: true })
     await expect(node).toHaveCount(1)
     await expect(node).toHaveAttribute("data-running", "false")
-    value.participants[0].runtimeStatus = "running"
+
+    return {
+      workspace,
+      value,
+      collaboration,
+      openTechnical,
+      showTopology,
+      node,
+      runningTab,
+      resultReads,
+      fullResult,
+      previousResult,
+      externalResult,
+      calls,
+      state,
+    }
+  }
+
+  test("updates Delegation running indicators on permission changes and completion across reloads", async ({
+    page,
+  }) => {
+    const fixture = await openSavedDelegation(page, "running")
+    const node = fixture.node
+    const runningTab = fixture.runningTab
+    const indicator = fixture.collaboration.locator('[data-slot="delegation-row"] [data-slot="task-running-indicator"]')
+    fixture.value.participants[0].runtimeStatus = "running"
     await page.reload()
-    await openTechnical()
-    await showTopology()
+    await fixture.openTechnical()
+    await fixture.showTopology()
     await expect(node).toHaveAttribute("data-running", "true")
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveText("1")
     await expect
@@ -1788,12 +1812,12 @@ test.describe("session management", () => {
     await page.emulateMedia({ reducedMotion: "reduce" })
     await expect.poll(() => indicator.evaluate((element) => getComputedStyle(element).animationName)).toBe("none")
     await page.emulateMedia({ reducedMotion: "no-preference" })
-    await workspace.push([
+    await fixture.workspace.push([
       {
         id: "evt_icon_permission_waiting",
         type: "permission.asked",
         created: 10,
-        location: { directory: workspace.directory },
+        location: { directory: fixture.workspace.directory },
         data: {
           id: "per_icon_waiting",
           sessionID: "ses_par_one",
@@ -1805,27 +1829,39 @@ test.describe("session management", () => {
     ])
     await expect(node).toHaveAttribute("data-running", "false")
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveCount(0)
-    await workspace.push([
+    await fixture.workspace.push([
       {
         id: "evt_icon_permission_resumed",
         type: "permission.replied",
         created: 11,
-        location: { directory: workspace.directory },
+        location: { directory: fixture.workspace.directory },
         data: { sessionID: "ses_par_one", requestID: "per_icon_waiting", reply: "once" },
       },
     ])
     await expect(node).toHaveAttribute("data-running", "true")
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveText("1")
-    value.delegation.status = "completed"
+    // Completed ownership wins even if the participant's last runtime observation is still running.
+    fixture.value.delegation.status = "completed"
     await page.reload()
-    await showTopology()
+    await fixture.showTopology()
     await expect(node).toHaveAttribute("data-running", "false")
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveCount(0)
-    // Completed ownership wins even if the participant's last runtime observation is still running.
+    expect(fixture.resultReads).toEqual([])
+    expect(fixture.calls).toEqual([])
+  })
+
+  test("shows saved Delegation identities, original results, and an acknowledged control across reload", async ({
+    page,
+  }, testInfo) => {
+    const fixture = await openSavedDelegation(page, "completed")
+    const collaboration = fixture.collaboration
+    const value = fixture.value
+
+    await expect(fixture.runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveCount(0)
     value.participants[0].runtimeStatus = "idle"
     value.delegation.status = "running"
     await page.reload()
-    await openTechnical()
+    await fixture.openTechnical()
     await expect(collaboration.getByRole("heading", { name: value.delegation.title, exact: true })).toBeVisible()
     await expect(collaboration.getByText("Saved reviewer rejection", { exact: true })).toBeVisible()
     const first = collaboration.getByRole("listitem", { name: "Participant: build · par_one", exact: true })
@@ -1855,18 +1891,18 @@ test.describe("session management", () => {
     const previous = first.locator('[data-slot="delegation-receipt"]').filter({ hasText: "Previous attempt" })
     await expect(previous.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0)
     await previous.getByRole("button", { name: "Open full result", exact: true }).click()
-    await expect(previous.locator("pre")).toHaveText(previousResult)
+    await expect(previous.locator("pre")).toHaveText(fixture.previousResult)
     const previousDetails = previous.getByRole("button", { name: "Execution details", exact: true })
     await expect(previousDetails).toHaveAttribute("aria-expanded", "false")
     await previousDetails.click()
     await expect(previousDetails).toHaveAttribute("aria-expanded", "true")
     await expect(previous.locator("code")).toHaveText("tsk_previous")
     await external.getByRole("button", { name: "Open full result", exact: true }).click()
-    await expect(external.locator("pre")).toHaveText(externalResult)
+    await expect(external.locator("pre")).toHaveText(fixture.externalResult)
     const completed = first.locator('[data-slot="delegation-receipt"]').filter({ hasText: "Attempt 2 · Completed" })
     await completed.getByRole("button", { name: "Open full result", exact: true }).click()
-    await expect(completed.locator("pre")).toHaveText(fullResult)
-    expect(resultReads).toEqual([
+    await expect(completed.locator("pre")).toHaveText(fixture.fullResult)
+    expect(fixture.resultReads).toEqual([
       {
         delegationID: "dlg_ui",
         turnID: "trn_saved",
@@ -1899,20 +1935,20 @@ test.describe("session management", () => {
     await collaboration.getByRole("button", { name: "Interrupt delegation", exact: true }).click()
     await expect(collaboration.getByRole("status")).toHaveText("Interrupt requested.")
     await expect(collaboration.getByRole("alert")).toContainText("Saved collaboration is temporarily unavailable")
-    expect(state.actionCount).toBe(1)
-    expect(calls).toEqual([
+    expect(fixture.state.actionCount).toBe(1)
+    expect(fixture.calls).toEqual([
       { action: "interrupt", delegationID: "dlg_ui", directory: "C:/Omnixa/Delegation consumer", body: {} },
     ])
-    state.unreadable = false
+    fixture.state.unreadable = false
     await collaboration.getByRole("button", { name: "Reload collaborations", exact: true }).click()
     await expect(collaboration.getByRole("alert")).toHaveCount(0)
 
     const original = first
       .locator('[data-slot="delegation-receipt"]')
-      .filter({ has: page.getByText(fullResult, { exact: true }) })
+      .filter({ has: page.getByText(fixture.fullResult, { exact: true }) })
 
     await original.getByText("Open full result", { exact: true }).click()
-    await expect(page.getByText(fullResult, { exact: true })).toBeVisible()
+    await expect(page.getByText(fixture.fullResult, { exact: true })).toBeVisible()
 
     const group = page.locator('[data-component="collapsed-tool-group"][data-timeline-part-ids*="call_collaboration"]')
 
@@ -1932,7 +1968,7 @@ test.describe("session management", () => {
     await expect(originalTool.getByText("prompt=Review the recovered work", { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath("collaboration-original-tool.png") })
     await openSidePanel(page, "Task delegation")
-    await openTechnical()
+    await fixture.openTechnical()
     await first.getByRole("button", { name: "Open as main session", exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_par_one$/)
     await expectSessionTitle(page, "Saved worker result")
@@ -1942,11 +1978,11 @@ test.describe("session management", () => {
     await expectSessionTitle(page, "Delegation consumer")
     await page.setViewportSize({ width: 390, height: 844 })
     await openSidePanel(page, "Task delegation")
-    await openTechnical()
+    await fixture.openTechnical()
     await expect(collaboration.getByRole("heading", { name: value.delegation.title, exact: true })).toBeVisible()
     await expect(second).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath("collaboration-narrow.png") })
-    expect(state.actionCount).toBe(1)
+    expect(fixture.state.actionCount).toBe(1)
   })
 
   test("SC02 ordinary subagents keep sources, live state, and Related sessions beside Delegations", async ({
