@@ -5,7 +5,7 @@ export function isAttachment(part: ContentPart): part is ImageAttachmentPart | P
   return part.type === "image" || part.type === "path"
 }
 
-export function clonePrompt(prompt: Prompt): Prompt {
+export function clonePrompt<T extends ContentPart>(prompt: readonly T[]): T[] {
   return prompt.map((part) => {
     if (part.type === "file") return { ...part, selection: part.selection ? { ...part.selection } : undefined }
 

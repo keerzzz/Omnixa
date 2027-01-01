@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { Schema } from "effect"
-import { NO_PROVIDER, SERVER, T0, provider, sessionHref } from "../utils/app"
+import { NO_PROVIDER, SERVER, T0, holdRoute, provider, sessionHref } from "../utils/app"
 import { mockWorkspace, openDraft, openSession } from "../utils/workspace"
 import { attachSession } from "../utils/side-panel"
 import { installSseTransport } from "../utils/sse-transport"
@@ -670,11 +670,13 @@ test("replaces only the selected text and leaves the caret after the paste", asy
 
 test("shows the dropzone and attaches a dropped file", async ({ page }) => {
   const writes: { path: string; directory: string; body: string }[] = []
-  await openDraft(page, {
+
+  const workspace = await openDraft(page, {
     name: "ComposerDraft",
     provider: NO_PROVIDER,
     onFileWrite: (write) => void writes.push(write),
   })
+
   const surface = page.locator('[data-component="new-session"]')
   const dropzone = page.locator('[data-component="session-dropzone"]')
 
@@ -685,6 +687,15 @@ test("shows the dropzone and attaches a dropped file", async ({ page }) => {
     return value
   })
 
+  const upload = await holdRoute(
+    page,
+    (url) => url.origin === SERVER && url.pathname === "/api/experimental/fs/write",
+    {
+      method: "POST",
+    },
+  )
+
+  await workspace.editor.fill("body")
   await expect(dropzone).toHaveCount(0)
   await surface.dispatchEvent("dragover", { dataTransfer: transfer })
   await expect(dropzone).toHaveAttribute("data-visible", "true")
@@ -693,6 +704,15 @@ test("shows the dropzone and attaches a dropped file", async ({ page }) => {
   await surface.dispatchEvent("drop", { dataTransfer: transfer })
   await expect(page.locator('[data-component="composer-attachments"]')).toContainText("dropzone.txt")
   await expect(dropzone).toHaveCount(0)
+  // Complete the upload after the browser moves the caret, before keyup records its new position.
+  await upload.arrived
+  await expect(workspace.editor).toBeFocused()
+  await page.keyboard.down("Home")
+  upload.release()
+  await expect(page.getByRole("button", { name: "Remove attachment", exact: true })).toBeVisible()
+  await page.keyboard.up("Home")
+  await page.keyboard.type("first ")
+  await expect(workspace.editor).toHaveText("first body")
   // The file is uploaded to its own directory in the server's temporary directory, then attached by path.
   await expect
     .poll(() => writes)
