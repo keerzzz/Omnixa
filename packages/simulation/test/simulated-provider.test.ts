@@ -6,11 +6,13 @@ import { Agent } from "@omnixa/core/agent"
 import { Config } from "@omnixa/core/config"
 import { Database } from "@omnixa/core/database/database"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
+import { httpClient } from "@omnixa/util/effect/app-node-platform"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Bus } from "@omnixa/core/bus"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-services"
+import { ModelsDev } from "@omnixa/core/models-dev"
 import { Plugin } from "@omnixa/core/plugin"
 import { SdkPlugins } from "@omnixa/core/plugin/sdk"
 import { AbsolutePath } from "@omnixa/core/schema"
@@ -19,6 +21,7 @@ import { SessionMessage } from "@omnixa/core/session/message"
 import { Tool } from "@omnixa/core/tool"
 import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
 import type { Scope } from "effect/Scope"
+import { SimulationNetwork } from "../src/backend/network"
 import { SimulatedProvider } from "../src/backend/simulated-provider"
 import { availableEndpoint, connect } from "./fixture/websocket"
 
@@ -121,7 +124,7 @@ test("replays an invocation to a controller that attaches after it opens", async
 })
 
 test("replaces the previous attached controller", async () => {
-  const endpoint = availableEndpoint()
+  const endpoint = await availableEndpoint()
   await Effect.runPromise(
     Effect.gen(function* () {
       const provider = yield* SimulatedProvider.Service
@@ -213,7 +216,7 @@ test("fails the provider stream when Drive disconnects the invocation", async ()
 })
 
 test("controls arbitrary tools through scoped SDK overlays", async () => {
-  const endpoint = availableEndpoint()
+  const endpoint = await availableEndpoint()
   const directory = await mkdtemp(join(tmpdir(), "omnixa-simulated-tools-"))
   const secondDirectory = join(directory, "second")
   await mkdir(secondDirectory)
@@ -657,14 +660,14 @@ const request: SimulatedProvider.ProviderRequest = {
   body: { model: "gpt-5", messages: [{ role: "user", content: "Hello" }] },
 }
 
-function runProvider<E>(
+async function runProvider<E>(
   body: (
     provider: SimulatedProvider.Interface,
     socket: WebSocket,
     messages: Queue.Queue<unknown>,
   ) => Effect.Effect<void, E, Scope>,
 ) {
-  const endpoint = availableEndpoint()
+  const endpoint = await availableEndpoint()
   return Effect.runPromise(
     Effect.gen(function* () {
       const provider = yield* SimulatedProvider.Service
@@ -690,7 +693,11 @@ const toolLifecycleLayer = (endpoint: string) => {
   })
   return AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node, provider]),
-    [Config.node.replace(Config.testLayer())],
+    [
+      Config.node.replace(Config.testLayer()),
+      ModelsDev.node.replace(ModelsDev.configured({ fetch: false })),
+      httpClient.replace(SimulationNetwork.layer()),
+    ],
   )
 }
 

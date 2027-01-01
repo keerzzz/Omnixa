@@ -195,6 +195,7 @@ describe("HTTP", () => {
     test("records to disk when the cassette is missing", async () => {
       using directory = tempDirectory("http-recorder-auto-record-")
       using server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch: () =>
           new Response('{"reply":"recorded"}', {
@@ -214,6 +215,7 @@ describe("HTTP", () => {
       const first = Promise.withResolvers<void>()
       const completed: string[] = []
       using server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch: async (request) => {
           const name = new URL(request.url).pathname.slice(1)
@@ -253,6 +255,7 @@ describe("HTTP", () => {
     test("returns the live response while persisting its redacted snapshot", async () => {
       using directory = tempDirectory("http-recorder-live-response-")
       using server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch: () =>
           new Response(JSON.stringify({ access_token: "live-secret", safe: true }), {
@@ -279,6 +282,7 @@ describe("HTTP", () => {
     test("reconstructs responses with null-body statuses", async () => {
       using directory = tempDirectory("http-recorder-no-content-")
       using server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch: () => new Response(null, { status: 204 }),
       })
@@ -299,6 +303,7 @@ describe("HTTP", () => {
       using directory = tempDirectory("http-recorder-binary-")
       const expected = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00, 0x80])
       using server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch: () => new Response(expected, { headers: { "content-type": "image/png" } }),
       })
