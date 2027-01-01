@@ -107,8 +107,7 @@ export function createComposerEditor(input: {
         ...input.attachments,
         capture: () => ({
           current: () => draft.state.prompt,
-          cursor: () => draft.state.cursor,
-          set: (prompt, cursor) => draft.setPrompt(prompt, cursor),
+          set: (prompt) => draft.setPrompt(prompt),
         }),
         editor: () => editor,
         focusEditor: () => editor?.focus(),

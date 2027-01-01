@@ -14,7 +14,6 @@ function target() {
     prompt: store,
     capture: {
       current: () => store.prompt,
-      cursor: () => store.cursor,
       set: (prompt: ComposerPrompt, cursor = store.cursor) => setStore({ prompt, cursor }),
     },
   }
@@ -22,7 +21,7 @@ function target() {
 
 describe("Composer attachment ownership", () => {
   test("keeps an async attachment with the Composer where it started", async () => {
-    await new Promise<void>((resolveTest, rejectTest) => {
+    const cursor = await new Promise<number>((resolveTest, rejectTest) => {
       createRoot((dispose) => {
         const first = target()
         const second = target()
@@ -48,16 +47,22 @@ describe("Composer attachment ownership", () => {
           store: () => stored.promise,
         })
 
+        first.capture.set([{ type: "text", content: "body", start: 0, end: 4 }], 4)
+
         const pending = attachments.addAttachments([new File(["image"], "image.png", { type: "image/png" })])
+
+        first.capture.set(first.prompt.prompt, 2)
         active = second.capture
         stored.resolve({ id: "blob-1", url: "blob:test" })
         void pending.then(() => {
           expect(first.prompt.prompt.some((part) => part.type === "image" && part.blob.id === "blob-1")).toBe(true)
           expect(second.prompt.prompt.some((part) => part.type === "image")).toBe(false)
           dispose()
-          resolveTest()
+          resolveTest(first.prompt.cursor)
         }, rejectTest)
       })
     })
+
+    expect(cursor).toBe(2)
   })
 })
