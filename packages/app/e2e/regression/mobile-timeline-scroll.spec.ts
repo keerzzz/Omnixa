@@ -114,6 +114,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
       const heights = await Promise.all(
         rows.map((row) => row.evaluate((element) => element.getBoundingClientRect().height)),
       )
+
       const imageHeights = await Promise.all(
         images.map((image) => image.evaluate((element) => element.getBoundingClientRect().height)),
       )
@@ -137,6 +138,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
               row.evaluate((element) => element.getBoundingClientRect().height),
               images[index].evaluate((element) => element.getBoundingClientRect().height),
             ])
+
             return size[0] - heights[index] - (size[1] - imageHeights[index])
           })
           .toBeCloseTo(0, 1)
@@ -155,7 +157,12 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
           .toBeCloseTo(before + step * 30 - 15, 0)
       }
 
-      await devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      // Model a stationary release. A quick lift after the last move triggers native momentum scrolling.
+      await devtools.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+        timestamp: Date.now() / 1000 + 0.2,
+      })
       await expect(reading.timeline.locator('[data-orientation="vertical"][data-visible="false"]')).toHaveCount(1)
       expect(await reading.anchor.evaluate((element) => element.getBoundingClientRect().top)).toBeCloseTo(
         before + 615,
@@ -316,10 +323,12 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
         }
 
         await devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+
         if (nestedStart) {
           await nested.blur()
           await expect(nested).not.toBeFocused()
         }
+
         await expect(root.locator('[data-orientation="vertical"][data-visible="false"]')).toHaveCount(1)
         const released = await tail.evaluate((element) => element.getBoundingClientRect().top)
         await timeline.send(
@@ -499,6 +508,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
           growsBeforeDrag ? 1200 : handoff.key === "latest" ? 800 : 80,
         )
         await expect(timeline.locator('[data-orientation="vertical"][data-visible="false"]')).toHaveCount(1)
+
         const latest = page
           .locator('[data-slot="session-chat-panel"]')
           .getByRole("button", { name: "Jump to latest", exact: true })
@@ -636,10 +646,12 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
         if (toStart) await expect(first).toBeInViewport()
 
         if (!toStart) await expect(page.getByText("Reading 59.", { exact: true })).toBeInViewport()
+
         if (handoff.key !== "latest" && !usesScrollbar) {
           await scroller.blur()
           await expect(scroller).not.toBeFocused()
         }
+
         await expect(timeline.locator('[data-orientation="vertical"][data-visible="false"]')).toHaveCount(1)
 
         if (handoff.held) await devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
@@ -724,10 +736,12 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
               await scroller.evaluate((element) => (element.scrollTop += 300))
               await page.screenshot()
               await expect(hidden).toHaveCount(1)
+
               if (await anchor.count())
                 readingPositions.push(
                   await anchor.evaluate((element) => {
                     const root = element.closest<HTMLElement>("[data-scrollable]")!
+
                     return root.scrollTop + element.getBoundingClientRect().top - root.getBoundingClientRect().top
                   }),
                 )
@@ -780,6 +794,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
 
           const unloaded = page.getByAltText("Delayed image", { exact: true })
           const imageRow = scroller.locator("[data-timeline-key]", { has: unloaded })
+
           // Native momentum ends at different rows across devices. Reading-position
           // compensation applies to earlier content entirely above the visible fold.
           if (detach === "scroll") {
@@ -796,6 +811,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
               .poll(() =>
                 imageRow.evaluate((row) => {
                   const content = row.querySelector<HTMLElement>("[data-index]")!
+
                   return (
                     content.style.minHeight === "" &&
                     Math.abs(row.getBoundingClientRect().height - content.offsetHeight) < 0.5
@@ -815,6 +831,7 @@ for (const device of ["Pixel 7", "iPhone 13"]) {
               root.scrollTop += Math.max(0, row.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 1)
             })
           }
+
           await expect
             .poll(() =>
               imageRow.evaluate(
@@ -939,12 +956,14 @@ test("painted motion rejects a prompt whose pixels disappear", async ({ page }) 
   frames.push((await page.screenshot({ type: "jpeg" })).toString("base64"))
   await prompt.evaluate((element) => element.style.removeProperty("transform"))
   frames.push((await page.screenshot({ type: "jpeg" })).toString("base64"))
+
   // Deliver the missing frame first. Its paint time still puts it between the two visible frames.
   const painted = await readPromptMotion(
     page,
     [1, 0, 2].map((timestamp) => ({ timestamp, data: frames[timestamp] })),
     view,
   )
+
   expect(painted.positions.map((position) => position.top !== null)).toEqual([true, false, true])
   expect(promptMotionIssues(painted.positions)).toEqual([{ frame: 1, reason: "missing" }])
 })

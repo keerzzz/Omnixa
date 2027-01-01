@@ -110,6 +110,8 @@ for (const direction of ["ltr", "rtl"]) {
 
         if (width < 768) {
           await expect(page.getByRole("dialog", { name: "Choose model variant", exact: true })).toBeHidden()
+          // The fading backdrop can still intercept the next click and make Playwright scroll the story.
+          await expect(page.locator('[data-slot="mobile-drawer-overlay"]')).toHaveCount(0)
         }
 
         await expect(variant).toBeFocused()
