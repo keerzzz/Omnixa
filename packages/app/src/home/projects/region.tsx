@@ -11,7 +11,7 @@ export function HomeProjects(props: {
   dropdown?: boolean
   docked?: boolean
   onToggleProject?: (server: ServerConnection.Any, project: LocalProject) => void
-  projectChildren?: (server: ServerConnection.Any, project: LocalProject) => JSX.Element
+  projectChildren?: (server: ServerConnection.Any, project: () => LocalProject) => JSX.Element
   projectStatus?: (server: ServerConnection.Any, project: LocalProject) => JSX.Element
   unseenCount?: (server: ServerConnection.Any, project: LocalProject) => number
   onClearNotifications?: (server: ServerConnection.Any, project: LocalProject) => void
