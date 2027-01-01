@@ -1556,129 +1556,141 @@ test.each([
   }
 })
 
-test.each(["success", "failure"] as const)(
-  "an old create %s cannot change a same-ID replacement awaiting its reply",
-  async (outcome) => {
-    const original: SessionInfo = {
-      ...session(0),
-      id: "ses_recreated",
-      title: "Old session",
-      outcome: undefined,
-      location: { directory: "/project/old" },
-      time: { created: 1, updated: 1 },
-    }
-    const replacement: SessionInfo = {
-      ...original,
-      title: "Replacement session",
-      location: { directory: "/project/new" },
-      time: { created: 3, updated: 3 },
-    }
-    const accepted = Promise.withResolvers<void>()
-    const started = Promise.withResolvers<void>()
-    const previous = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const failure = new TypeError("Old create response was lost after acceptance")
-    const setup = taskFixture(async (request) => {
-      expect(request.method).toBe("POST")
-      expect(request.url).toBe("http://omnixa.local/api/session")
-      if (setup.requests.length === 1) {
-        // The server has created the first Session before its response is held.
-        const response = Response.json({ data: original })
-        accepted.resolve()
-        await previous.promise
-        if (outcome === "failure") throw failure
-        return response
-      }
-      expect(setup.requests).toHaveLength(2)
-      const response = Response.json({ data: replacement })
-      started.resolve()
-      await release.promise
+test.each([
+  ["fresh", "success", "success"],
+  ["fresh", "failure", "success"],
+  ["adopted", "success", "success"],
+  ["adopted", "success", "failure"],
+  ["adopted", "failure", "success"],
+] as const)("an old %s create %s cannot change a same-ID replacement before its %s", async (origin, outcome, next) => {
+  const original: SessionInfo = {
+    ...session(0),
+    id: "ses_recreated",
+    title: "Old session",
+    outcome: undefined,
+    location: { directory: "/project/old" },
+    time: { created: 1, updated: 1 },
+  }
+  const replacement: SessionInfo = {
+    ...original,
+    title: "Replacement session",
+    location: { directory: "/project/new" },
+    time: { created: 3, updated: 3 },
+  }
+  const accepted = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const previous = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const failure = new TypeError("Old create response was lost after acceptance")
+  const setup = taskFixture(async (request) => {
+    expect(request.method).toBe("POST")
+    expect(request.url).toBe("http://omnixa.local/api/session")
+    if (setup.requests.length === 1) {
+      // The server has created the first Session before its response is held.
+      const response = Response.json({ data: original })
+      accepted.resolve()
+      await previous.promise
+      if (outcome === "failure") throw failure
       return response
-    })
-    const sessions = setup.data.session
-    const api = setup.owner.api
-    const creation = sessions.create({
+    }
+    expect(setup.requests).toHaveLength(2)
+    const response = Response.json({ data: replacement })
+    started.resolve()
+    await release.promise
+    if (next === "failure") throw new TypeError("Replacement failed")
+    return response
+  })
+  const sessions = setup.data.session
+  const api = setup.owner.api
+  if (origin === "adopted") sessions.remember(original)
+  const creation = sessions.create({
+    id: original.id,
+    title: original.title,
+    location: original.location,
+    projectID: original.projectID,
+  })
+  const settled = Promise.allSettled([creation.request])
+  const pending = [creation.request]
+  try {
+    await Promise.race([accepted.promise, creation.request])
+    expect(sessions.get(original.id)).toMatchObject({
       id: original.id,
       title: original.title,
       location: original.location,
-      projectID: original.projectID,
     })
-    const settled = Promise.allSettled([creation.request])
-    const pending = [creation.request]
-    try {
-      await Promise.race([accepted.promise, creation.request])
-      expect(sessions.get(original.id)).toMatchObject({
-        id: original.id,
-        title: original.title,
-        location: original.location,
-      })
-      expect(sessions.creating(original.id)).toBe(true)
-      setup.emit({
-        id: "evt_recreated_deleted",
-        type: "session.deleted",
-        created: 2,
-        durable: { aggregateID: original.id, seq: 1, version: 2 },
-        location: original.location,
-        data: { sessionID: original.id },
-      })
-      expect(sessions.deleted(original.id)).toBe(true)
-      expect(sessions.get(original.id)).toBeUndefined()
-      const recreated = sessions.create({
-        id: replacement.id,
-        title: replacement.title,
-        location: replacement.location,
-        projectID: replacement.projectID,
-      })
-      pending.push(recreated.request)
-      await Promise.race([started.promise, recreated.request])
-      expect(recreated.id).toBe(creation.id)
-      expect(setup.owner.api).toBe(api)
-      expect(sessions.deleted(recreated.id)).toBe(false)
-      expect(sessions.creating(recreated.id)).toBe(true)
-      expect(sessions.get(recreated.id)).toMatchObject({
-        id: replacement.id,
-        title: replacement.title,
-        location: replacement.location,
-      })
-      const placeholder = structuredClone(unwrap(sessions.get(recreated.id)!))
-      expect(setup.requests.map((request) => [request.method, request.url])).toEqual([
-        ["POST", "http://omnixa.local/api/session"],
-        ["POST", "http://omnixa.local/api/session"],
-      ])
-      expect(await Promise.all(setup.requests.map((request) => request.json()))).toEqual([
-        { id: original.id, title: original.title, location: original.location },
-        { id: replacement.id, title: replacement.title, location: replacement.location },
-      ])
-      previous.resolve()
-      const [result] = await settled
-      expect(result.status).toBe(outcome === "success" ? "fulfilled" : "rejected")
-      if (result.status === "fulfilled") expect(result.value).toEqual(original)
-      if (result.status === "rejected") {
-        expect(result.reason).toBeInstanceOf(ClientError)
-        expect(result.reason).toMatchObject({ reason: "Transport", cause: failure })
-        expect(result.reason.cause).toBe(failure)
-      }
-      expect(sessions.get(recreated.id)).toEqual(placeholder)
-      expect(sessions.deleted(recreated.id)).toBe(false)
-      expect(sessions.creating(recreated.id)).toBe(true)
-      expect(setup.owner.api).toBe(api)
-      expect(setup.requests).toHaveLength(2)
-      release.resolve()
-      expect(await recreated.request).toEqual(replacement)
-      expect(sessions.get(recreated.id)).toEqual(replacement)
-      if (!isServer) expect(sessions.list()).toEqual([replacement])
-      expect(sessions.deleted(recreated.id)).toBe(false)
-      expect(sessions.creating(recreated.id)).toBe(false)
-      expect(setup.owner.api).toBe(api)
-      expect(setup.requests).toHaveLength(2)
-    } finally {
-      previous.resolve()
-      release.resolve()
-      await Promise.allSettled(pending)
-      setup.dispose()
+    expect(sessions.creating(original.id)).toBe(origin === "fresh")
+    setup.emit({
+      id: "evt_recreated_deleted",
+      type: "session.deleted",
+      created: 2,
+      durable: { aggregateID: original.id, seq: 1, version: 2 },
+      location: original.location,
+      data: { sessionID: original.id },
+    })
+    expect(sessions.deleted(original.id)).toBe(true)
+    expect(sessions.get(original.id)).toBeUndefined()
+    const recreated = sessions.create({
+      id: replacement.id,
+      title: replacement.title,
+      location: replacement.location,
+      projectID: replacement.projectID,
+    })
+    pending.push(recreated.request)
+    await Promise.race([started.promise, recreated.request])
+    expect(recreated.id).toBe(creation.id)
+    expect(setup.owner.api).toBe(api)
+    expect(sessions.deleted(recreated.id)).toBe(false)
+    expect(sessions.creating(recreated.id)).toBe(true)
+    expect(sessions.get(recreated.id)).toMatchObject({
+      id: replacement.id,
+      title: replacement.title,
+      location: replacement.location,
+    })
+    const placeholder = structuredClone(unwrap(sessions.get(recreated.id)!))
+    expect(setup.requests.map((request) => [request.method, request.url])).toEqual([
+      ["POST", "http://omnixa.local/api/session"],
+      ["POST", "http://omnixa.local/api/session"],
+    ])
+    expect(await Promise.all(setup.requests.map((request) => request.json()))).toEqual([
+      { id: original.id, title: original.title, location: original.location },
+      { id: replacement.id, title: replacement.title, location: replacement.location },
+    ])
+    previous.resolve()
+    const [result] = await settled
+    expect(result.status).toBe(outcome === "success" ? "fulfilled" : "rejected")
+    if (result.status === "fulfilled") expect(result.value).toEqual(original)
+    if (result.status === "rejected") {
+      expect(result.reason).toBeInstanceOf(ClientError)
+      expect(result.reason).toMatchObject({ reason: "Transport", cause: failure })
+      expect(result.reason.cause).toBe(failure)
     }
-  },
-)
+    expect(sessions.get(recreated.id)).toEqual(placeholder)
+    expect(sessions.deleted(recreated.id)).toBe(false)
+    expect(sessions.creating(recreated.id)).toBe(true)
+    expect(setup.owner.api).toBe(api)
+    expect(setup.requests).toHaveLength(2)
+    release.resolve()
+    if (next === "failure") {
+      await expect(recreated.request).rejects.toMatchObject({ reason: "Transport" })
+      expect(sessions.get(recreated.id)).toBeUndefined()
+      expect(sessions.creating(recreated.id)).toBe(false)
+      expect(setup.requests).toHaveLength(2)
+      return
+    }
+    expect(await recreated.request).toEqual(replacement)
+    expect(sessions.get(recreated.id)).toEqual(replacement)
+    if (!isServer) expect(sessions.list()).toEqual([replacement])
+    expect(sessions.deleted(recreated.id)).toBe(false)
+    expect(sessions.creating(recreated.id)).toBe(false)
+    expect(setup.owner.api).toBe(api)
+    expect(setup.requests).toHaveLength(2)
+  } finally {
+    previous.resolve()
+    release.resolve()
+    await Promise.allSettled(pending)
+    setup.dispose()
+  }
+})
 
 test.each([
   "adopted",

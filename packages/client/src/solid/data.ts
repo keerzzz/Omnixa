@@ -3918,12 +3918,13 @@ export function createData(config: CreateDataInput) {
           sync.complete(`session.pending:${id}`)
           sync.complete(`session.message:${id}`)
         }
+        // Reconciliation preserves the row for an adopted Session. Deletion and recreation replace it.
+        const row = store.session.info[id]
         // Wrapped so even a synchronous client failure reaches the rollback.
         const request = Promise.resolve()
           .then(() => client.session.create({ ...payload, id, location }))
           .then((info) => {
-            // A deleted Session may already have a new create request under the same ID.
-            if (!fresh || creating.get(id) === request) publish(info)
+            if (store.session.info[id] === row) publish(info)
             return info
           })
           .catch((error) => {
