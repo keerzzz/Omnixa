@@ -1,3 +1,4 @@
+import { errorMessage } from "@omnixa/util/error"
 import { Icon, type IconProps } from "@omnixa/ui/icon"
 import { Toast, showToast, type ToastOptions } from "@omnixa/ui/toast"
 import type { JSX } from "solid-js"
@@ -8,6 +9,11 @@ type AppToastOptions = Omit<ToastOptions, "icon"> & {
 
 export function ToastRegion() {
   return <Toast.Region />
+}
+
+export function showRequestError(cause: unknown, title: string) {
+  const detail = errorMessage(cause, title)
+  showAppToast({ variant: "error", title, description: detail && detail !== title ? detail : undefined })
 }
 
 function showAppToast(options: AppToastOptions | string) {

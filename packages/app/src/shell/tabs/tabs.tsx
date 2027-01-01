@@ -295,10 +295,13 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         model?: PromptModel,
         lifetime?: { signal?: AbortSignal; live?: () => boolean; focus?: boolean; context?: ContextItem[] },
       ) {
-        // The lifetime identity lets the caller distinguish cancellation from a storage failure.
-        if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
-          throw new Error("Draft creation was cancelled", { cause: lifetime })
+        const requireLive = () => {
+          // Callers distinguish cancellation from storage failure by the lifetime identity.
+          if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
+            throw new Error("Draft creation was cancelled", { cause: lifetime })
+        }
 
+        requireLive()
         const draftID = uuid()
         const tab = { type: "draft" as const, draftID, ...draft }
 
@@ -306,29 +309,42 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           createDraftComposerState(draftID, { prompt, model }),
         )
 
+        const prefilled = prompt !== undefined || model !== undefined
+        let saving = false
+
         try {
-          if (prompt !== undefined || model !== undefined || lifetime?.context !== undefined)
+          if (prefilled || lifetime?.context) {
             await composer.ready.promise
-          if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
-            throw new Error("Draft creation was cancelled", { cause: lifetime })
+            requireLive()
+
+            // Supplying initial values alone does not schedule a write.
+            if (prefilled) composer.set(composer.current(), composer.cursor())
+
+            if (lifetime?.context) composer.context.replace(lifetime.context)
+          }
+
+          // Commit transferred data before navigation. A blank titlebar draft has nothing to recover.
+          if (prompt || model || lifetime?.context || lifetime?.focus === false) {
+            saving = true
+            await composer.flush()
+            requireLive()
+          }
         } catch (error) {
           memory.remove(tabKey(tab))
+
+          if (saving) removeDraftPersisted(draftID)
+
           throw error
         }
-
-        if (prompt !== undefined || model !== undefined) {
-          // Initial values do not schedule a save. Use the original setter so a reload retains the prefilled draft.
-          composer.set(composer.current(), composer.cursor())
-        }
-        if (lifetime?.context) composer.context.replace(lifetime.context)
-        if (lifetime?.focus === false) await composer.flush()
 
         setStore(
           produce((tabs) => {
             tabs.push(tab)
           }),
         )
+
         if (lifetime?.focus === false) await flush()
+
         if (lifetime?.focus !== false) navigate(draftHref(draftID))
 
         return tab
