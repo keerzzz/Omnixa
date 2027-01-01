@@ -64,7 +64,7 @@ type HomeProjectsViewProps = {
   onMoveProject: (server: ServerConnection.Any, worktree: string, index: number) => void
   onSelectProject: (server: ServerConnection.Any, directory: string) => void
   onToggleProject?: (server: ServerConnection.Any, project: LocalProject) => void
-  projectChildren?: (server: ServerConnection.Any, project: LocalProject) => JSX.Element
+  projectChildren?: (server: ServerConnection.Any, project: () => LocalProject) => JSX.Element
   projectStatus?: (server: ServerConnection.Any, project: LocalProject) => JSX.Element
   onAddProjects: (server: ServerConnection.Any, directories: string[]) => void
   canCreateSession: boolean
@@ -803,7 +803,8 @@ function HomeProjectRow(
         <div ref={sortable.ref} class="relative min-w-0" classList={{ "z-10": sortable.isDragSource() }}>
           {row}
           <Show when={props.project.expanded}>
-            <div class="min-w-0 ps-5">{children()(props.server, props.project)}</div>
+            {/* Reading the enriched project here would remount the session list on every inventory update. */}
+            <div class="min-w-0 ps-5">{children()(props.server, () => props.project)}</div>
           </Show>
         </div>
       )}
