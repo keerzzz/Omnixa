@@ -29,6 +29,10 @@
       "dependsOn": ["^build"],
       "outputs": []
     },
+    "@omnixa/client#test": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
     "@omnixa/codemode#test": {
       "dependsOn": ["^build"],
       "outputs": []
