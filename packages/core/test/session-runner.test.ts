@@ -5902,9 +5902,9 @@ describe("SessionRunnerLLM", () => {
       const executionID = yield* Deferred.await(stopped)
       const before = yield* s.session.bindings(sessionID)
       expect(before.executions).toHaveLength(1)
-      expect(before.executions).toMatchObject([
-        { executionID, inputID: previous.id, sourceID: "codex", phase: "sent", assistantMessageID: expect.any(String) },
-      ])
+      const sent = before.executions[0]
+      expect(sent).toMatchObject({ executionID, inputID: previous.id, sourceID: "codex", phase: "sent" })
+      expect(typeof sent.assistantMessageID).toBe("string")
       expect(before.receipts).toEqual([])
       expect(yield* s.inbox).toEqual([])
       expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
@@ -5950,7 +5950,7 @@ describe("SessionRunnerLLM", () => {
           executionID,
           inputID: previous.id,
           sourceID: "codex",
-          assistantMessageID: before.executions[0]?.assistantMessageID,
+          assistantMessageID: sent.assistantMessageID,
           phase: "unknown",
           errorCode: "restart_unsettled",
         },
@@ -5960,7 +5960,7 @@ describe("SessionRunnerLLM", () => {
         status: retained ? "failed" : "unverified",
       })
       expect((yield* s.messages).filter((message) => message.type === "assistant")).toMatchObject([
-        { id: before.executions[0]?.assistantMessageID, error: { type: "external.unknown" } },
+        { id: sent.assistantMessageID, error: { type: "external.unknown" } },
       ])
       expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id)).toBe(
         "codex",
@@ -6027,6 +6027,12 @@ describe("SessionRunnerLLM", () => {
       expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toEqual({ status: "pending" })
       if (next === "reused ID on Codex")
         yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+      if (next === "reused ID followed by a failed local prompt") {
+        // A late update to the old execution must not adopt the new admission with the same input ID.
+        const original = recovered.executions[0]
+        yield* s.bus.publish(SessionEvent.ExternalExecutionUpdated, { sessionID, execution: original })
+        expect((yield* s.session.bindings(sessionID)).executions).toEqual([original])
+      }
       const sources: (string | undefined)[] = []
       const observe = Effect.gen(function* () {
         const inputs = yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])
