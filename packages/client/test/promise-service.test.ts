@@ -214,7 +214,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   fixture.track(replacement.pid)
 
   expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
-  expect(await existing.exited).toBe(0)
+  await fixture.expectStopped(existing)
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
 })
@@ -232,7 +232,7 @@ test("recovers when the starting service it waits for is stopped", async () => {
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect(await starting.exited).toBe(0)
+  await fixture.expectStopped(starting)
   expect(replacement.pid).not.toBe(starting.pid)
   expect(endpoint.url).toBe(replacement.url)
 })
@@ -263,12 +263,12 @@ test("replaces a crashed service whose registration names a dead process", async
 test("stops the registered service even when terminal handoff fails", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  fixture.spawn("handoff-broken")
+  const owner = fixture.spawn("handoff-broken")
   await fixture.waitForFile()
 
   await Service.stop({ file: registration, pty: "handoff" })
 
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  await fixture.expectStopped(owner)
   expect(await Bun.file(registration).exists()).toBe(false)
   expect((await Bun.file(registration + ".pty-handoff").json()).handoff).toBeNull()
 })
@@ -276,12 +276,12 @@ test("stops the registered service even when terminal handoff fails", async () =
 test("signals the registered service process", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  fixture.spawn("graceful")
+  const owner = fixture.spawn("graceful")
   await fixture.waitForFile()
 
   await Service.stop({ file: registration })
 
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  await fixture.expectStopped(owner)
   expect(await Bun.file(registration).exists()).toBe(false)
 })
 
@@ -292,9 +292,8 @@ test("stop escalates when the registration disappears before the process exits",
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
 
-  await stop({ file: registration })
+  await fixture.stopLingering(existing, () => stop({ file: registration }))
 
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectPortAvailable(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
@@ -323,7 +322,7 @@ test("stop waits for the original process while preserving a newly registered su
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
   // Default timing keeps the grace period open long enough for the successor to register first.
-  const stopping = Service.stop({ file: registration })
+  const stopping = fixture.stopLingering(existing, () => Service.stop({ file: registration }))
 
   try {
     await fixture.waitForFile(registration + ".unregistered")
@@ -356,8 +355,7 @@ test("native automatic replacement preserves the registration until a successor 
   const original = await Bun.file(registration).json()
   const starting = ensure({ file: registration, version: "test", command: fixture.command("controlled") })
 
-  await fixture.waitForFile(registration + ".signal")
-  await old.exited
+  await fixture.expectStopped(old)
   // The first contender starts only after termination has returned.
   const [contender] = await fixture.waitForStarts(1)
   if (contender === undefined) throw new Error("Missing startup contender")
@@ -392,4 +390,5 @@ test("does not stop a successor published after the version probe", async () => 
   expect(endpoint.url).toBe(replacement.url)
   expect(await Bun.file(original.registration).json()).toEqual(replacement)
   expect(await Bun.file(successor.registration + ".signal").exists()).toBe(false)
+  expect((await Service.discover({ file: original.registration, version: "test" }))?.url).toBe(endpoint.url)
 })
