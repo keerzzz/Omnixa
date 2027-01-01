@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { selectMobileOption } from "../utils/side-panel"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { sessionHref } from "../utils/app"
 import { openWithDirection } from "../utils/direction"
@@ -21,10 +22,7 @@ for (const scheme of ["light", "dark"] as const) {
       const more = tabs.getByRole("tab", { name: "More...", exact: true })
       await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Session")
       await more.click()
-      await page
-        .getByRole("dialog", { name: "More options", exact: true })
-        .getByRole("button", { name: "Session details", exact: true })
-        .click()
+      await selectMobileOption(page.getByRole("dialog", { name: "More options", exact: true }), "Session details")
       const details = page.getByRole("dialog", { name: "Session details", exact: true })
       await expect(details.getByRole("button", { name: "MCP", exact: true })).toBeVisible()
       await details.evaluate((element) => element.setAttribute("data-drawer-probe", "single"))
@@ -153,10 +151,7 @@ test("mobile extension drawers keep configured lists, retry, refresh, and MCP to
   const tabs = page.getByRole("tablist", { name: "Session view", exact: true })
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Session")
   await tabs.getByRole("tab", { name: "More...", exact: true }).click()
-  await page
-    .getByRole("dialog", { name: "More options", exact: true })
-    .getByRole("button", { name: "Session details", exact: true })
-    .click()
+  await selectMobileOption(page.getByRole("dialog", { name: "More options", exact: true }), "Session details")
   const details = page.getByRole("dialog", { name: "Session details", exact: true })
   await details.getByRole("button", { name: "Plugins", exact: true }).click()
   const plugins = page.getByRole("dialog", { name: "Plugins", exact: true })

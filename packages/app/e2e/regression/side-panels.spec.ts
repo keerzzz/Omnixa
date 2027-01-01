@@ -48,7 +48,13 @@ import {
 import { installSseTransport } from "../utils/sse-transport"
 import { fileDiff, fileNode, mockRemoteServer, mockWorkspace, openSession, switchMetaToBuild } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
-import { attachSession, openAdvanced, openCollaborationSection, openSidePanel } from "../utils/side-panel"
+import {
+  attachSession,
+  openAdvanced,
+  openCollaborationSection,
+  openSidePanel,
+  selectMobileOption,
+} from "../utils/side-panel"
 import {
   mockServers,
   type MockCommunicationMutation,
@@ -3321,10 +3327,7 @@ test("the selected side panel owns the resize limit and preserves the requested 
     .getByRole("tablist", { name: "Session view", exact: true })
     .getByRole("tab", { name: "More...", exact: true })
     .click()
-  await page
-    .getByRole("dialog", { name: "More options", exact: true })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click()
+  await selectMobileOption(page.getByRole("dialog", { name: "More options", exact: true }), "Terminal")
   await expect(terminal).toBeVisible()
   const hiddenMobileHandle = terminal.getByRole("separator", {
     name: "Resize panel",

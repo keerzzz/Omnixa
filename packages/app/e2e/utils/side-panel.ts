@@ -1,4 +1,11 @@
-import { expect, type Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
+
+export async function selectMobileOption(menu: Locator, title: string) {
+  // Corvu exposes the drawer before motion starts. Options can move between pointerdown and pointerup.
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await expect(menu).not.toHaveAttribute("data-transitioning")
+  await menu.getByRole("button", { name: title, exact: true }).click()
+}
 
 export async function openSidePanel(page: Page, title: string) {
   if ((page.viewportSize()?.width ?? (await page.evaluate(() => window.innerWidth))) < 768) {
@@ -8,7 +15,7 @@ export async function openSidePanel(page: Page, title: string) {
 
     await more.click()
     const drawer = page.getByRole("dialog", { name: "More options", exact: true })
-    await drawer.getByRole("button", { name: title, exact: true }).click()
+    await selectMobileOption(drawer, title)
     await expect(drawer).toBeHidden()
     // The drawer restores focus after it closes. An earlier Enter can reopen it.
     await expect(more).toBeFocused()
