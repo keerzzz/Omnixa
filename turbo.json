@@ -54,6 +54,10 @@
     "@omnixa/merman#test": {
       "outputs": []
     },
+    "@omnixa/plugin-browser#test": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
     "@omnixa/protocol#test": {
       "dependsOn": ["^build"],
       "outputs": []
@@ -79,6 +83,9 @@
     },
     "@omnixa/ui#test": {
       "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@omnixa/util#test": {
       "outputs": []
     },
     "@omnixa/session-ui#test": {
