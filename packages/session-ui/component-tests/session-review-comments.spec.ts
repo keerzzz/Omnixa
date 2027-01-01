@@ -35,16 +35,31 @@ story("opens the comment editor for a line number range", async ({ mount }) => {
 })
 
 // Moved from packages/app/e2e/regression/review-line-comment.spec.ts
-story("shows a comment button when a diff line is hovered", async ({ mount }) => {
-  const root = await mount("components-session-review--interactive-comments")
-  const review = root.locator('[data-component="session-review"]')
-  const line = review.getByText("export const first = 1", { exact: true })
-  const comment = review.getByRole("button", { name: "Comment", exact: true, includeHidden: true })
-  await expect(comment).toHaveCount(1)
-  await line.hover()
-  await expect(comment).toBeVisible()
-  await expect(comment).toHaveCSS("pointer-events", "auto")
-  await comment.dispatchEvent("click")
-  await expect(review.getByRole("textbox")).toBeVisible()
-  await expect(review.locator('[data-slot="line-comment-editor-label"]')).toHaveText("Commenting on line 1")
+story("shows a comment button when a diff line is hovered", async ({ page, mount }) => {
+  // Highlighting replaces the plain diff row under a stationary mouse.
+  const grammar = Promise.withResolvers<void>()
+  await page.route(/\/typescript(?:-[\w-]+)?\.[cm]?js(?:\?.*)?$/, async (route) => {
+    await grammar.promise
+    await route.continue()
+  })
+
+  try {
+    const root = await mount("components-session-review--interactive-comments")
+    const review = root.locator('[data-component="session-review"]')
+    const line = review.getByText("export const first = 1", { exact: true })
+    const comment = review.getByRole("button", { name: "Comment", exact: true, includeHidden: true })
+    await expect(comment).toHaveCount(1)
+    await using plain = await line.evaluateHandle((node) => node)
+    await line.hover()
+    await expect(comment).toBeVisible()
+    grammar.resolve()
+    await expect.poll(() => plain.evaluate((node) => node.isConnected)).toBe(false)
+    await expect(comment).toBeVisible()
+    await expect(comment).toHaveCSS("pointer-events", "auto")
+    await comment.dispatchEvent("click")
+    await expect(review.getByRole("textbox")).toBeVisible()
+    await expect(review.locator('[data-slot="line-comment-editor-label"]')).toHaveText("Commenting on line 1")
+  } finally {
+    grammar.resolve()
+  }
 })
