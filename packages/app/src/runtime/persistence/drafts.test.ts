@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { createDraftStore, draftTextChunk, draftTextThreshold, resolveBlobUrl } from "./drafts"
+import { createDraftStore, draftTextChunk, draftTextThreshold, referencedDraftBlobs, resolveBlobUrl } from "./drafts"
 
 function memoryDriver() {
   const documents = new Map<string, string>()
@@ -15,15 +15,7 @@ function memoryDriver() {
       // Like the real stores: report referenced blobs that are not held; a strict write with any
       // missing is refused.
       set: async (key: string, value: string, strict: boolean) => {
-        const ids = new Set<string>()
-        JSON.parse(value, (_key, item) => {
-          if (item?.blob && typeof item.blob.id === "string") ids.add(item.blob.id)
-
-          if (item?.blob && Array.isArray(item.blob.ids)) item.blob.ids.forEach((id: unknown) => ids.add(String(id)))
-
-          return item
-        })
-        const missing = [...ids].filter((id) => !blobs.has(id))
+        const missing = [...referencedDraftBlobs(value)].filter((id) => !blobs.has(id))
 
         if (!strict || missing.length === 0) documents.set(key, value)
 
@@ -45,6 +37,12 @@ function memoryDriver() {
 const large = "x".repeat(draftTextThreshold)
 
 const paste = Array.from({ length: 3 * draftTextChunk }, (_, i) => String.fromCharCode(97 + (i % 26))).join("")
+
+test("draft blob collection includes nested images, repeated chunks and legacy numeric ids", () => {
+  const document = { prompt: [{ blob: { id: "image" } }, { text: { blob: { kind: "text", ids: ["a", "a", 4] } } }] }
+
+  expect([...referencedDraftBlobs(JSON.stringify(document))]).toEqual(["image", "a", "4"])
+})
 
 describe("draft store text externalization", () => {
   test("large strings become chunk lists and small ones stay inline", async () => {
@@ -100,6 +98,9 @@ describe("draft store text externalization", () => {
     )
     const store = createDraftStore(memory.driver)
     expect(JSON.parse((await store.getItem("doc"))!)).toEqual({ prompt: [{ type: "text", content: "" }] })
+    // A second tab may restore the same id while this reader stays open.
+    memory.blobs.set("gone", new Blob(["recovered"]))
+    expect(JSON.parse((await store.getItem("doc"))!)).toEqual({ prompt: [{ type: "text", content: "recovered" }] })
   })
 
   test("a cached chunk id the store no longer holds is uploaded again on the next save", async () => {
@@ -127,6 +128,28 @@ describe("draft store text externalization", () => {
     await store.setDocument("doc", { prompt: [{ type: "image", blob: { id: image.id, url: image.url } }] })
     expect(memory.blobs.has(image.id)).toBe(true)
     expect(new Uint8Array(await memory.blobs.get(image.id)!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  test("a rejected document cannot supersede a valid save in progress", async () => {
+    const memory = memoryDriver()
+    const store = createDraftStore(memory.driver)
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const putBlob = memory.driver.putBlob
+    memory.driver.putBlob = async (blob) => {
+      started.resolve()
+      await resume.promise
+
+      return putBlob(blob)
+    }
+
+    const saving = store.setDocument("saving", { text: large, optional: undefined })
+    await started.promise
+    const invalid = { text: Symbol("invalid") }
+    await expect(store.setDocument("saving", invalid)).rejects.toThrow()
+    resume.resolve()
+    await saving
+    expect(await store.getItem("saving")).toBe(JSON.stringify({ text: large }))
   })
 
   test("the previous document stays visible until missing blobs are restored", async () => {
@@ -330,6 +353,129 @@ describe("draft store image retention", () => {
     await store.removeItem("loaded")
     await tick()
     expect(await released(store, 6, url)).toBe(true)
+  })
+
+  test("a late read cannot pin a deleted document's image again", async () => {
+    const { memory, store } = fresh()
+    const pasted = await store.putBlob(image(7))
+    await store.setDocument("deleted", { prompt: [{ type: "image", blob: pasted }] })
+    const read = Promise.withResolvers<string | null>()
+    const snapshot = memory.documents.get("deleted")!
+    memory.driver.get = () => read.promise
+    const loading = store.getItem("deleted")
+    await store.removeItem("deleted")
+    read.resolve(snapshot)
+    await loading
+    await tick()
+    expect(await released(store, 7, pasted.url)).toBe(true)
+  })
+
+  test("a late save acknowledgement cannot pin an image after a confirmed removal", async () => {
+    const { memory, store } = fresh()
+    const pasted = await store.putBlob(image(8))
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const set = memory.driver.set
+    memory.driver.set = async (key, value, strict) => {
+      const missing = await set(key, value, strict)
+      started.resolve()
+      await resume.promise
+
+      return missing
+    }
+
+    const saving = store.setDocument("removed", { blob: pasted })
+    await started.promise
+    await store.removeItem("removed")
+    resume.resolve()
+    await saving
+    expect(await store.getItem("removed")).toBeNull()
+    await tick()
+    expect(await released(store, 8, pasted.url)).toBe(true)
+  })
+
+  test("a late removal acknowledgement cannot unpin a newer saved image", async () => {
+    const { memory, store } = fresh()
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const remove = memory.driver.remove
+    memory.driver.remove = async (key) => {
+      await remove(key)
+      started.resolve()
+      await resume.promise
+    }
+
+    const removing = store.removeItem("saved")
+    await started.promise
+    const pasted = await store.putBlob(image(9))
+    await store.setDocument("saved", { blob: pasted })
+    resume.resolve()
+    await removing
+    expect(memory.documents.get("saved")).toBe(JSON.stringify({ blob: { id: pasted.id } }))
+    await tick()
+    expect(await released(store, 9, pasted.url)).toBe(false)
+  })
+
+  test("a failed first write leaves a pending read's image pinned", async () => {
+    const { memory, store } = fresh()
+    const pasted = await store.putBlob(image(12))
+    const snapshot = Promise.withResolvers<string>()
+    memory.driver.get = () => snapshot.promise
+    memory.driver.set = async () => {
+      throw new Error("save failed")
+    }
+
+    const loading = store.getItem("initial")
+    await expect(store.setDocument("initial", { prompt: [] })).rejects.toThrow("save failed")
+    snapshot.resolve(JSON.stringify({ blob: { id: pasted.id } }))
+    expect(await loading).toBe(JSON.stringify({ blob: pasted }))
+    await tick()
+    expect(await released(store, 12, pasted.url)).toBe(false)
+  })
+
+  test("a late read started during encoding cannot release the image saved in the meantime", async () => {
+    const { memory, store } = fresh()
+    const pasted = await store.putBlob(image(10))
+    const snapshot = Promise.withResolvers<string>()
+    memory.driver.get = () => snapshot.promise
+
+    const saving = store.setDocument("encoding", { blob: pasted })
+    const loading = store.getItem("encoding")
+
+    await saving
+    snapshot.resolve("{}")
+    expect(await loading).toBe("{}")
+    expect(memory.documents.get("encoding")).toBe(JSON.stringify({ blob: { id: pasted.id } }))
+    await tick()
+    expect(await released(store, 10, pasted.url)).toBe(false)
+  })
+
+  test("a late save still owns its image when a newer removal fails", async () => {
+    const { memory, store } = fresh()
+    const pasted = await store.putBlob(image(11))
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const set = memory.driver.set
+    memory.driver.set = async (key, value, strict) => {
+      const missing = await set(key, value, strict)
+      started.resolve()
+      await resume.promise
+
+      return missing
+    }
+
+    memory.driver.remove = async () => {
+      throw new Error("removal failed")
+    }
+
+    const saving = store.setDocument("retained", { blob: pasted })
+    await started.promise
+    await expect(store.removeItem("retained")).rejects.toThrow("removal failed")
+    resume.resolve()
+    await saving
+    expect(memory.documents.get("retained")).toBe(JSON.stringify({ blob: { id: pasted.id } }))
+    await tick()
+    expect(await released(store, 11, pasted.url)).toBe(false)
   })
 
   test("a reference to bytes the store no longer holds resolves to nothing", async () => {
