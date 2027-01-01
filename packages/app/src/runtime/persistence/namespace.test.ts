@@ -48,11 +48,14 @@ function host(initial: Record<string, Record<string, string>> = {}) {
     calls,
     events,
     updates: () => calls.filter((call) => call.kind === "update"),
-    setFail: (value: boolean | ((insert: Record<string, string>) => boolean)) =>
-      (fail = typeof value === "boolean" ? () => value : value),
-    setGate: (value: Promise<void> | undefined) => (gate = value),
+    setFail: (predicate: typeof fail) => {
+      fail = predicate
+    },
+    setGate: (value: Promise<void> | undefined) => {
+      gate = value
+    },
     deliver: (target: NamespaceStorage, index: number) => {
-      const event = events[index]!
+      const event = events[index]
       target.accept(event.insert, event.remove, event.revision)
     },
   }
@@ -67,6 +70,37 @@ describe("namespace storage", () => {
     expect(await storage.getItem("missing")).toBeNull()
     expect(await storage.getLength()).toBe(2)
     expect(h.calls.filter((call) => call.kind === "items")).toHaveLength(1)
+  })
+
+  test("a rejected load is shared only while pending and a later read can recover", async () => {
+    const h = host({ w: { tabs: "saved" } })
+    const first = Promise.withResolvers<Awaited<ReturnType<NamespaceDriver["items"]>>>()
+    let attempts = 0
+
+    const driver: NamespaceDriver = {
+      ...h.driver,
+      items: (name) => (++attempts === 1 ? first.promise : h.driver.items(name)),
+    }
+
+    const storage = createNamespaceStorage(driver, "w")
+    const reads = Promise.allSettled([storage.getItem("tabs"), storage.getItem("recent")])
+    first.reject(new Error("unavailable"))
+    expect((await reads).map((read) => read.status)).toEqual(["rejected", "rejected"])
+    expect(attempts).toBe(1)
+    expect(await storage.getItem("tabs")).toBe("saved")
+    expect(attempts).toBe(2)
+  })
+
+  test("a snapshot requested before clear cannot restore the cleared keys", async () => {
+    const h = host()
+    const first = Promise.withResolvers<Awaited<ReturnType<NamespaceDriver["items"]>>>()
+    h.driver.items = () => first.promise
+    const storage = createNamespaceStorage(h.driver, "w")
+    const read = storage.getItem("tabs")
+    await storage.clear()
+    first.resolve({ items: { tabs: "old" }, revision: 1 })
+    expect(await read).toBeNull()
+    expect(await storage.getItem("tabs")).toBeNull()
   })
 
   test("reads its own writes immediately and coalesces them into one update", async () => {
@@ -111,12 +145,12 @@ describe("namespace storage", () => {
   test("a failed update keeps unsuperseded changes queued for the next flush", async () => {
     const h = host()
     const storage = createNamespaceStorage(h.driver, "w", { delay: 10_000 })
-    h.setFail(true)
+    h.setFail(() => true)
     void storage.setItem("tabs", "[1]")
     void storage.setItem("recent", "{}")
     await expect(storage.flush()).rejects.toThrow("disk full")
     expect(h.data.get("w")).toBeUndefined()
-    h.setFail(false)
+    h.setFail(() => false)
     void storage.setItem("tabs", "[2]")
     await storage.flush()
     expect(Object.fromEntries(h.data.get("w")!)).toEqual({ tabs: "[2]", recent: "{}" })
@@ -226,9 +260,10 @@ describe("namespace storage", () => {
     const storage = createNamespaceStorage(driver, "g", { delay: 10_000 })
     const read = storage.getItem("model")
     // Host history: insert at 41, delete at 42; the snapshot was taken at 42.
-    storage.accept({ model: "inserted" }, [], 41)
+    storage.accept({ model: "inserted", constructor: "also inserted" }, [], 41)
     loaded.resolve({ items: {}, revision: 42 })
     expect(await read).toBeNull()
+    expect(await storage.getItem("constructor")).toBeNull()
     // The delete event is older than the floor and must stay a no-op either way.
     storage.accept({}, ["model"], 42)
     expect(await storage.getItem("model")).toBeNull()

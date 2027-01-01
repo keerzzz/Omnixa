@@ -1,12 +1,12 @@
 import { Platform, usePlatform } from "@/runtime/platform/platform"
 import { messageSync, type AsyncStorage, type SyncStorage } from "@solid-primitives/storage"
 import { checksum } from "@omnixa/util/encode"
-import { createResource, onCleanup, type Accessor } from "solid-js"
+import { createResource, getOwner, onCleanup, type Accessor } from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { Option, Predicate, Schema } from "effect"
 import { pathKey } from "@/workspaces/path-key"
 import { ScopedKey, ServerScope } from "@/runtime/server/scope"
-import { persistStore } from "./persist"
+import { discardClosingDraft, persistStore } from "./persist"
 import { Persistence } from "./schema"
 
 type InitType = Promise<string | null> | string | null
@@ -272,11 +272,14 @@ function relocateStoredValue(input: {
 }
 
 async function readCurrentAsync(input: {
+  active: () => boolean
   storage: AsyncStorage
   key: string
   normalize: (raw: string) => string | undefined
 }) {
   const raw = await input.storage.getItem(input.key)
+
+  if (!input.active()) return null
 
   if (raw === null) return
   const next = input.normalize(raw)
@@ -307,6 +310,7 @@ function toAsyncStorage(storage: SyncStorage | AsyncStorage): AsyncStorage {
 }
 
 async function relocateStoredValueAsync(input: {
+  active: () => boolean
   current: AsyncStorage
   sources: RelocationSource<AsyncStorage>[]
   key: string
@@ -314,7 +318,10 @@ async function relocateStoredValueAsync(input: {
 }) {
   for (const source of input.sources) {
     const key = source.key ?? input.key
-    const raw = pickRaw(await source.storage.getItem(key), source.pick)
+    const stored = await source.storage.getItem(key)
+
+    if (!input.active()) return null
+    const raw = pickRaw(stored, source.pick)
 
     if (raw === null) continue
 
@@ -326,6 +333,8 @@ async function relocateStoredValueAsync(input: {
     }
 
     await input.current.setItem(input.key, next)
+
+    if (!input.active()) return null
 
     if (!source.pick) await source.storage.removeItem(key)
 
@@ -382,33 +391,36 @@ function serverWorkspaceTarget(scope: ServerScope, dir: string, key: string): Pe
   return { storage: workspaceStorage(pathKey(dir)), workspaceStorageAliases: workspaceStorageAliases(dir), key }
 }
 
+function readLocalStorage(scope: string, key: string) {
+  if (fallbackDisabled(scope)) return cacheGet(key) ?? null
+
+  try {
+    const value = localStorage.getItem(key)
+
+    // A successful miss observes a deletion, including one made by another window.
+    if (value === null) {
+      cacheDelete(key)
+
+      return null
+    }
+
+    cacheSet(key, value)
+
+    return value
+  } catch {
+    fallbackSet(scope)
+
+    return cacheGet(key) ?? null
+  }
+}
+
 function localStorageWithPrefix(prefix: string): SyncStorage {
   const base = `${prefix}:`
   const scope = `prefix:${prefix}`
   const item = (key: string) => base + key
 
   return {
-    getItem: (key) => {
-      const name = item(key)
-      const cached = cacheGet(name)
-
-      if (fallbackDisabled(scope)) return cached ?? null
-
-      const stored = (() => {
-        try {
-          return localStorage.getItem(name)
-        } catch {
-          fallbackSet(scope)
-
-          return null
-        }
-      })()
-
-      if (stored === null) return cached ?? null
-      cacheSet(name, stored)
-
-      return stored
-    },
+    getItem: (key) => readLocalStorage(scope, item(key)),
     setItem: (key, value) => {
       const name = item(key)
 
@@ -443,26 +455,7 @@ function localStorageDirect(): SyncStorage {
   const scope = "direct"
 
   return {
-    getItem: (key) => {
-      const cached = cacheGet(key)
-
-      if (fallbackDisabled(scope)) return cached ?? null
-
-      const stored = (() => {
-        try {
-          return localStorage.getItem(key)
-        } catch {
-          fallbackSet(scope)
-
-          return null
-        }
-      })()
-
-      if (stored === null) return cached ?? null
-      cacheSet(key, stored)
-
-      return stored
-    },
+    getItem: (key) => readLocalStorage(scope, key),
     setItem: (key, value) => {
       if (fallbackDisabled(scope)) return
 
@@ -560,7 +553,9 @@ export function removePersisted(
   platform?: Platform,
 ) {
   if (target.draft && platform?.draftStore) {
-    void platform.draftStore.removeItem(`${target.storage ?? "default"}:${target.key}`)
+    const key = `${target.storage ?? "default"}:${target.key}`
+    discardClosingDraft(platform.draftStore, key)
+    void platform.draftStore.removeItem(key)
   }
 
   const desktop = platform?.platform === "desktop" ? platform.storage : undefined
@@ -609,8 +604,9 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
   const isDesktop = platform.platform === "desktop" && !!platform.storage
   const draft = config.draft ? platform.draftStore : undefined
   const prefix = `${config.storage ?? "default"}:`
-  // The newest serialized draft, replayed into storage if a slow load finishes after an edit.
-  let draftLatest: string | undefined
+  const draftTarget = draft && { storage: draft, key: prefix + config.key }
+  // Once this owner writes or closes, initialization must not publish an older snapshot.
+  let superseded = false
 
   const currentStorage: ((SyncStorage | AsyncStorage) & { flush?(): Promise<void> }) | undefined = (() => {
     if (draft) {
@@ -705,31 +701,37 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
       source?.storage ? [{ ...source, storage: toAsyncStorage(source.storage) }] : [],
     )
 
+    const active = () => !superseded
+
+    if (getOwner())
+      onCleanup(() => {
+        superseded = true
+      })
+
     const api: AsyncStorage = {
       getItem: async (key) => {
-        const value = await readCurrentAsync({ storage: current, key, normalize })
+        const value = await readCurrentAsync({ active, storage: current, key, normalize })
+
+        if (superseded) return null
 
         if (value !== undefined) return value
 
         const relocated = await relocateStoredValueAsync({
+          active,
           current,
           sources: relocationSources,
           key,
           normalize,
         })
 
-        if (draftLatest === undefined) {
-          if (draft && relocated !== null) return (await current.getItem(key)) ?? relocated
+        if (superseded) return null
 
-          return relocated
-        }
+        if (draft && relocated !== null) return (await current.getItem(key)) ?? relocated
 
-        await current.setItem(key, draftLatest)
-
-        return draftLatest
+        return relocated
       },
       setItem: async (key, value) => {
-        if (draft) draftLatest = value
+        superseded = true
         await current.setItem(key, value)
       },
       removeItem: async (key) => {
@@ -755,12 +757,14 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
     serialize,
     deserialize: Schema.decodeUnknownSync(json),
     sync: channel ? messageSync(channel) : undefined,
+    target: draftTarget,
     // Drafts take the encoded document itself so large text is externalized without the store
     // re-parsing the serialized form on every save.
-    write: draft
-      ? (value, serialized) => {
-          draftLatest = serialized
-          return draft.setDocument(prefix + config.key, encode(value))
+    write: draftTarget
+      ? (value) => {
+          superseded = true
+
+          return draftTarget.storage.setDocument(draftTarget.key, encode(value))
         }
       : undefined,
   })
@@ -785,7 +789,7 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
     state,
     setState,
     init,
-    Object.assign(() => (ready.loading ? false : ready.latest === true), {
+    Object.assign(() => !ready.loading && ready.latest, {
       promise: init instanceof Promise ? init : undefined,
     }),
     async () => {

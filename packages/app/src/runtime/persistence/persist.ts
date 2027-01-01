@@ -6,6 +6,19 @@ export const persistSaveDelay = 100
 
 const pending = new Set<() => Promise<void>>()
 
+type Closing = { saved: Promise<void>; discarded?: boolean }
+
+const closing = new WeakMap<AsyncStorage, Map<string, Closing>>()
+
+// Removal already supersedes issued documents in DraftStore. Also drop edits still queued at close.
+export function discardClosingDraft(storage: AsyncStorage, key: string) {
+  const entry = closing.get(storage)?.get(key)
+
+  if (entry) entry.discarded = true
+}
+
+type Write = { promise: Promise<void>; value?: string; queued?: Promise<void> }
+
 /** Serialize and write every store with unsaved changes now. */
 export function flushPersisted() {
   return Promise.all([...pending].map((save) => save())).then(() => undefined)
@@ -35,6 +48,8 @@ export function persistStore<T extends object>(input: {
   deserialize: (raw: string) => T
   sync?: PersistenceSyncAPI
   delay?: number
+  /** Physical document shared by otherwise independent storage adapters across remounts. */
+  target?: { storage: AsyncStorage; key: string }
   /** Replaces `storage.setItem` for stores whose storage can take the value itself. */
   write?: (value: T, serialized: string) => void | Promise<void>
 }) {
@@ -46,23 +61,54 @@ export function persistStore<T extends object>(input: {
   // local setter calls turned out not to change anything.
   let remote: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
-  let writing: Promise<void> | undefined
+  let writing: Write | undefined
   let disposed = false
+  let closingDraft: Closing | undefined
+  let finalWrite: Promise<void> | undefined
 
-  const save = async (): Promise<void> => {
+  // A flush waiting for initialization can resume after a replacement has saved the same key.
+  const save = (): Promise<void> => {
+    if (!disposed) return saveLatest()
+
+    finalWrite ??= saveLatest().finally(() => {
+      // A captured setter can still queue another edit after cleanup.
+      if (!writing && timer === undefined) pending.delete(save)
+    })
+
+    return finalWrite
+  }
+
+  const saveLatest = async (failed?: Write): Promise<void> => {
     clearTimeout(timer)
     timer = undefined
-    if (writing) return writing.then(save)
 
-    if (!dirty) {
+    if (writing) {
+      const current = writing
+
+      // All waiters share the next attempt, even if encoding fails before a write starts.
+      const follow = (failure?: Write) => {
+        current.queued ??= saveLatest(failure)
+
+        return current.queued
+      }
+
+      return current.promise.then(() => follow(), dirty ? () => follow(current) : undefined)
+    }
+
+    if (!dirty || closingDraft?.discarded) {
       pending.delete(save)
 
       return
     }
+
+    // Only consume the edit and any deferred external value once serialization succeeds.
+    const next = untrack(() => input.serialize(input.store))
+
+    // A setter can leave the failed document unchanged. Only a later flush may retry it.
+    if (failed && next === failed.value) return failed.promise
     dirty = false
     const held = remote
     remote = undefined
-    const next = untrack(() => input.serialize(input.store))
 
     if (next === last) {
       if (held !== undefined && held !== last) hydrate(held)
@@ -82,39 +128,60 @@ export function persistStore<T extends object>(input: {
       const result = input.write ? input.write(input.store, next) : input.storage.setItem(input.name, next)
 
       if (!(result instanceof Promise)) return accepted()
-      writing = result.then(accepted).finally(() => {
-        writing = undefined
-      })
-      await writing
+      writing = { value: next, promise: result.then(accepted) }
+      await writing.promise
     } catch (error) {
       dirty = true
+
       if (!disposed) pending.add(save)
+
       throw error
+    } finally {
+      writing = undefined
     }
   }
-  const saveInBackground = () => void save().catch((error) => console.error("[persistence] write failed", error))
 
-  // Solid's setter overloads are too deep to spread generically; the wrapper only forwards.
-  const apply = input.setStore as unknown as (...values: unknown[]) => void
+  const saveInBackground = () => save().catch((error) => console.error("[persistence] write failed", error))
 
-  const setStore = ((...values: unknown[]) => {
+  const setStore: SetStoreFunction<T> = (...values: unknown[]) => {
+    // SAFETY: callers see Solid's overloaded setter. Forward the exact path and updater they supplied.
+    const apply = input.setStore as (...path: unknown[]) => void
     apply(...values)
+    finalWrite = undefined
     dirty = true
     touched = true
     pending.add(save)
-    timer ??= setTimeout(saveInBackground, delay)
-  }) as unknown as SetStoreFunction<T>
+    timer ??= setTimeout(() => void saveInBackground(), delay)
+  }
 
   const hydrate = (raw: string) => {
     last = raw
     input.setStore(reconcile(input.deserialize(raw)))
   }
 
-  const init = input.storage.getItem(input.name)
+  // A draft migration can finish its final read after the owner has gone away.
+  const initialize = (raw: string | null) => {
+    if (raw && !disposed && !touched) hydrate(raw)
 
-  // A value the user already changed is newer than whatever storage held.
-  if (init instanceof Promise) void init.then((raw) => raw && !touched && hydrate(raw))
-  else if (init) hydrate(init)
+    return raw
+  }
+
+  // Neither a new load (which may migrate an old key) nor an early edit can pass a closing save.
+  const target = input.target
+  const previous = target && closing.get(target.storage)?.get(target.key)?.saved
+
+  if (previous)
+    writing = {
+      promise: previous.then(() => {
+        writing = undefined
+      }),
+    }
+
+  const read = writing
+    ? writing.promise.then(() => (disposed ? null : input.storage.getItem(input.name)))
+    : input.storage.getItem(input.name)
+
+  const init = read instanceof Promise ? read.then(initialize) : initialize(read)
 
   input.sync?.[0]((data) => {
     if (data.key !== input.name || (data.url ?? location.href) !== location.href) return
@@ -138,8 +205,23 @@ export function persistStore<T extends object>(input: {
   if (getOwner())
     onCleanup(() => {
       disposed = true
-      saveInBackground()
-      pending.delete(save)
+
+      if (!dirty && !writing) return
+      const saved = saveInBackground()
+
+      if (!target) return
+      const saves = closing.get(target.storage) ?? new Map<string, Closing>()
+      const entry = saves.get(target.key)
+      // Consecutive closes waiting on each other belong to the same discard operation.
+      closingDraft = entry && !entry.discarded ? entry : { saved }
+      closingDraft.saved = saved
+      closing.set(target.storage, saves)
+      saves.set(target.key, closingDraft)
+
+      // The writer reports failures. A replacement reads whatever the storage actually accepted.
+      void saved.then(() => {
+        if (saves.get(target.key)?.saved === saved) saves.delete(target.key)
+      })
     })
 
   return { setStore, init, flush: save }
