@@ -386,9 +386,14 @@ describe("CrossSpawnSpawner POSIX escaped-PGID descendant cleanup", () => {
       ].join("\n"),
     )
     const signals: Array<readonly [target: number, signal: NodeJS.Signals]> = []
+    let reads = 0
     const makeOps = (rows: ReadonlyArray<CrossSpawnSpawner.PosixProcessRow>) => ({
       ownPid: 50,
-      readProcessTable: () => rows,
+      readProcessTable: () => {
+        reads += 1
+
+        return rows
+      },
       readTrackedMap: () => new Map(rows.map((row) => [row.pid, row])),
       signalTarget: (target: number, sig: NodeJS.Signals) => {
         signals.push([target, sig])
@@ -423,6 +428,7 @@ describe("CrossSpawnSpawner POSIX escaped-PGID descendant cleanup", () => {
       }),
     )
 
+    expect(reads).toBe(3)
     expect(signals).toEqual([])
   })
 
@@ -436,13 +442,19 @@ describe("CrossSpawnSpawner POSIX escaped-PGID descendant cleanup", () => {
     )
     const signals: Array<readonly [target: number, signal: NodeJS.Signals]> = []
 
+    let inspected = false
+
     await Effect.runPromise(
       CrossSpawnSpawner.reapEscapedPosixDescendants(100, {
         terminateRoot: () => Effect.void,
         forceKillAfter: "20 millis",
         ops: {
           ownPid: 50,
-          readProcessTable: () => unrelatedPs,
+          readProcessTable: () => {
+            inspected = true
+
+            return unrelatedPs
+          },
           readTrackedMap: () => new Map(unrelatedPs.map((row) => [row.pid, row])),
           signalTarget: (target, sig) => {
             signals.push([target, sig])
@@ -452,6 +464,7 @@ describe("CrossSpawnSpawner POSIX escaped-PGID descendant cleanup", () => {
       }),
     )
 
+    expect(inspected).toBeTrue()
     expect(signals).toEqual([])
   })
 
