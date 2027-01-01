@@ -1031,6 +1031,7 @@ test("the new session screen does not show session details", async ({ page }, te
 
   const local = page.getByRole("button", { name: "Local", exact: true })
   await local.click()
+  await expect(page.getByRole("menu", { name: "Local", exact: true })).toBeFocused()
   const existing = page.getByRole("menuitem", { name: "Worktree", exact: true })
   await existing.press("ArrowRight")
   const worktreeSearch = page.getByRole("textbox", { name: "Search worktrees", exact: true })
