@@ -12,7 +12,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerConnection } from "@/runtime/server/registry"
 import { errorMessage } from "@/shell/layout/helpers"
-import { showToast } from "@/shell/notifications/toast"
+import { showRequestError } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
 import type { HomeController } from "../model"
 import {
@@ -295,14 +295,12 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
         undefined,
         handoff,
       )
-      .catch((error: unknown) => {
-        if (error instanceof Error && error.cause === handoff) return
+      .catch((cause: unknown) => {
+        if (cause instanceof Error && cause.cause === handoff) return
+
         if (!current()) return
-        showToast({
-          variant: "error",
-          title: language.t("common.requestFailed"),
-          description: errorMessage(error, language.t("common.requestFailed")),
-        })
+
+        showRequestError(cause, language.t("common.requestFailed"))
       })
   }
 

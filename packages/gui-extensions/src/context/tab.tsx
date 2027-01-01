@@ -158,9 +158,11 @@ export default function SessionContextTab(props: {
   const [expanded, selectCategory] = createVisitState<InputCategoryKey | undefined>(undefined)
   const [highlighted, setHighlighted] = createVisitState<ContextHighlight | undefined>(undefined)
   const [groups, setGroups] = createVisitState({ session: true, setup: true })
+
   const setExpanded = (key: InputCategoryKey | undefined) => {
     setHighlighted(undefined)
     selectCategory(key)
+
     if (key !== undefined && !groups()[categoryGroup(key)]) setGroups({ ...groups(), [categoryGroup(key)]: true })
   }
 
@@ -547,6 +549,7 @@ export default function SessionContextTab(props: {
   })
 
   const usedTotal = createMemo(() => sumTokens(categoryRows()))
+
   const groupedRows = createMemo(() => ({
     session: categoryRows().filter((row) => categoryGroup(row.key) === "session"),
     setup: categoryRows().filter((row) => categoryGroup(row.key) === "setup"),
@@ -822,9 +825,11 @@ export default function SessionContextTab(props: {
     const target = document.getElementById(baseId + "-tile-" + key) ?? document.getElementById(baseId + "-row-" + key)
     target?.focus()
   }
+
   const changeGroup = (group: ContextGroup, open: boolean) => {
     setGroups({ ...groups(), [group]: open })
     const key = expanded()
+
     if (!open && key && categoryGroup(key) === group) setExpanded(undefined)
   }
 
@@ -886,6 +891,7 @@ export default function SessionContextTab(props: {
             aria-labelledby={compositionTabId}
             onKeyDown={(event) => {
               const key = expanded()
+
               if (!key || event.key !== "Escape" || event.defaultPrevented) return
               event.preventDefault()
               event.stopPropagation()
@@ -1008,6 +1014,7 @@ export default function SessionContextTab(props: {
                               const panelId = `${baseId}-cat-${row.key}`
                               const isExpanded = () => row.expandable && expanded() === row.key
                               const isHighlighted = () => highlighted()?.key === row.key
+
                               const values = () => (
                                 <span class="flex shrink-0 items-center gap-2 tabular-nums">
                                   <span class="text-text-strong">{formatter().number(row.tokens)}</span>

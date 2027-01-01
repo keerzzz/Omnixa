@@ -155,6 +155,7 @@ function ProfileReview(props: Props & { entry: Entry }) {
     provenanceLoading: false,
     provenanceError: "",
   })
+
   let provenanceTask: Promise<ProfileProposal.BuildAssetProvenance> | undefined
 
   const live = () =>
@@ -177,6 +178,7 @@ function ProfileReview(props: Props & { entry: Entry }) {
 
   const intent = () => stored.value?.profiles[key]
   const ready = () => (state.proposal?.status === "ready" ? state.proposal : undefined)
+
   // Exclude undelivered pending inbox rows so review, refresh, and save evaluate the same delivered history.
   const readProvenance = () =>
     ProfileProposal.resolveBuildAssets(
@@ -185,55 +187,73 @@ function ProfileReview(props: Props & { entry: Entry }) {
       target.server.data.session.message.more(target.id),
       new Set(target.server.data.session.input.list(target.id)),
     )
+
   const provenance = createMemo(() => readProvenance())
+
   const selectedAssetDiffs = createMemo(() => {
     const proposal = ready()
     const origin = provenance()
+
     if (!proposal || origin.status !== "matched" || origin.assets.length === 0) return []
+
     return ProfileProposal.diffSelectedAssets(origin.assets, proposal.candidate.profile)
   })
 
   async function ensureProvenance(): Promise<ProfileProposal.BuildAssetProvenance> {
     const initial = readProvenance()
+
     if (initial.status !== "unloaded") {
       if (live() && state.provenanceError) setState("provenanceError", "")
+
       return initial
     }
+
     if (provenanceTask) return provenanceTask
 
     const task = (async () => {
       setState({ provenanceLoading: true, provenanceError: "" })
+
       try {
         let stalled = 0
+
         while (live() && target.server.data.session.message.more(target.id)) {
           if (readProvenance().status !== "unloaded") break
           const beforeCount = target.server.data.session.message.list(target.id).length
           await target.server.data.session.message.loadMore(target.id, { signal: controller.signal })
+
           if (!live()) break
           const afterCount = target.server.data.session.message.list(target.id).length
+
           if (afterCount <= beforeCount && target.server.data.session.message.more(target.id)) {
             stalled += 1
+
             if (stalled >= 2) {
               setState("provenanceError", ctx.t("profiles.provenanceError"))
               break
             }
+
             continue
           }
+
           stalled = 0
         }
+
         return readProvenance()
       } catch (error) {
         if (live()) setState("provenanceError", errorMessage(error, ctx.t("profiles.provenanceError")))
+
         return readProvenance()
       }
     })()
 
     const tracked = task.finally(() => {
       provenanceTask = undefined
+
       if (live()) setState("provenanceLoading", false)
     })
 
     provenanceTask = tracked
+
     return tracked
   }
 
@@ -312,13 +332,16 @@ function ProfileReview(props: Props & { entry: Entry }) {
         ),
         ensureProvenance(),
       ])
+
       const proposal = decode(rawProposal)
 
       if (!live()) return
+
       const diffs =
         proposal.status === "ready" && origin.status === "matched"
           ? ProfileProposal.diffSelectedAssets(origin.assets, proposal.candidate.profile)
           : []
+
       setState({
         proposal,
         confirm:
@@ -350,6 +373,7 @@ function ProfileReview(props: Props & { entry: Entry }) {
         ),
         ensureProvenance(),
       ])
+
       const checked = decode(rawChecked)
 
       if (!live()) return
@@ -444,6 +468,7 @@ function ProfileReview(props: Props & { entry: Entry }) {
 
       return
     }
+
     if (!stored.value || !enabled()) return
 
     const modules = {

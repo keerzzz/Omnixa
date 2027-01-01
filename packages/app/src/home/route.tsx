@@ -14,6 +14,7 @@ import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useWorkspaceView } from "@/runtime/extension/render"
+import { showRequestError } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
 import type { AssetCreateActionState } from "./custom/asset-library"
 import type { AssetKind } from "./custom/draft"
@@ -86,6 +87,7 @@ export function Home() {
 
   const personalLocal = () => {
     const owner = home.server.focusedContext()
+
     return owner?.sdk.scope === ServerScope.local && owner.isLocal
   }
 
@@ -298,6 +300,7 @@ function ChatHome(props: {
   const location = useLocation()
   const navigate = useNavigate()
   const tabs = useTabs()
+
   const [assetCreate, setAssetCreate] = createStore<{
     kind: AssetKind
     canCreate: boolean
@@ -312,6 +315,7 @@ function ChatHome(props: {
     const params = new URLSearchParams(location.search)
 
     if (view === "assets") params.set("view", "assets")
+
     if (view === "sessions") params.delete("view")
     const nextSearch = params.toString()
     navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`)
@@ -418,15 +422,17 @@ function ChatHome(props: {
                   storageReady={() => true}
                   openChatDraft={(prompt: string | Prompt) => {
                     if (!selected.server || !selected.directory) return
-                    void tabs.newDraft(
-                      {
-                        server: selected.server,
-                        directory: selected.directory,
-                        location: { directory: selected.directory },
-                        mode: "chat",
-                      },
-                      prompt,
-                    )
+                    void tabs
+                      .newDraft(
+                        {
+                          server: selected.server,
+                          directory: selected.directory,
+                          location: { directory: selected.directory },
+                          mode: "chat",
+                        },
+                        prompt,
+                      )
+                      .catch((cause: unknown) => showRequestError(cause, language.t("common.requestFailed")))
                   }}
                   openCustomCompose={() => {
                     if (!selected.server || !selected.directory) return
@@ -447,6 +453,7 @@ function ChatHome(props: {
 }
 
 const persistedAssistantView = Schema.Literals(["sessions", "schedule"])
+
 type AssistantHomeView = "sessions" | "schedule" | "presets" | "notebook" | "knowledge" | "memory"
 
 const assistantTabLabels: Record<
@@ -494,13 +501,16 @@ function AssistantHome(props: {
     if (view === "sessions" || view === "schedule") {
       setTransientTab(undefined)
       setPreference("view", view)
+
       return
     }
+
     setTransientTab(view)
   }
 
   const visibleTabs = createMemo<readonly AssistantHomeView[]>(() => {
     if (!props.context) return ["sessions"]
+
     return [
       "sessions",
       ...(scheduleView.available() ? (["schedule"] as const) : []),
@@ -513,6 +523,7 @@ function AssistantHome(props: {
 
   const activeTab = createMemo<AssistantHomeView>(() => {
     const current = transientTab() ?? preference.view
+
     return visibleTabs().includes(current) ? current : (visibleTabs()[0] ?? "sessions")
   })
 
@@ -606,6 +617,7 @@ function AssistantLocalHome(props: {
 
   createEffect(() => {
     const tab = props.activeTab
+
     if (tab !== "sessions" && !visited[tab]) {
       setVisited(tab, true)
     }
@@ -669,6 +681,7 @@ function AssistantLocalHome(props: {
                   onCopied={() => knowledge?.refresh()}
                   onView={(entry) => {
                     props.selectTab("knowledge")
+
                     if (knowledge) return knowledge.view(entry)
                     pendingEntry = entry
                   }}
@@ -689,6 +702,7 @@ function AssistantLocalHome(props: {
                   active
                   bind={(shelf) => {
                     knowledge = shelf
+
                     if (!shelf || !pendingEntry) return
                     shelf.view(pendingEntry)
                     pendingEntry = undefined

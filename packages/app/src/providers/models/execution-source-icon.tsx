@@ -7,8 +7,11 @@ import { Match, Switch } from "solid-js"
 
 function resolveProviderIcon(sourceID: string | undefined): IconName | undefined {
   if (!sourceID) return undefined
+
   if (sourceID === "claude-code") return "anthropic"
+
   if (sourceID === "codex") return "openai"
+
   return iconNames.find((name) => name === sourceID)
 }
 

@@ -104,6 +104,7 @@ test("opens the new Session even when its readback is discarded mid-flight", asy
 
   const created = starts[0]?.sessionID
   expect(created).toBeTruthy()
+
   try {
     await workspace.push([
       {
@@ -138,6 +139,7 @@ test("opens the new Session even when its readback is discarded mid-flight", asy
   } finally {
     releaseReadback()
   }
+
   await expectPath(page, sessionHref(created!))
   expect(starts).toHaveLength(1)
 })

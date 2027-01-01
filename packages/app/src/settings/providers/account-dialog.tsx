@@ -34,9 +34,11 @@ export function AccountDialog(props: {
   const item = props.item
   const local = item.definition.connections?.[connectionRefKey(account)]
   const empty = local?.modelsMode === "explicit" && !Object.keys(local.models ?? {}).length
+
   const writable =
     item.target?.writable &&
     [local?.adoption, item.definition.adoption].every((status) => !status || status.phase === "ready")
+
   const [state, set] = createStore<{
     label: string
     busy: boolean
@@ -44,6 +46,7 @@ export function AccountDialog(props: {
     references?: string[]
     error?: string
   }>({ label: account.label, busy: false })
+
   const lifetime = { active: true }
   onCleanup(() => {
     lifetime.active = false
@@ -57,15 +60,19 @@ export function AccountDialog(props: {
     const groups = data.location.model.group.definition
     const same = (ref?: ModelSourceConnectionRef) => ref?.type === "credential" && ref.id === account.id
     const affected = (id: string) => id === item.providerID || action === "delete"
+
     try {
       groups.invalidate(props.location)
       const [sessions] = await Promise.all([listAllSessions(api.session, {}), groups.sync(props.location)])
+
       if (!current()) return
       const read = groups.list(props.location)
       const selected = read?.defaultSelection
       const delegated = data.location.provider.definition.list(props.location)?.delegatedModel
+
       const uses = (id: string, ref: ModelSourceConnectionRef | undefined) =>
         affected(id) && (ref ? same(ref) : props.active && id === item.providerID)
+
       const names =
         read?.definitions.filter((group) =>
           group.definition.members.some((member) =>
@@ -74,6 +81,7 @@ export function AccountDialog(props: {
               : uses(member.providerID, undefined),
           ),
         ) ?? []
+
       const model =
         selected &&
         ("providerID" in selected
@@ -81,6 +89,7 @@ export function AccountDialog(props: {
             ? selected.providerID + "/" + selected.id
             : undefined
           : names.find((group) => group.groupID === selected.groupID)?.definition.name)
+
       const references = [
         ...(props.active ? [language.t("settings.providers.account.default", { provider: props.provider })] : []),
         ...(model ? [language.t("settings.providers.account.modelDefault", { model })] : []),
@@ -107,6 +116,7 @@ export function AccountDialog(props: {
             language.t("settings.providers.account.sessionReference", { session: session.title || session.id }),
           ),
       ]
+
       set("references", references)
     } catch (error) {
       if (current()) set("error", formatServerError(error, language.t))
@@ -116,12 +126,16 @@ export function AccountDialog(props: {
   async function submit(action: "rename" | "enable" | "disable" | "detach" | "delete") {
     if (!current() || state.busy) return
     set({ busy: true, error: undefined })
+
     try {
       if (action === "rename" || action === "delete") {
         if (action === "rename") await api.credential.update({ credentialID: account.id, label: state.label.trim() })
+
         if (action === "delete") await api.credential.remove({ credentialID: account.id })
+
         if (current()) await props.refresh()
       } else await props.save(action)
+
       if (current()) close()
     } catch (error) {
       if (current()) set("error", formatServerError(error, language.t))

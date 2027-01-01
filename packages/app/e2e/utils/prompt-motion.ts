@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 
 export type PromptPosition = { frame: number; top: number | null }
+
 type PromptFrame = { data: string; timestamp?: number }
 
 // A fixture-only paint marker distinguishes the prompt from themed icons without changing its geometry.
@@ -57,7 +58,9 @@ export async function readPromptMotion(
   const ordered = captured.every((frame): frame is Required<PromptFrame> => frame.timestamp !== undefined)
     ? captured.toSorted((a, b) => a.timestamp - b.timestamp)
     : captured
+
   const frames = ordered.map((frame) => frame.data)
+
   const positions = await page.evaluate(
     async ({ frames, view, viewport }) => {
       const positions: { frame: number; top: number | null }[] = []
@@ -102,6 +105,7 @@ export async function readPromptMotion(
     },
     { frames, view, viewport: page.viewportSize()! },
   )
+
   return { positions, frames }
 }
 

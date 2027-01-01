@@ -38,7 +38,7 @@ import { useExtensionHost } from "@/runtime/extension/host"
 import { TitlebarItems, useTitlebarItems } from "@/runtime/extension/titlebar-items"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { ModeRoute } from "@/shell/routes/mode"
-import { showToast } from "@/shell/notifications/toast"
+import { showRequestError, showToast } from "@/shell/notifications/toast"
 import { ProjectSidebar } from "@/shell/project-sidebar"
 import devIcon from "../../../../desktop/icons/dev/64x64.png"
 import betaIcon from "../../../../desktop/icons/beta/64x64.png"
@@ -339,7 +339,9 @@ export function Titlebar() {
                 return
               }
 
-              void tabs.newDraft({ ...draft, mode }, "", model)
+              void tabs
+                .newDraft({ ...draft, mode }, "", model)
+                .catch((cause: unknown) => showRequestError(cause, language.t("common.requestFailed")))
             }
 
             const openNewTab = async () => {
@@ -378,7 +380,9 @@ export function Titlebar() {
                     directory: activeSession.location.directory,
                     mode: ModeRoute.sourceMode(route, undefined, activeSession),
                   }
+
                   const ctx = global.serverCtx(sessionTab.server)
+
                   const composer = ctx
                     ? createTabComposerState(tabs, sessionTab, ctx.sdk.scope, {
                         dir: base64Encode(draft.directory),

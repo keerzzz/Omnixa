@@ -4591,7 +4591,16 @@ test("Slice 2 workshop: background completion while viewing another tab never st
         tokens: usage,
       },
     },
+    // Observe a later event on the foreground tab before starting a new visit to Build.
+    {
+      id: "evt_visit_other_title",
+      type: "session.renamed",
+      created: 1700000020005,
+      durable: { aggregateID: otherID, seq: 1, version: 1 },
+      data: { sessionID: otherID, title: "Other tab updated" },
+    },
   ])
+  await expect(page.getByRole("heading", { name: "Other tab updated", exact: true })).toBeVisible()
 
   // Returning to buildID must keep Review selected and never hijack focus to Agent Workshop.
   await tabLink(buildID).click()

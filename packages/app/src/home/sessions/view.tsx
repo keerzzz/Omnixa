@@ -760,6 +760,7 @@ export function HomeSessionRow(props: HomeSessionRowProps) {
 
   const openMenu = (element: HTMLElement, clientX: number, clientY: number) => {
     restoreMenuFocus = true
+
     const bounds = (
       element.closest<HTMLElement>('[data-component="home-session-row-container"]') ?? element
     ).getBoundingClientRect()
@@ -1046,6 +1047,7 @@ export function HomeSessionRow(props: HomeSessionRowProps) {
               // row focus when another control takes focus, including the
               // fork dialog, rename editor, or an outside interaction.
               event.preventDefault()
+
               if (!restoreMenuFocus || editor()) return
               requestAnimationFrame(() => rowButton()?.focus())
             }}

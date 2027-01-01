@@ -15,12 +15,14 @@ const setup: Setup<typeof definition> = (ctx) => {
       const owner = () => {
         if (!input.canonicalLocal || !input.active || !input.completed || !input.text.trim()) return undefined
         const target = input.session
+
         if (
           !target.server.connected ||
           !target.server.compatible ||
           target.server.data.session.get(target.id)?.mode !== "assistant"
         )
           return undefined
+
         return JSON.stringify([
           input.source.key,
           target.key,
@@ -30,11 +32,13 @@ const setup: Setup<typeof definition> = (ctx) => {
           input.contentID,
         ])
       }
+
       return (
         <Show when={owner()} keyed>
           {(_owner) => {
             const target = input.session
             const client = target.server.client
+
             const reads = createMemo(
               () =>
                 quotedReads(
@@ -59,35 +63,44 @@ const setup: Setup<typeof definition> = (ctx) => {
                   ),
               },
             )
+
             return (
               <Show when={reads().length ? reads() : undefined} keyed>
                 {(choices) => {
                   const panelID = createUniqueId()
+
                   type Read = (typeof choices)[number]
+
                   const [page, setPage] = createSignal<
                     | "quotes"
                     | { read: Read; kind?: SessionAnswerSourceKind; result: SessionAnswerSourceView | "loading" }
                   >()
+
                   const selection = () => {
                     const current = page()
+
                     return current === "quotes" ? undefined : current
                   }
+
                   const view = () => selection()?.result
                   let pending: AbortController | undefined
                   let opener: HTMLButtonElement | undefined
                   let pane: HTMLElement | undefined
                   onCleanup(() => pending?.abort())
+
                   const close = () => {
                     pending?.abort()
                     setPage(undefined)
                     opener?.focus()
                   }
+
                   const load = async (read: Read, kind?: SessionAnswerSourceKind) => {
                     pending?.abort()
                     const controller = new AbortController()
                     pending = controller
                     setPage({ read, kind, result: "loading" })
                     queueMicrotask(() => pane?.focus())
+
                     const result = await client.session
                       .answerSource(
                         {
@@ -102,18 +115,25 @@ const setup: Setup<typeof definition> = (ctx) => {
                         { signal: controller.signal },
                       )
                       .catch(() => ({ status: "unavailable" }) as const)
+
                     if (!controller.signal.aborted && target.server.client === client) setPage({ read, kind, result })
                   }
+
                   const listed = () => {
                     const v = view()
+
                     return v && v !== "loading" && v.status === "listed" ? v.kinds : undefined
                   }
+
                   const passage = () => {
                     const v = view()
+
                     return v && v !== "loading" && v.status === "available" ? v : undefined
                   }
+
                   const status = () => {
                     const v = view()
+
                     return v === "loading"
                       ? ctx.t("loading")
                       : v?.status === "changed"
@@ -122,6 +142,7 @@ const setup: Setup<typeof definition> = (ctx) => {
                           ? ctx.t("deleted")
                           : ctx.t("unavailable")
                   }
+
                   return (
                     <>
                       <Button
@@ -135,6 +156,7 @@ const setup: Setup<typeof definition> = (ctx) => {
                         ref={opener}
                         onClick={() => {
                           if (page()) return close()
+
                           if (choices.length === 1) return void load(choices[0])
                           setPage("quotes")
                           queueMicrotask(() => pane?.focus())
@@ -245,4 +267,5 @@ const setup: Setup<typeof definition> = (ctx) => {
     },
   })
 }
+
 export default setup

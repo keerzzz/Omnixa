@@ -65,6 +65,7 @@ export function createHomeSessionSearchController(home: HomeController, sessions
   const results = () => {
     const recent = records()
     const history = state.history
+
     const matching = sessions.scope.matches(scope)
       ? [...recent, ...history.filter((record) => !recent.some((item) => item.session.id === record.session.id))]
       : recent
@@ -191,8 +192,10 @@ export function createHomeSessionSearchController(home: HomeController, sessions
     const owner = sessions.scope.current()
     scope = owner
     setState({ lookingUp: false, historyLoading: true, historyError: "", historySearched: true })
+
     try {
       const history = await sessions.session.history(query(), owner)
+
       if (current !== lookup || !sessions.scope.matches(owner)) return
       setState({ history, historyLoading: false })
     } catch (error) {
@@ -250,6 +253,7 @@ export function createHomeSessionSearchController(home: HomeController, sessions
       scope: () => {
         const connection = home.server.focused()
         const owner = sessions.scope.current()
+
         return language.t("home.sessions.search.historyScope", {
           server: connection ? serverName(connection) : "",
           mode: owner.mode ? language.t(`newSession.mode.${owner.mode}`) : language.t("home.sessions.mode.all"),

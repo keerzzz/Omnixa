@@ -50,6 +50,7 @@ export function wslArgs(args: string[], distro?: string | null, user?: string | 
 
 export function wslCliInstallCommand(cli: WslCliBuild, unavailable = en["error.installSourceUnavailable"]) {
   if (!cli.binary) throw new Error(unavailable)
+
   return installScript({
     version: cli.version,
     binary: `"$(wslpath -a ${shellEscape(cli.binary)})"`,

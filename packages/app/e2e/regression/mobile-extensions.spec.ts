@@ -23,6 +23,9 @@ async function openMobilePanel(page: Page, title = "Files") {
     .click()
   const menu = page.getByRole("dialog", { name: "More options", exact: true })
 
+  // Corvu exposes the drawer before motion starts. Options can move between pointerdown and pointerup.
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await expect(menu).not.toHaveAttribute("data-transitioning")
   await menu.getByRole("button", { name: title, exact: true }).click()
   await expect(menu).toBeHidden()
 }

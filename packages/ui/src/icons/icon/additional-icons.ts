@@ -85,5 +85,6 @@ export const additionalIcons = {
 
 export function additionalIconViewBox(name: keyof typeof additionalIcons) {
   if (name === "mcp") return "-3 -3 26 26"
+
   return name === "github" || name === "discord" ? "0 0 20 20" : "0 0 16 16"
 }

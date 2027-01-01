@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Cause, Effect, Schema } from "effect"
 import { CodeMode, Extension, Tool, toolError } from "../src/index.js"
 
-const run = (tool: Tool.Tool<never>) =>
+const run = (tool: Tool.Tool) =>
   Effect.runPromise(CodeMode.make({ tools: { host: { call: tool } } }).execute("return await tools.host.call({})"))
 
 class HostError extends Schema.TaggedError<HostError>()("HostError", {

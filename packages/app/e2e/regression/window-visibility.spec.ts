@@ -14,6 +14,7 @@ test("the actual window owner stops and resumes the indicator when a native tab 
     !!process.env.CI || process.env.PLAYWRIGHT_BUILD === "1",
     "This native source-component probe requires the App development Vite server; built preview has no /@fs modules",
   )
+
   if (!baseURL) throw new Error("Native window visibility requires the App Vite base URL")
 
   const probe = spawn(
@@ -25,6 +26,7 @@ test("the actual window owner stops and resumes the indicator when a native tab 
       timeout: 75_000,
     },
   )
+
   const output = { stdout: "", stderr: "" }
   probe.stdout.setEncoding("utf8")
   probe.stderr.setEncoding("utf8")
@@ -34,10 +36,12 @@ test("the actual window owner stops and resumes the indicator when a native tab 
   probe.stderr.on("data", (chunk) => {
     output.stderr += chunk
   })
+
   const completed = await new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
     probe.once("error", reject)
     probe.once("close", (code, signal) => resolve({ code, signal }))
   })
+
   await testInfo.attach("native-window-visibility-stdout", {
     body: Buffer.from(output.stdout),
     contentType: "text/plain",

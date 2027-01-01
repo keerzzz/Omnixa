@@ -21,7 +21,9 @@ const GtkEventSchema = Schema.Struct({
 })
 
 const CRATE_DIR = path.join(import.meta.dir, "native", "linux")
+
 const TARGET_DIR = path.join(os.tmpdir(), "omnixa-cua-spike-target")
+
 const BINARY_PATH = path.join(TARGET_DIR, "debug", "omnixa-cua-helper")
 
 const cleanups: Array<() => Promise<void>> = []
@@ -35,10 +37,12 @@ afterEach(async () => {
 
 beforeAll(() => {
   if (process.platform !== "linux") return
+
   const build = spawnSync("cargo", ["build", "--target-dir", TARGET_DIR], {
     cwd: CRATE_DIR,
     encoding: "utf8",
   })
+
   if (build.status !== 0) {
     throw new Error(`Failed to build omnixa-cua-helper: ${build.stderr}`)
   }
@@ -47,38 +51,50 @@ beforeAll(() => {
 async function findMatchingPids(rootPid: number | undefined, sessionTag?: string): Promise<Set<number>> {
   const entries = await readdir("/proc").catch(() => [])
   const stats = new Map<number, { state: string; ppid: number; pgrp: number; sid: number }>()
+
   for (const name of entries) {
     if (!/^\d+$/.test(name)) continue
     const pid = Number(name)
+
     if (pid <= 1 || pid === process.pid) continue
     const raw = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => undefined)
+
     if (!raw) continue
     const rparen = raw.lastIndexOf(")")
+
     if (rparen === -1) continue
+
     const fields = raw
       .slice(rparen + 2)
       .trim()
       .split(/\s+/)
+
     const state = fields[0] ?? ""
     const ppid = Number(fields[1] ?? NaN)
     const pgrp = Number(fields[2] ?? NaN)
     const sid = Number(fields[3] ?? NaN)
+
     if (Number.isNaN(ppid) || Number.isNaN(pgrp) || Number.isNaN(sid)) continue
     stats.set(pid, { state, ppid, pgrp, sid })
   }
 
   const matched = new Set<number>()
+
   if (rootPid !== undefined && stats.has(rootPid)) {
     matched.add(rootPid)
   }
+
   const tagNeedle = sessionTag ? `OMNIXA_CUA_TEST_SESSION_TAG=${sessionTag}` : undefined
+
   for (const [pid, info] of stats) {
     if (rootPid !== undefined && (info.pgrp === rootPid || info.sid === rootPid)) {
       matched.add(pid)
       continue
     }
+
     if (tagNeedle) {
       const envRaw = await readFile(`/proc/${pid}/environ`, "utf8").catch(() => "")
+
       if (envRaw.split("\0").includes(tagNeedle)) {
         matched.add(pid)
       }
@@ -86,10 +102,13 @@ async function findMatchingPids(rootPid: number | undefined, sessionTag?: string
   }
 
   let changed = true
+
   while (changed) {
     changed = false
+
     for (const [pid, info] of stats) {
       if (matched.has(pid)) continue
+
       if (matched.has(info.ppid)) {
         matched.add(pid)
         changed = true
@@ -98,10 +117,13 @@ async function findMatchingPids(rootPid: number | undefined, sessionTag?: string
   }
 
   const alive = new Set<number>()
+
   for (const pid of matched) {
     const info = stats.get(pid)
+
     if (info && info.state !== "Z") alive.add(pid)
   }
+
   return alive
 }
 
@@ -109,6 +131,7 @@ async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void>
   if (proc.exitCode !== null || proc.signalCode !== null) return
   await new Promise<void>((resolve) => {
     let settled = false
+
     const done = () => {
       if (settled) return
       settled = true
@@ -117,6 +140,7 @@ async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void>
       proc.off("close", done)
       resolve()
     }
+
     const timer = setTimeout(done, timeoutMs)
     proc.once("exit", done)
     proc.once("close", done)
@@ -125,6 +149,7 @@ async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void>
 
 async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Promise<void> {
   const rootPid = proc.pid
+
   if (rootPid !== undefined) {
     try {
       process.kill(-rootPid, "SIGTERM")
@@ -132,6 +157,7 @@ async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Pr
       // Process group may already have exited.
     }
   }
+
   if (proc.exitCode === null && proc.signalCode === null) {
     try {
       proc.kill("SIGTERM")
@@ -139,13 +165,16 @@ async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Pr
       // Already exited.
     }
   }
+
   await waitForExit(proc, 250)
 
   for (let attempt = 0; attempt < 30; attempt++) {
     const alive = await findMatchingPids(rootPid, sessionTag)
+
     if (alive.size === 0 && (proc.exitCode !== null || proc.signalCode !== null)) {
       return
     }
+
     if (rootPid !== undefined) {
       try {
         process.kill(-rootPid, "SIGKILL")
@@ -153,6 +182,7 @@ async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Pr
         // Already exited.
       }
     }
+
     for (const pid of alive) {
       try {
         process.kill(pid, "SIGKILL")
@@ -160,6 +190,7 @@ async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Pr
         // Already exited.
       }
     }
+
     await waitForExit(proc, 50)
   }
 }
@@ -167,6 +198,7 @@ async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Pr
 async function fileExists(target: string) {
   try {
     await stat(target)
+
     return true
   } catch {
     return false
@@ -181,6 +213,7 @@ function sendRawSocketLine(socketPath: string, payload: string): Promise<string>
     sock.once("error", reject)
     sock.on("data", (chunk: string) => {
       data += chunk
+
       if (data.includes("\n")) {
         sock.destroy()
         resolve(data.trim())
@@ -225,6 +258,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
         await new Promise<void>((resolve) => {
           releaseInFlight = resolve
         })
+
         return { ok: true, dispatched: true }
       },
       kill: async () => {
@@ -237,16 +271,19 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
     const macBroker = createCuaBroker({ platform: "darwin", helper: controlledHelper })
     const macLease = macBroker.acquireLease({ connectionID: "conn_mac", attribution: rootAttribution })
     expect(macLease.ok).toBe(false)
+
     if (!macLease.ok) expect(macLease.code).toBe("HELPER_UNAVAILABLE")
 
     // 2. Child/subagent sessions are rejected at acquireLease, observe, and act.
     const broker = createCuaBroker({ platform: "linux", helper: controlledHelper })
     const subLease = broker.acquireLease({ connectionID: "conn_1", attribution: subagentAttribution })
     expect(subLease.ok).toBe(false)
+
     if (!subLease.ok) expect(subLease.code).toBe("SUBAGENT_FORBIDDEN")
 
     const acquired = broker.acquireLease({ connectionID: "conn_1", attribution: rootAttribution })
     expect(acquired.ok).toBe(true)
+
     if (!acquired.ok) throw new Error("Expected root lease")
 
     const obs = await broker.observe({
@@ -254,7 +291,9 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       leaseID: acquired.lease.leaseID,
       attribution: rootAttribution,
     })
+
     expect(obs.ok).toBe(true)
+
     if (!obs.ok) throw new Error("Expected observation")
 
     const subAct = await broker.act({
@@ -264,6 +303,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: subagentAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 50, y: 50 },
     })
+
     expect(subAct).toMatchObject({
       ok: false,
       code: "SUBAGENT_FORBIDDEN",
@@ -280,6 +320,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 50, y: 50 },
     })
+
     const secondAct = await broker.act({
       connectionID: "conn_1",
       leaseID: acquired.lease.leaseID,
@@ -287,6 +328,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 60, y: 60 },
     })
+
     expect(secondAct).toMatchObject({
       ok: false,
       code: "CONCURRENT_ACTION",
@@ -307,6 +349,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 50, y: 50 },
     })
+
     expect(staleOutcome).toMatchObject({
       ok: false,
       code: "STALE_STATE",
@@ -320,7 +363,9 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       leaseID: acquired.lease.leaseID,
       attribution: rootAttribution,
     })
+
     if (!obs2.ok) throw new Error("Expected second observation")
+
     const racingAct = broker.act({
       connectionID: "conn_1",
       leaseID: acquired.lease.leaseID,
@@ -328,6 +373,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 50, y: 50 },
     })
+
     await broker.replaceConnection("conn_2")
     releaseInFlight?.()
     const racingOutcome = await racingAct
@@ -335,14 +381,18 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
 
     // 5. Esc KillSwitch race while action is in flight kills Helper, bumps leaseGeneration, and invalidates result.
     const acquired2 = broker.acquireLease({ connectionID: "conn_2", attribution: rootAttribution })
+
     if (!acquired2.ok) throw new Error("Expected new lease")
     const genBeforeKill = broker.leaseGeneration()
+
     const obs3 = await broker.observe({
       connectionID: "conn_2",
       leaseID: acquired2.lease.leaseID,
       attribution: rootAttribution,
     })
+
     if (!obs3.ok) throw new Error("Expected third observation")
+
     const killRaceAct = broker.act({
       connectionID: "conn_2",
       leaseID: acquired2.lease.leaseID,
@@ -350,6 +400,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 70, y: 70 },
     })
+
     await broker.triggerKillSwitch("esc_kill_switch")
     const killRaceOutcome = await killRaceAct
     expect(killRaceOutcome).toMatchObject({ ok: false, code: "CONTROL_STOPPED" })
@@ -379,6 +430,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
         await new Promise<void>((resolve) => {
           releaseAction = resolve
         })
+
         return { ok: true, dispatched: true }
       },
       kill: async () => {
@@ -388,6 +440,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
 
     const broker = createCuaBroker({ platform: "linux", helper })
     const leaseRes = broker.acquireLease({ connectionID: "conn_r07", attribution: rootAttribution })
+
     if (!leaseRes.ok) throw new Error("Expected lease")
 
     // Start two concurrent observations; second settles AFTER first + act(A1) enters in_flight.
@@ -396,6 +449,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       leaseID: leaseRes.lease.leaseID,
       attribution: rootAttribution,
     })
+
     const obsB = broker.observe({
       connectionID: "conn_r07",
       leaseID: leaseRes.lease.leaseID,
@@ -406,6 +460,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
     observeResolvers[1]?.()
     const settledB = await obsB
     expect(settledB.ok).toBe(true)
+
     if (!settledB.ok) throw new Error("Expected obsB to succeed")
 
     // Start A1 -> broker moves to in_flight.
@@ -417,12 +472,14 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 10, y: 10 },
     })
+
     expect(broker.phase()).toBe("in_flight")
 
     // Late observation resolves while A1 is in_flight -> MUST be rejected as STALE_STATE and MUST NOT overwrite in_flight.
     observeResolvers[0]?.()
     const lateObs = await obsA
     expect(lateObs.ok).toBe(false)
+
     if (!lateObs.ok) expect(lateObs.code).toBe("STALE_STATE")
     expect(broker.phase()).toBe("in_flight")
 
@@ -435,6 +492,7 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 20, y: 20 },
     })
+
     expect(act2).toMatchObject({ ok: false, code: "CONCURRENT_ACTION", actionSent: false })
     expect(executions).toEqual(["A1"])
 
@@ -461,6 +519,7 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
       helper.socketPath,
       JSON.stringify({ id: "rogue_2", op: "auth", token: "0".repeat(64) }),
     )
+
     expect(JSON.parse(rogueWrongToken)).toMatchObject({ ok: false, code: "UNAUTHORIZED_CALLER" })
 
     // Broker authenticates with the real stdin-delivered 256-bit token.
@@ -485,10 +544,12 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
       binaryPath: BINARY_PATH,
       extraArgs: ["--test-drop-after-receive", markerPath],
     })
+
     cleanups.push(() => helper.kill())
 
     const broker = createCuaBroker({ platform: "linux", helper })
     const leaseRes = broker.acquireLease({ connectionID: "conn_drop", attribution: rootAttribution })
+
     if (!leaseRes.ok) throw new Error("Expected lease")
 
     const obs = await broker.observe({
@@ -496,9 +557,11 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
       leaseID: leaseRes.lease.leaseID,
       attribution: rootAttribution,
     })
+
     if (!obs.ok) throw new Error("Expected observation")
 
     const actionID = "act_drop_once"
+
     const outcome = await broker.act({
       actionID,
       connectionID: "conn_drop",
@@ -529,6 +592,7 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 100, y: 100 },
     })
+
     expect(retry).toMatchObject({ ok: false, code: "STALE_STATE", dispatchStatus: "not_sent", actionSent: false })
   })
 
@@ -543,14 +607,17 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
       binaryPath: BINARY_PATH,
       extraArgs: ["--test-drop-after-receive", markerPath],
     })
+
     cleanups.push(() => helper.kill())
 
     const controller = new AbortController()
+
     const pending = helper.execute(
       "act_cancel_same_tick",
       { kind: "xtest_click", tier: "tier3_xtest", x: 10, y: 10 },
       controller.signal,
     )
+
     // Abort synchronously in the very same tick right after sock.write queued the frame.
     controller.abort()
     const res = await pending
@@ -560,6 +627,7 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
   test("R14: Rust helper preserves UTF-8 Chinese actionID and fields without byte corruption (isolated D-Bus)", async () => {
     if (process.platform !== "linux") return
     const hasDbus = spawnSync("which", ["dbus-run-session"]).status === 0
+
     if (!hasDbus) return
 
     // Launch a self-contained isolated D-Bus + AT-SPI2 bus so this test never depends on an external desktop session.
@@ -567,6 +635,7 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
     cleanups.push(() => rm(tmpDir, { recursive: true, force: true }))
     const addrFile = path.join(tmpDir, "dbus-addr.txt")
     const sessionTag = `r14-${crypto.randomUUID()}`
+
     const dbusProc = spawn(
       "dbus-run-session",
       [
@@ -584,13 +653,16 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
         stdio: "ignore",
       },
     )
+
     cleanups.push(async () => {
       await terminateProcessTree(dbusProc, sessionTag)
     })
+
     for (let attempt = 0; attempt < 40; attempt++) {
       if (await fileExists(addrFile)) break
       await new Promise((r) => setTimeout(r, 50))
     }
+
     expect(await fileExists(addrFile)).toBe(true)
     const isolatedDbus = (await readFile(addrFile, "utf8")).trim()
 
@@ -603,9 +675,11 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
         DBUS_SESSION_BUS_ADDRESS: isolatedDbus,
       },
     })
+
     cleanups.push(() => helper.kill())
 
     const chineseActionID = "act_review_中文"
+
     const res = await helper.execute(chineseActionID, {
       kind: "atspi_click",
       tier: "tier1_atspi",
@@ -613,6 +687,7 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
       role: "push button",
       name: "确定按钮",
     })
+
     // Response MUST match the exact UTF-8 actionID and preserve Chinese characters intact.
     expect(res.dispatched).toBe(true)
     expect(res.code).toBe("ACTION_FAILED")
@@ -631,6 +706,7 @@ describe("Phase 3-Spike real Linux Xvfb + AT-SPI2 + GTK3 empirical tier measurem
     if (process.platform !== "linux") return
     const hasXvfb = spawnSync("which", ["Xvfb"]).status === 0
     const hasDbus = spawnSync("which", ["dbus-run-session"]).status === 0
+
     if (!hasXvfb || !hasDbus) return
 
     const workDir = await mkdtemp(path.join(os.tmpdir(), "omnixa-cua-xvfb-"))
@@ -638,19 +714,23 @@ describe("Phase 3-Spike real Linux Xvfb + AT-SPI2 + GTK3 empirical tier measurem
 
     // Pick a free X11 display number in :75..:99 to never touch the user's live DISPLAY=:0.
     let displayNum = 88
+
     for (let candidate = 75; candidate <= 99; candidate++) {
       if (!(await fileExists(`/tmp/.X${candidate}-lock`))) {
         displayNum = candidate
         break
       }
     }
+
     const display = `:${displayNum}`
     const xvfbTag = `xvfb-${crypto.randomUUID()}`
+
     const xvfb = spawn("Xvfb", [display, "-screen", "0", "1024x768x24", "-nolisten", "tcp"], {
       detached: true,
       env: { ...process.env, OMNIXA_CUA_TEST_SESSION_TAG: xvfbTag },
       stdio: "ignore",
     })
+
     cleanups.push(async () => {
       await terminateProcessTree(xvfb, xvfbTag)
     })
@@ -726,6 +806,7 @@ Gtk.main()
     )
 
     const sessionTag = `spike-${crypto.randomUUID()}`
+
     const sessionProc: ChildProcess = spawn(
       "dbus-run-session",
       ["--", "python3", fixtureScript, eventsLog, readyFile],
@@ -742,6 +823,7 @@ Gtk.main()
         stdio: ["ignore", "pipe", "pipe"],
       },
     )
+
     cleanups.push(async () => {
       await terminateProcessTree(sessionProc, sessionTag)
     })
@@ -750,6 +832,7 @@ Gtk.main()
       if (await fileExists(readyFile)) break
       await new Promise((r) => setTimeout(r, 100))
     }
+
     expect(await fileExists(readyFile)).toBe(true)
     const readyMeta = Schema.decodeUnknownSync(ReadyMetaSchema)(JSON.parse(await readFile(readyFile, "utf8")))
 
@@ -762,10 +845,12 @@ Gtk.main()
         NO_AT_BRIDGE: "0",
       },
     })
+
     cleanups.push(() => helper.kill())
 
     const broker = createCuaBroker({ platform: "linux", helper })
     const leaseRes = broker.acquireLease({ connectionID: "conn_xvfb", attribution: rootAttribution })
+
     if (!leaseRes.ok) throw new Error("Expected lease")
 
     // Poll observe briefly until AT-SPI2 registers the GTK3 window tree.
@@ -774,6 +859,7 @@ Gtk.main()
       leaseID: leaseRes.lease.leaseID,
       attribution: rootAttribution,
     })
+
     for (let attempt = 0; attempt < 20; attempt++) {
       if (obs.ok && obs.observation.snapshot.nodes.some((n) => n.name === "SpikeTrigger")) break
       await new Promise((r) => setTimeout(r, 150))
@@ -783,7 +869,9 @@ Gtk.main()
         attribution: rootAttribution,
       })
     }
+
     expect(obs.ok).toBe(true)
+
     if (!obs.ok) throw new Error("Expected observation")
 
     const triggerNode = obs.observation.snapshot.nodes.find((n) => n.name === "SpikeTrigger")
@@ -806,6 +894,7 @@ Gtk.main()
         name: "SpikeTrigger",
       },
     })
+
     expect(tier1Click.ok).toBe(true)
     expect(tier1Click.tier).toBe("tier1_atspi")
     expect(tier1Click.measurement?.focusChanged).toBe(false)
@@ -817,7 +906,9 @@ Gtk.main()
       leaseID: leaseRes.lease.leaseID,
       attribution: rootAttribution,
     })
+
     if (!obs2.ok) throw new Error("Expected observation 2")
+
     const tier1Text = await broker.act({
       connectionID: "conn_xvfb",
       leaseID: leaseRes.lease.leaseID,
@@ -832,6 +923,7 @@ Gtk.main()
         text: "tier1-bg-ok",
       },
     })
+
     expect(tier1Text.ok).toBe(true)
     expect(tier1Text.tier).toBe("tier1_atspi")
     expect(tier1Text.measurement?.focusChanged).toBe(false)
@@ -843,13 +935,16 @@ Gtk.main()
       leaseID: leaseRes.lease.leaseID,
       attribution: rootAttribution,
     })
+
     if (!obs3.ok) throw new Error("Expected observation 3")
     const rect = triggerNode?.rect
+
     if (!rect) throw new Error("Expected AT-SPI2 screen bounding box for SpikeTrigger")
     expect(rect.width).toBeGreaterThan(0)
     expect(rect.height).toBeGreaterThan(0)
     const targetX = rect.x + Math.max(10, Math.floor(rect.width / 2))
     const targetY = rect.y + Math.max(10, Math.floor(rect.height / 2))
+
     const tier3Click = await broker.act({
       connectionID: "conn_xvfb",
       leaseID: leaseRes.lease.leaseID,
@@ -863,6 +958,7 @@ Gtk.main()
         button: 1,
       },
     })
+
     expect(tier3Click.ok).toBe(true)
     expect(tier3Click.tier).toBe("tier3_xtest")
     expect(tier3Click.measurement?.pointerMoved).toBe(true)
@@ -870,11 +966,13 @@ Gtk.main()
 
     // Verify GTK3 target application genuinely received both clicks and the text edit.
     await new Promise((r) => setTimeout(r, 100))
+
     const recorded = (await readFile(eventsLog, "utf8"))
       .trim()
       .split("\n")
       .filter(Boolean)
       .map((line) => Schema.decodeUnknownSync(GtkEventSchema)(JSON.parse(line)))
+
     const clicks = recorded.filter((e) => e.kind === "button_clicked" && e.detail === "SpikeTrigger")
     const edits = recorded.filter((e) => e.kind === "entry_changed" && e.detail === "tier1-bg-ok")
     expect(clicks.length).toBeGreaterThanOrEqual(2)

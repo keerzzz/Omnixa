@@ -38,18 +38,23 @@ export function resolveRailIcon(name: string): IconName {
 export function nextCycleIcon(used: readonly IconName[]): IconName {
   const taken = new Set<IconName>(used)
   const unused = CUSTOM_MODE_ICON_POOL.find((icon) => !taken.has(icon))
+
   if (unused) return unused
+
   return CUSTOM_MODE_ICON_POOL[used.length % CUSTOM_MODE_ICON_POOL.length]
 }
 
 export function customModeHref(id: string, options?: { compose?: boolean }) {
   const params = new URLSearchParams({ rail: id })
+
   if (options?.compose) params.set("tab", "compose")
+
   return `/mode/custom?${params.toString()}`
 }
 
 export function activeRailModeID(search: string) {
   const value = new URLSearchParams(search).get("rail")?.trim()
+
   return value ? value : undefined
 }
 
@@ -60,14 +65,18 @@ export function useModeRail() {
 
   const addMode = (input: { label: string; icon?: IconName }) => {
     const label = input.label.trim()
+
     if (!label) return undefined
     const used = store.items.map((item) => resolveRailIcon(item.icon))
+
     const entry: CustomRailMode = {
       id: uuid(),
       label,
       icon: input.icon ?? nextCycleIcon(used),
     }
+
     setStore("items", [...store.items, entry])
+
     return entry
   }
 

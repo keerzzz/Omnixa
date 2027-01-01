@@ -23,8 +23,10 @@ export function NotebookPromoteAction(props: Source & { onCopied: () => void; on
     lifetime.abort()
     dialog.close(layer)
   })
+
   const open = () => {
     const id = entry()
+
     if (id) return props.onView(id)
     void dialog.show(
       () => (
@@ -48,6 +50,7 @@ export function NotebookPromoteAction(props: Source & { onCopied: () => void; on
       lifetime.signal,
     )
   }
+
   return (
     <Button ref={trigger} type="button" size="small" variant="outline" onClick={open}>
       {language.t(entry() ? "home.promote.view" : "home.promote.action")}
@@ -69,6 +72,7 @@ function PromotionReview(
   onCleanup(() => lifetime.abort())
   const options = { signal: AbortSignal.any([lifetime.signal, props.owner]) }
   const source = { id: props.bookID, sourceKind: "artifact", sourceID: props.artifactID, scope: "global" } as const
+
   const [state, set] = createStore<{
     title: string
     sourceTitle: string
@@ -78,16 +82,20 @@ function PromotionReview(
     writing: boolean
     error: string
   }>({ title: "", sourceTitle: "", reading: false, writing: false, error: "" })
+
   let generation = 0
+
   const preview = async () => {
     const seq = ++generation
     const title = state.title.trim() || undefined
     set({ reading: true, error: "", reviewed: undefined, retry: undefined })
+
     try {
       const data = await props.api.previewPromote({ ...source, title }, options)
       // A lost acknowledgement must be recoverable after refresh without storing personal text or titles.
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data.title))
       const key = `${props.storageKey}.pending.${Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, "0")).join("")}`
+
       if (options.signal.aborted || seq !== generation) return
       const [intentID, expectedRevision] = (sessionStorage.getItem(key) ?? "").split(":")
       set({
@@ -102,31 +110,41 @@ function PromotionReview(
       if (!options.signal.aborted && seq === generation) set("reading", false)
     }
   }
+
   const confirm = async () => {
     const reviewed = state.reviewed
+
     if (options.signal.aborted || !reviewed || state.writing || (reviewed.preview.conflict && !state.retry)) return
     set({ writing: true, error: "" })
     const request = state.retry ?? { intentID: crypto.randomUUID(), expectedRevision: reviewed.preview.revision }
+
     try {
       sessionStorage.setItem(reviewed.key, `${request.intentID}:${request.expectedRevision}`)
       const receipt = await props.api.confirmPromote({ ...source, title: reviewed.preview.title, ...request }, options)
+
       if (options.signal.aborted) return
       sessionStorage.removeItem(reviewed.key)
       props.saved(receipt.kbNoteID)
     } catch (cause) {
       if (options.signal.aborted) return
+
       if (isConflictError(cause)) {
         sessionStorage.removeItem(reviewed.key)
         await preview()
+
         if (!options.signal.aborted && !state.error) set("error", language.t("home.promote.changed"))
+
         return
       }
+
       set({ retry: request, error: language.t("home.promote.unknown") })
     } finally {
       if (!options.signal.aborted) set("writing", false)
     }
   }
+
   onMount(() => void preview())
+
   return (
     <Dialog
       fit

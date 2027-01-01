@@ -5,16 +5,21 @@ import { commonModalities } from "./model-override"
 
 export function ModelProperties(props: { metadata: ModelSourceMetadata }) {
   const language = useLanguage()
+
   const properties = createMemo(() => {
     const metadata = props.metadata
+
     const types = (values?: readonly string[]) =>
       values
         ?.map((value) => {
           const known = commonModalities.find((item) => item === value)
+
           return known ? language.t("model.input." + known) : value
         })
         .join(", ") || (values ? language.t("provider.model.modalities.none") : undefined)
+
     const tools = metadata.capabilities?.tools
+
     const fields = {
       context: metadata.limit?.context?.toLocaleString(language.intl()),
       inputLimit: metadata.limit?.input?.toLocaleString(language.intl()),
@@ -27,6 +32,7 @@ export function ModelProperties(props: { metadata: ModelSourceMetadata }) {
           : language.t(tools ? "provider.model.override.supported" : "provider.model.override.unsupported"),
       family: metadata.family,
     }
+
     return Object.entries(fields).filter(([, value]) => value)
   })
 

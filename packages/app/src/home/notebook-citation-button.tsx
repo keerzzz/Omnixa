@@ -5,6 +5,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 
 export function NotebookCitationButton(props: { citation?: NotebookCitation; open: (ref: NotebookCitation) => void }) {
   const language = useLanguage()
+
   return (
     <Show when={props.citation} fallback={<span>{language.t("home.notebook.unavailable")}</span>}>
       {(ref) => (

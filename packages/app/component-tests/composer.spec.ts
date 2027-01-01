@@ -1,4 +1,5 @@
-import { expect, story } from "../../storybook/playwright/story"
+import type { DraftStore } from "../src/runtime/persistence/drafts"
+import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 for (const direction of ["ltr", "rtl"]) {
   for (const alternate of ["none", "queue", "steer"]) {
@@ -110,6 +111,8 @@ for (const direction of ["ltr", "rtl"]) {
 
         if (width < 768) {
           await expect(page.getByRole("dialog", { name: "Choose model variant", exact: true })).toBeHidden()
+          // The fading backdrop can still intercept the next click and make Playwright scroll the story.
+          await expect(page.locator('[data-slot="mobile-drawer-overlay"]')).toHaveCount(0)
         }
 
         await expect(variant).toBeFocused()
@@ -257,6 +260,88 @@ story.describe("touch attachments", () => {
     await remove.first().tap()
     await expect(remove).toHaveCount(count - 1)
   })
+})
+
+story("distinguishes invalid stored draft records from missing values", async ({ mount, page }) => {
+  await mount("omnixa-composer-flow--failed-submission-restoration")
+
+  const result = await page.evaluate(
+    async (source) => {
+      const { createBrowserDraftStore } = await import(source)
+      const store: DraftStore = createBrowserDraftStore()
+      const missing = await store.getItem("absent")
+      const opened = indexedDB.open("omnixa-drafts")
+      await new Promise<void>((resolve, reject) => {
+        opened.onerror = () => reject(opened.error)
+        opened.onsuccess = () => {
+          const db = opened.result
+          const tx = db.transaction(["documents", "blobs"], "readwrite")
+          tx.objectStore("documents").put(17, "unexpected")
+          tx.objectStore("documents").put('{"blob":{"kind":"text","ids":["part"]}}', "chunked")
+          tx.objectStore("blobs").put("wrong type", "part")
+          tx.oncomplete = () => resolve()
+          tx.onabort = () => reject(tx.error)
+          db.close()
+        }
+      })
+
+      const records = await Promise.allSettled([store.getItem("unexpected"), store.getItem("chunked")])
+
+      return { missing, errors: records.map((item) => item.status === "rejected" && item.reason instanceof TypeError) }
+    },
+    sourceURL(new URL("../src/runtime/persistence/drafts.ts", import.meta.url)),
+  )
+
+  expect(result).toEqual({ missing: null, errors: [true, true] })
+})
+
+story("an aborted draft removal rejects and leaves the saved document intact", async ({ mount, page }) => {
+  await mount("omnixa-composer-flow--failed-submission-restoration")
+
+  const result = await page.evaluate(
+    async (source) => {
+      const { createBrowserDraftStore } = await import(source)
+      const store: DraftStore = createBrowserDraftStore()
+      const key = "aborted-removal"
+      await store.setDocument(key, { cursor: 3 })
+
+      // Abort after the delete request succeeds. No failed request emits an error in this case.
+      const descriptor = Object.getOwnPropertyDescriptors(IDBObjectStore.prototype).delete
+      const remove = descriptor.value
+      const aborted = Promise.withResolvers<void>()
+
+      if (!remove) throw new Error("Expected the IndexedDB delete method")
+
+      IDBObjectStore.prototype.delete = function (id) {
+        const request = remove.call(this, id)
+
+        if (this.transaction.db.name === "omnixa-drafts" && this.name === "documents" && id === key) {
+          this.transaction.addEventListener("abort", () => aborted.resolve())
+          request.addEventListener("success", () => this.transaction.abort())
+        }
+
+        return request
+      }
+
+      try {
+        const outcome = store.removeItem(key).then(
+          () => "resolved",
+          (error) => (error instanceof DOMException ? error.name : "missing cause"),
+        )
+
+        await aborted.promise
+
+        const saved = await store.getItem(key)
+
+        return { saved, outcome: await Promise.race([outcome, Promise.resolve("pending")]) }
+      } finally {
+        Object.defineProperty(IDBObjectStore.prototype, "delete", descriptor)
+      }
+    },
+    sourceURL(new URL("../src/runtime/persistence/drafts.ts", import.meta.url)),
+  )
+
+  expect(result).toEqual({ saved: '{"cursor":3}', outcome: "AbortError" })
 })
 
 story("renders a draft once and supports editing, caret restoration, and failure recovery", async ({ mount, page }) => {

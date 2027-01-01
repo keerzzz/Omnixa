@@ -44,8 +44,10 @@ export async function uploadAttachment(
   signal.throwIfAborted()
   const url = new URL("/api/experimental/fs/write", http.url)
   url.searchParams.set("location[directory]", location.directory)
+
   if (location.workspaceID) url.searchParams.set("location[workspaceID]", location.workspaceID)
   url.searchParams.set("path", `${info.paths.tmp}/uploads/${uuid()}/${file.name}`)
+
   return write(url, file, http.password, report, signal)
 }
 

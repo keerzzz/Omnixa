@@ -1,10 +1,36 @@
+import type { Page } from "@playwright/test"
 import type { LocalPackage } from "@omnixa/schema/local-package"
 import type { Bridge, WebPanelPortTransfer } from "@omnixa/gui-extensions/sdk/bridge"
 import type { PackageStorageAction, Platform } from "../src/runtime/platform/platform"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
-import type { mountComposerPackage } from "./extension-host.fixture"
+import type {
+  createComponent,
+  createSignal,
+  LanguageProvider,
+  mountComposerPackage,
+  mountExtensions,
+  packageLocation,
+  render,
+  WebPanelManagementEntry,
+} from "./extension-host.fixture"
 
 const fixture = sourceURL(new URL("./extension-host.fixture.tsx", import.meta.url))
+
+type PackageFixture = {
+  createComponent: typeof createComponent
+  createSignal: typeof createSignal
+  LanguageProvider: typeof LanguageProvider
+  mountComposerPackage: typeof mountComposerPackage
+  mountExtensions: typeof mountExtensions
+  packageLocation: typeof packageLocation
+  render: typeof render
+  WebPanelManagementEntry: typeof WebPanelManagementEntry
+}
+
+// Keep the import and synchronous mount separate so Chromium retains the result until Playwright owns the handle.
+function loadFixture(page: Page) {
+  return page.evaluateHandle((url): Promise<PackageFixture> => import(url), fixture)
+}
 
 story.beforeEach(async ({ mount }) => {
   // Any story loads the app; the fixture mounts the real host beside it.
@@ -14,8 +40,9 @@ story.beforeEach(async ({ mount }) => {
 story(
   "ordinary package targets require explicit selection, retain inactive withdrawal and never replay mutations",
   async ({ page }) => {
-    const host = await page.evaluateHandle(async (fixture) => {
-      const { mountExtensions, packageLocation } = await import(fixture)
+    await using extensionFixture = await loadFixture(page)
+
+    await using host = await extensionFixture.evaluateHandle((module) => {
       const state = { active: new Array<string>(), inactive: ["/missing/project"], selected: false }
       const actions: LocalPackage.Action[] = []
       const targets: LocalPackage.TargetAction[] = []
@@ -100,7 +127,7 @@ story(
 
             return {
               instance: "ordinary-1",
-              location: packageLocation(directory),
+              location: module.packageLocation(directory),
               packages: rows,
               desktop: rows,
               pending: [],
@@ -109,7 +136,7 @@ story(
         },
       }
 
-      const mounted = mountExtensions({
+      const mounted = module.mountExtensions({
         definitions: [],
         bridge,
         packageControls: {
@@ -140,7 +167,7 @@ story(
       mounted.release()
 
       return { targets, actions, storage, close: mounted.unmount }
-    }, fixture)
+    })
 
     const selector = page.getByRole("combobox", { name: "Installation target", exact: true })
     const actions = () => host.evaluate((state) => state.actions.map((operation) => operation.action))
@@ -204,14 +231,14 @@ story(
       expect(await actions()).toEqual(["list", "install"])
     } finally {
       await host.evaluate((state) => state.close())
-      await host.dispose()
     }
   },
 )
 
 story("isolated management pages drop obsolete targets, release failed mounts and share a window", async ({ page }) => {
-  const host = await page.evaluateHandle(async (fixture) => {
-    const { render, createComponent, createSignal, LanguageProvider, WebPanelManagementEntry } = await import(fixture)
+  await using extensionFixture = await loadFixture(page)
+
+  await using host = await extensionFixture.evaluateHandle((module) => {
     const node = document.body.appendChild(document.createElement("div"))
 
     const target = (attempt: number) => ({
@@ -221,13 +248,15 @@ story("isolated management pages drop obsolete targets, release failed mounts an
       locationDirectory: "/repo",
     })
 
-    const [targets, setTargets] = createSignal([target(1)])
+    const [targets, setTargets] = module.createSignal([target(1)])
     const pending = Promise.withResolvers<{ available: boolean }>()
     const listeners = new Set<(transfer: WebPanelPortTransfer) => void>()
     const events: string[] = []
 
     const entryUrl =
       "data:text/html," + encodeURIComponent("<script>onmessage=e=>e.ports[0].postMessage(e.data.mountID)</script>")
+
+    const digest = "a".repeat(64)
 
     const bridge = {
       managementStatus: (id: string, t: { serverAttempt: number }) => {
@@ -243,7 +272,16 @@ story("isolated management pages drop obsolete targets, release failed mounts an
 
         events.push("mount:" + id)
 
-        return { mountID: id, epoch: 1, entryUrl, title: id }
+        return {
+          mountID: id,
+          epoch: 1,
+          entryUrl,
+          extensionID: id,
+          contentDigest: digest,
+          revision: 1,
+          title: id,
+          grantedCapabilities: [],
+        }
       },
       handoffPort: async (mountID: string, epoch: number) => {
         if (mountID === "first" && !events.includes("close:first")) return { granted: false }
@@ -269,21 +307,24 @@ story("isolated management pages drop obsolete targets, release failed mounts an
       },
     }
 
-    const dispose = render(
+    const dispose = module.render(
       () =>
-        createComponent(LanguageProvider, {
+        module.createComponent(module.LanguageProvider, {
           locale: "en",
           get children() {
             return ["first", "second"].map((id) =>
-              createComponent(WebPanelManagementEntry, {
+              module.createComponent(module.WebPanelManagementEntry, {
                 bridge,
                 panel: {
                   id,
+                  name: id,
+                  version: "1.0.0",
                   title: id,
                   slot: "management_page",
-                  activeDigest: "a".repeat(64),
+                  activeDigest: digest,
                   enabled: true,
                   revision: 1,
+                  versions: [],
                 },
                 get targets() {
                   return targets()
@@ -306,7 +347,7 @@ story("isolated management pages drop obsolete targets, release failed mounts an
         node.remove()
       },
     }
-  }, fixture)
+  })
 
   const manage = page.getByRole("button", { name: "Manage", exact: true })
   const events = () => host.evaluate((state) => state.events)
@@ -619,11 +660,11 @@ story("document manager requires a target and separates installation, activation
 })
 
 story("a different SHA-256 permits inspection and withdrawal but no installation or activation", async ({ page }) => {
-  const host = await page.evaluateHandle(async (fixture) => {
-    const { mountComposerPackage } = await import(fixture)
+  await using extensionFixture = await loadFixture(page)
 
-    return mountComposerPackage("f".repeat(64))
-  }, fixture)
+  await using host = await extensionFixture.evaluateHandle((module) => {
+    return module.mountComposerPackage("f".repeat(64))
+  })
 
   try {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
@@ -658,11 +699,11 @@ story("a different SHA-256 permits inspection and withdrawal but no installation
 story(
   "composer activation requires matching Server and window receipts and withdraws on revocation",
   async ({ page }) => {
-    const host = await page.evaluateHandle(async (fixture) => {
-      const { mountComposerPackage } = await import(fixture)
+    await using extensionFixture = await loadFixture(page)
 
-      return mountComposerPackage("d".repeat(64))
-    }, fixture)
+    await using host = await extensionFixture.evaluateHandle((module) => {
+      return module.mountComposerPackage("d".repeat(64))
+    })
 
     try {
       const button = (name: string) => page.getByRole("button", { name, exact: true })
@@ -758,13 +799,14 @@ story(
 )
 
 story("a pending composer can be withdrawn after approval expires without resuming the write", async ({ page }) => {
-  const host = await page.evaluateHandle(async (fixture) => {
-    const { mountComposerPackage } = await import(fixture)
-    const mounted = mountComposerPackage()
+  await using extensionFixture = await loadFixture(page)
+
+  await using host = await extensionFixture.evaluateHandle((module) => {
+    const mounted = module.mountComposerPackage()
     mounted.pending({ action: "enable" })
 
     return mounted
-  }, fixture)
+  })
 
   try {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
@@ -809,10 +851,11 @@ story(
     const digest = "d".repeat(64)
     const priorDigest = "a".repeat(64)
 
-    const host = await page.evaluateHandle(
-      async ({ fixture, digest, priorDigest }) => {
-        const { mountComposerPackage } = await import(fixture)
-        const mounted = mountComposerPackage(digest)
+    await using extensionFixture = await loadFixture(page)
+
+    await using host = await extensionFixture.evaluateHandle(
+      (module, { digest, priorDigest }) => {
+        const mounted = module.mountComposerPackage(digest)
         mounted.reply({
           enabled: true,
           version: "2.0.0",
@@ -831,7 +874,7 @@ story(
 
         return mounted
       },
-      { fixture, digest, priorDigest },
+      { digest, priorDigest },
     )
 
     try {
@@ -886,11 +929,7 @@ story(
   async ({ page }) => {
     const digest = "d".repeat(64)
 
-    // Mount synchronously so Playwright can receive the host handle without awaiting an extra promise.
-    await using extensionFixture = await page.evaluateHandle(
-      (url): Promise<{ mountComposerPackage: typeof mountComposerPackage }> => import(url),
-      fixture,
-    )
+    await using extensionFixture = await loadFixture(page)
 
     await using host = await extensionFixture.evaluateHandle((module, digest) => {
       const mounted = module.mountComposerPackage(digest)

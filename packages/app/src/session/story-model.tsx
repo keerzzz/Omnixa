@@ -259,6 +259,7 @@ function SessionSurfaceState(props: SessionPreviewProps & { onReset: () => void 
                 const request = state.request
 
                 if (!request) return true
+
                 if (!id || request.type !== "permission" || !request.value.source) return false
                 const source = request.value.source
 

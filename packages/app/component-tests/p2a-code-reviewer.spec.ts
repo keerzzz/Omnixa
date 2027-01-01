@@ -2,7 +2,9 @@ import type { Context, ServerRef, Sessions } from "@omnixa/gui-extensions/sdk"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 const fixture = sourceURL(new URL("./extension-host.fixture.tsx", import.meta.url))
+
 const sdk = sourceURL(new URL("../../gui-extensions/src/sdk/index.ts", import.meta.url))
+
 const renderer = sourceURL(new URL("../../gui-extensions/src/p2a-code-reviewer/renderer.tsx", import.meta.url))
 
 story.beforeEach(async ({ mount }) => {
@@ -34,6 +36,7 @@ for (const scenario of [
           const setup = (await import(renderer)).default
           const requested: Parameters<Sessions["compose"]>[0][] = []
           const first = recovery ? Promise.withResolvers<void>() : undefined
+
           const server: ServerRef = {
             id: "sidecar",
             name: "sidecar",
@@ -50,13 +53,16 @@ for (const scenario of [
             connected: true,
             attempt: 0,
           }
+
           const session = {
             key: `sidecar\nses_${kind}`,
             id: `ses_${kind}`,
             server,
             location: { directory: `/repo/${kind}` },
           }
+
           const definition = Extension.define({ id: "p2a-code-reviewer", i18n: { en: { action: "Open reviewer" } } })
+
           const host = mountExtensions({
             definitions: [
               {
@@ -69,6 +75,7 @@ for (const scenario of [
             ],
             compose: async (input: Parameters<Sessions["compose"]>[0]) => {
               requested.push(input)
+
               if (first && requested.length === 1) await first.promise
             },
             composerActions: { session, draftAgent: "p2a-code-reviewer" },
@@ -148,6 +155,7 @@ story("offers no entry for an inactive Composer", async ({ page }) => {
       const { mountExtensions, until } = await import(fixture)
       const { Extension } = await import(sdk)
       const setup = (await import(renderer)).default
+
       const server: ServerRef = {
         id: "sidecar",
         name: "sidecar",
@@ -164,7 +172,9 @@ story("offers no entry for an inactive Composer", async ({ page }) => {
         connected: true,
         attempt: 0,
       }
+
       const definition = Extension.define({ id: "p2a-code-reviewer", i18n: { en: { action: "Open reviewer" } } })
+
       const host = mountExtensions({
         definitions: [
           {

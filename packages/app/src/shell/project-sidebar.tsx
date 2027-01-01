@@ -113,7 +113,7 @@ function BuiltinProjectSidebar(props: { onNavigate?: () => void }) {
         ctx.projects.expand(project.worktree)
       }}
       projectChildren={(server, project) => (
-        <ProjectSessions home={home} server={server} project={project} onNavigate={props.onNavigate} />
+        <ProjectSessions home={home} server={server} project={project()} onNavigate={props.onNavigate} />
       )}
     />
   )
