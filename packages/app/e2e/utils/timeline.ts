@@ -229,6 +229,7 @@ export async function setupTimeline(
     locale?: string
     deviceScaleFactor?: number
     seedHistory?: boolean
+    heldImages?: boolean
     // Session IDs to open as titlebar tabs.
     tabs?: string[]
   } & TimelineServerInput = {},
@@ -302,7 +303,8 @@ export async function setupTimeline(
     })
   }
 
-  await page.goto(sessionHref(sessionID))
+  // A held image can block load until the gesture under test releases it.
+  await page.goto(sessionHref(sessionID), { waitUntil: input.heldImages ? "domcontentloaded" : "load" })
   await expectSessionReady(page, { server: SERVER, sessionID, title })
   await transport.waitForConnection()
 
