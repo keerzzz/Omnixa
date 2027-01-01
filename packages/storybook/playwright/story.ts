@@ -34,16 +34,17 @@ export const story = test.extend<{
             .join(";"),
         )
       }
-      const failures = new Set<string>()
+      const failures = new Map<Request, string>()
 
-      const failed = (request: Request) => {
-        if (request.resourceType() !== "script") return
-        failures.add(`${new URL(request.url()).pathname} ${request.failure()?.errorText ?? "failed"}`)
+      const failed = (request: Request, reason = request.failure()?.errorText ?? "failed") => {
+        // Chromium can report ERR_ABORTED for the same script after its HTTP error.
+        if (request.resourceType() !== "script" || failures.has(request)) return
+        const path = new URL(request.url()).pathname.replace(/^\/@fs\/.*?\/(packages|node_modules)\//, "/$1/")
+        failures.set(request, `${path} ${reason}`)
       }
 
       const received = (response: Response) => {
-        if (response.status() < 400 || response.request().resourceType() !== "script") return
-        failures.add(`${new URL(response.url()).pathname} HTTP ${response.status()}`)
+        if (response.status() >= 400) failed(response.request(), `HTTP ${response.status()}`)
       }
 
       page.on("requestfailed", failed)
@@ -58,7 +59,9 @@ export const story = test.extend<{
 
         await expect(root.or(error)).toBeVisible({ timeout: 30_000 })
 
-        if (await error.isVisible()) throw new Error([`Storybook preview failed for ${id}`, ...failures].join("\n"))
+        if (await error.isVisible()) {
+          throw new Error([`Storybook preview failed for ${id}`, ...failures.values()].join("\n"))
+        }
 
         return root
       } finally {
