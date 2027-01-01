@@ -114,9 +114,11 @@ for (const row of [
     }))
 
     const work = { id: "ses_mobile_project_work", title: "Mobile Work session", mode: "work" }
+    const projectName = "Tabs from server"
 
     await mockWorkspace(page, {
       name: "Tabs",
+      project: row.tabLayout === "horizontal" ? { name: projectName } : undefined,
       sessions:
         row.tabLayout === "horizontal"
           ? [...[a, b, c].map((item) => ({ ...item, mode: "coding" })), ...history, work]
@@ -126,6 +128,13 @@ for (const row of [
         tabs: [a.id, b.id, c.id, ...(row.tabLayout === "horizontal" ? [work.id] : [])],
       },
     })
+
+    const metadata =
+      row.tabLayout === "horizontal"
+        ? await holdRoute(page, (url) => url.origin === SERVER && url.pathname === "/api/project", { method: "GET" })
+        : undefined
+
+    if (metadata) page.once("close", metadata.release)
     await page.goto(sessionHref(a.id))
     await page.getByRole("button", { name: "Tabs", exact: true }).click()
 
@@ -142,17 +151,18 @@ for (const row of [
     await expectPath(page, sessionHref(b.id))
     await expect(page.getByRole("dialog", { name: "Tabs", exact: true })).toBeHidden()
 
-    if (row.tabLayout === "horizontal") {
+    if (metadata) {
       const older = history[2]
 
       if (!older) throw new Error("The mobile project fixture must contain a sixth Coding session")
       await page.getByRole("button", { name: "Tabs", exact: true }).click()
       const projects = drawer.getByRole("complementary", { name: "Projects", exact: true })
 
-      const olderRow = projects
+      const historyRow = page
         .locator(`[data-component="home-session-row-container"][data-session-id="${older.id}"]`)
         .locator('[data-component="home-session-row"]')
 
+      const olderRow = projects.locator(historyRow)
       await expect(projects).toBeVisible()
       await expect(projects.locator('[data-component="home-session-row"]')).toHaveCount(5)
       await expect(projects.locator('[data-component="home-session-title"]')).toHaveText([
@@ -166,7 +176,16 @@ for (const row of [
       await expect(drawer.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(work.id)}"])`)).toBeVisible()
       await projects.getByRole("button", { name: "Show more", exact: true }).click()
       await expect(olderRow).toBeVisible()
-      await olderRow.click()
+      // The same project must keep its expanded history when its server name replaces the directory name.
+      await expect(projects.getByRole("button", { name: "Tabs", exact: true, expanded: true })).toBeVisible()
+      await metadata.arrived
+      metadata.release()
+
+      const synced = projects
+        .filter({ has: page.getByRole("button", { name: projectName, exact: true, expanded: true }) })
+        .filter({ has: page.getByRole("button", { name: "Show less", exact: true, expanded: true }) })
+
+      await synced.locator(historyRow).click()
       await expectPath(page, sessionHref(older.id))
       await expectSessionTitle(page, older.title)
       await expect(page.getByRole("dialog", { name: "Tabs", exact: true })).toBeHidden()
