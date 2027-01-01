@@ -66,7 +66,7 @@ export const recover = Effect.fn("SessionExternalRunner.recover")(function* (inp
   const execution =
     executions.findLast(
       (entry) =>
-        ["admitted", "starting", "sent", "running", "waiting_approval"].includes(entry.phase) &&
+        ExecutionSourceStore.activePhases.includes(entry.phase) &&
         // A pre-promotion record still has its input in the inbox and is safe to admit later.
         (entry.phase !== "admitted" || entry.inputID === current?.anchorInputID),
     ) ?? executions.findLast((entry) => entry.inputID === current?.anchorInputID)
@@ -80,7 +80,7 @@ export const recover = Effect.fn("SessionExternalRunner.recover")(function* (inp
     }))[0]
     return latest?.type === "assistant" && latest.executionMeta !== undefined
   }
-  const active = ["admitted", "starting", "sent", "running", "waiting_approval"].includes(execution.phase)
+  const active = ExecutionSourceStore.activePhases.includes(execution.phase)
   if (!active) return execution.inputID === current?.anchorInputID
   const messages = yield* input.store.messages({ sessionID: input.sessionID, order: "asc" })
   const assistant = messages.find(

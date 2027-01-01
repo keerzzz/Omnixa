@@ -5863,6 +5863,203 @@ describe("SessionRunnerLLM", () => {
     })
   }
 
+  for (const next of ["fresh ID", "reused ID", "reused ID on Codex", "retained external input"]) {
+    scenario(`resolves automatic title ownership after a pre-receipt crash with a ${next}`, function* (s) {
+      yield* prepareTitleGeneration
+      const agents = yield* Agent.Service
+      const removed = yield* agents.transform((editor) => editor.remove(Agent.ID.make("title")))
+      const prompts = yield* registerTitleCodex
+      const previous = yield* s.session.prompt({
+        sessionID,
+        text: "Private input before the crash",
+        selection: { model: Model.Ref.parse("fake/fake-model") },
+        resume: false,
+      })
+      expect(previous.payload.executionSource).toBeUndefined()
+      yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+      const stopped = yield* Deferred.make<string>()
+      const crash = new Error("Stopped before the first handoff receipt committed")
+      // Roll back only the first receipt transaction, leaving the runner's real durable prefix.
+      yield* s.bus.project(SessionEvent.HandoffReceiptRecorded, (event) =>
+        Effect.gen(function* () {
+          if (event.data.sessionID !== sessionID || event.data.receipt.status !== "sent") return
+          if (yield* Deferred.isDone(stopped)) return
+          yield* Deferred.succeed(stopped, event.data.receipt.executionID)
+          return yield* Effect.die(crash)
+        }),
+      )
+      const failed = yield* s.resume.pipe(Effect.exit)
+      expect(Exit.isFailure(failed)).toBe(true)
+      if (Exit.isFailure(failed)) expect(Cause.squash(failed.cause)).toBe(crash)
+      expect(yield* Deferred.isDone(stopped)).toBe(true)
+      const executionID = yield* Deferred.await(stopped)
+      const before = yield* s.session.bindings(sessionID)
+      expect(before.executions).toHaveLength(1)
+      expect(before.executions).toMatchObject([
+        { executionID, inputID: previous.id, sourceID: "codex", phase: "sent", assistantMessageID: expect.any(String) },
+      ])
+      expect(before.receipts).toEqual([])
+      expect(yield* s.inbox).toEqual([])
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
+        status: "processing",
+      })
+      expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id)).toBe(
+        "codex",
+      )
+      expect(prompts).toEqual([])
+      expect(s.requests).toHaveLength(0)
+
+      const retained = next === "retained external input"
+      if (retained) {
+        // The fixture bypasses SessionExecution's terminal publication on a runner failure.
+        yield* s.bus.publish(SessionEvent.Execution.Failed, {
+          sessionID,
+          resultAnchorInputID: previous.id,
+          error: { type: "unknown", message: crash.message },
+        })
+      }
+      yield* s.resume
+      const recovered = yield* s.session.bindings(sessionID)
+      expect(recovered.executions).toHaveLength(1)
+      expect(recovered.executions).toMatchObject([
+        {
+          executionID,
+          inputID: previous.id,
+          sourceID: "codex",
+          assistantMessageID: before.executions[0]?.assistantMessageID,
+          phase: "unknown",
+          errorCode: "restart_unsettled",
+        },
+      ])
+      expect(recovered.receipts).toEqual([])
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
+        status: retained ? "failed" : "unverified",
+      })
+      expect((yield* s.messages).filter((message) => message.type === "assistant")).toMatchObject([
+        { id: before.executions[0]?.assistantMessageID, error: { type: "external.unknown" } },
+      ])
+      expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id)).toBe(
+        "codex",
+      )
+      expect(prompts).toEqual([])
+      expect(s.requests).toHaveLength(0)
+      expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+
+      yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "builtin" } })
+      yield* removed.dispose
+      if (retained) {
+        const assistant = (yield* s.messages).find((message) => message.type === "assistant")!
+        yield* s.session.revert.stage({ sessionID, messageID: assistant.id, files: false })
+        yield* s.session.revert.commit(sessionID)
+        expect(yield* s.messages).toMatchObject([{ id: previous.id, type: "user" }])
+        expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
+          status: "failed",
+        })
+        const title = yield* SessionTitle.Service
+        yield* s.llm.push(TestLLM.text("Unexpected generated title", "unexpected"))
+        yield* title.generate(sessionID)
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toMatch(/^Omnixa · /)
+        expect(
+          (yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id),
+        ).toBe("codex")
+        return
+      }
+      yield* s.session.revert.stage({ sessionID, messageID: previous.id, files: false })
+      yield* s.session.revert.commit(sessionID)
+      expect(yield* s.messages).toHaveLength(0)
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toEqual({ status: "missing" })
+      expect((yield* s.session.bindings(sessionID)).executions).toEqual(recovered.executions)
+      expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+
+      const inputID = next === "fresh ID" ? SessionMessage.ID.create() : previous.id
+      const input = yield* s.session.prompt({
+        sessionID,
+        id: inputID,
+        text: next === "reused ID on Codex" ? "New external input" : "New local input after recovery",
+        selection: { model: Model.Ref.parse("fake/fake-model") },
+        resume: false,
+      })
+      expect(input.id).toBe(inputID)
+      expect(input.payload.executionSource).toBeUndefined()
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toEqual({ status: "pending" })
+      if (next === "reused ID on Codex")
+        yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+      const sources: (string | undefined)[] = []
+      const observe = Effect.gen(function* () {
+        const inputs = yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])
+        sources.push(inputs.get(inputID))
+      })
+      yield* s.bus.project(SessionEvent.InboxDelivered, (event) =>
+        event.data.sessionID === sessionID && event.data.inboxID === inputID ? observe : Effect.void,
+      )
+      yield* s.bus.project(SessionEvent.HandoffReceiptRecorded, (event) =>
+        event.data.sessionID === sessionID && event.data.receipt.status === "sent" ? observe : Effect.void,
+      )
+      if (next === "reused ID on Codex") {
+        yield* s.resume
+        expect(sources).toEqual(["codex", "codex"])
+        expect(prompts).toEqual(["New external input"])
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toMatch(/^Codex · /)
+        expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+          status: "completed",
+          assistant: { executionMeta: { sourceID: "codex" }, content: [Expected.text("Private external reply")] },
+        })
+        const after = yield* s.session.bindings(sessionID)
+        expect(after.executions).toHaveLength(2)
+        expect(after.receipts).toHaveLength(1)
+        expect(after.executions.find((execution) => execution.executionID === executionID)).toEqual(
+          recovered.executions[0],
+        )
+        const current = after.executions.filter((execution) => execution.executionID !== executionID)
+        expect(current).toHaveLength(1)
+        expect(current).toMatchObject([{ inputID, sourceID: "codex", phase: "completed" }])
+        expect(after.receipts).toMatchObject([{ executionID: current[0]?.executionID, status: "accepted" }])
+        return
+      }
+
+      const renamed = yield* watchRename(sessionID)
+      yield* s.llm.always(TestLLM.textWithUsage("Local title after recovery", "local", 7))
+      const run = yield* s.resumePaused
+      yield* Effect.gen(function* () {
+        expect(
+          yield* s.db
+            .select({
+              status: SessionInputResultTable.status,
+              assistantMessageID: SessionInputResultTable.assistant_message_id,
+            })
+            .from(SessionInputResultTable)
+            .where(
+              and(eq(SessionInputResultTable.session_id, sessionID), eq(SessionInputResultTable.input_id, inputID)),
+            )
+            .get()
+            .pipe(Effect.orDie),
+        ).toEqual({ status: "processing", assistantMessageID: null })
+        expect(sources).toEqual(["builtin"])
+        yield* TestClock.withLive(awaitWithTimeout(s.llm.wait(2), "Expected both requests before settlement"))
+      }).pipe(Effect.ensuring(run.finish.pipe(Effect.orDie)))
+      yield* TestClock.withLive(awaitWithTimeout(Fiber.join(renamed), "Automatic title was not saved after recovery"))
+      expect(s.requests).toHaveLength(2)
+      const titles = s.requests.filter((request) => request.system.some((part) => part.text === "Generate a title."))
+      expect(titles.map(userTexts)).toEqual([["New local input after recovery"]])
+      expect(yield* s.session.get(sessionID)).toMatchObject({
+        title: "Local title after recovery",
+        tokens: { input: 14 },
+      })
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+        status: "completed",
+        assistant: {
+          content: [Expected.text("Local title after recovery")],
+          attempts: [{ resultAnchorInputID: inputID }],
+        },
+      })
+      expect(prompts).toEqual([])
+      expect((yield* s.session.bindings(sessionID)).executions).toEqual(recovered.executions)
+      expect((yield* s.session.bindings(sessionID)).receipts).toEqual([])
+    })
+  }
+
   for (const position of ["first", "recent"]) {
     for (const reuse of [false, true]) {
       testEffect(Layer.empty).live(`keeps explicit title reads consistent for ${position} input, reuse=${reuse}`, () =>

@@ -162,6 +162,14 @@ export const deriveAcceptedWatermark = Effect.fn("ExecutionSourceStore.deriveAcc
   return rows ? { throughSeq: rows.throughSeq, instructionEpoch: rows.instructionEpoch } : undefined
 })
 
+export const activePhases: ExecutionSource.ExecutionPhase[] = [
+  "admitted",
+  "starting",
+  "sent",
+  "running",
+  "waiting_approval",
+]
+
 // A copied input can carry a model selection without any evidence of where it ran.
 export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInputSources")(function* (
   db: DB,
@@ -183,6 +191,19 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
         eq(EventTable.seq, message.seq),
         eq(EventTable.type, Event.versionedType(delivered.type, delivered.durable.version)),
         sql`json_extract(${EventTable.data}, '$.inboxID') = ${message.id}`,
+      ),
+    )
+  // A crash can leave no receipt. A terminal execution survives revert, but its assistant does not.
+  const retainedAssistant = db
+    .select({ id: message.id })
+    .from(message)
+    .where(
+      and(
+        eq(message.session_id, execution.session_id),
+        eq(message.id, execution.assistant_message_id),
+        eq(message.type, "assistant"),
+        lt(result.joined_event_seq, message.seq),
+        sql`json_extract(${message.data}, '$.executionMeta.executionID') = ${execution.execution_id}`,
       ),
     )
   // A handoff ends with its input. Without that ID, the sequence may be a fallback from an earlier message.
@@ -210,11 +231,22 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
       and(
         eq(execution.session_id, sessionID),
         eq(execution.input_id, message.id),
-        // Preserve the write-ahead dispatch until a result or an older handoff disambiguates a reused ID.
+        // Before the assistant exists, the write-ahead dispatch owns the input.
         isNotNull(execution.assistant_message_id),
         or(
           eq(execution.assistant_message_id, result.assistant_message_id),
-          and(isNull(result.assistant_message_id), notExists(earlierHandoff)),
+          and(
+            isNull(result.assistant_message_id),
+            notExists(earlierHandoff),
+            // Only a new processing membership can displace a terminal execution without its assistant.
+            // An earlier failure may have settled the retained input before recovery recorded a reply.
+            or(
+              isNull(result.input_id),
+              isNotNull(result.terminal_event_seq),
+              inArray(execution.phase, activePhases),
+              exists(retainedAssistant),
+            ),
+          ),
         ),
       ),
     )
