@@ -7,7 +7,7 @@ import { mockOmnixaServer } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
 import { fileDiff, fileNode, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
-import { openSidePanel } from "../utils/side-panel"
+import { openSidePanel, selectMobileOption } from "../utils/side-panel"
 import { assistantMessage, textPart, toolPart, userMessage, userText } from "../utils/timeline"
 import { ConflictError, FileNotFoundError, UnknownError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
@@ -2260,10 +2260,7 @@ test("Review and Details retain diffs on refresh failure and expose an explicit 
   await page.setViewportSize({ width: 390, height: 844 })
   const views = page.getByRole("tablist", { name: "Session view", exact: true })
   await views.getByRole("tab", { name: "More...", exact: true }).click()
-  await page
-    .getByRole("dialog", { name: "More options", exact: true })
-    .getByRole("button", { name: "Session details", exact: true })
-    .click()
+  await selectMobileOption(page.getByRole("dialog", { name: "More options", exact: true }), "Session details")
   const drawer = page.getByRole("dialog", { name: "Session details", exact: true })
   const panel = drawer.locator('[data-component="session-summary-panel"]')
   const changes = panel.getByRole("button", { name: /^1 Changed file/ })
