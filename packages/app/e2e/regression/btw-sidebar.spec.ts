@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "@playwright/test"
 import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
 import { Session } from "@omnixa/schema/session"
@@ -110,6 +110,15 @@ function consultation(request: ConsultationRequest, directory: string, projectID
     >,
     messages,
   }
+}
+
+async function askSideQuestion(main: Locator, question: string) {
+  const editor = main.locator('[data-component="composer-editor"]')
+  await editor.fill(`/btw ${question}`)
+  // The source can be editable before the agent is ready to accept a side question.
+  await expect(main.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  await expect(editor).toBeFocused()
+  await editor.press("Enter")
 }
 
 test.use({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] })
@@ -424,16 +433,13 @@ test("SC07 keeps two persistent side roots independent through attachments, toke
   await transport.waitForConnection()
   const main = page.locator('[data-slot="session-chat-panel"]')
   const panel = page.locator('[data-slot="session-btw-panel"]')
-  const sourceEditor = main.locator('[data-component="composer-editor"]')
-  await sourceEditor.fill(`/btw ${firstQuestion}`)
-  await sourceEditor.press("Enter")
+  await askSideQuestion(main, firstQuestion)
   await expect(panel.getByText("First saved side answer.", { exact: true })).toBeVisible()
   await expect(panel.locator('[data-component="composer-editor"]')).toBeEditable()
   const firstID = creates[0]?.body.id
 
   if (!firstID) throw new Error("The first side question must reserve a Session ID")
-  await sourceEditor.fill(`/btw ${secondQuestion}`)
-  await sourceEditor.press("Enter")
+  await askSideQuestion(main, secondQuestion)
   await expect(panel.getByText("Second saved side answer.", { exact: true })).toBeVisible()
   const secondID = creates[1]?.body.id
 
@@ -711,9 +717,7 @@ test("SC07 recovers a reserved first question only on explicit retry and records
       new URL(response.url()).pathname === "/api/session/" + sourceID + "/consultation",
   )
 
-  const sourceEditor = main.locator('[data-component="composer-editor"]')
-  await sourceEditor.fill("/btw " + lateQuestion)
-  await sourceEditor.press("Enter")
+  await askSideQuestion(main, lateQuestion)
   await expect.poll(() => creates.length).toBe(3)
   const lateID = creates[2]?.body.id
 
@@ -873,11 +877,7 @@ test("SC07 cancels the pending first question, reopens its saved reference and c
   await transport.waitForConnection()
   const main = page.locator('[data-slot="session-chat-panel"]')
   const panel = page.locator('[data-slot="session-btw-panel"]')
-  const sourceEditor = main.locator('[data-component="composer-editor"]')
-  await sourceEditor.fill("/btw " + firstQuestion)
-  await expect(main.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
-  await expect(sourceEditor).toBeFocused()
-  await sourceEditor.press("Enter")
+  await askSideQuestion(main, firstQuestion)
   await expect.poll(() => creates.length).toBe(1)
   const targetID = creates[0]?.body.id
   const firstID = creates[0]?.body.prompt.id
