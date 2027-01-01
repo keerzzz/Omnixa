@@ -1,0 +1,22 @@
+diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
+--- a/dist/managers/InteractionManager.js
++++ b/dist/managers/InteractionManager.js
+@@ -43,1 +43,2 @@
+-		this.pre?.removeEventListener("pointermove", this.handlePointerMove);
++		this.pre?.removeEventListener("pointerover", this.handlePointerOver);
++		this.pre?.removeEventListener("pointermove", this.handlePointerMove);
+@@ -139,1 +140,5 @@
+-	handlePointerMove = (event) => {
++	// Highlighting can replace the hovered row without moving the mouse.
++	handlePointerOver = (event) => {
++		if (this.options.enableGutterUtility && this.hoveredLine?.lineElement.isConnected === false) this.handlePointerMove(event);
++	};
++	handlePointerMove = (event) => {
+@@ -243,1 +248,2 @@
+-			pre.addEventListener("pointermove", this.handlePointerMove);
++			pre.addEventListener("pointerover", this.handlePointerOver);
++			pre.addEventListener("pointermove", this.handlePointerMove);
+@@ -261,1 +267,2 @@
+-			pre.removeEventListener("pointermove", this.handlePointerMove);
++			pre.removeEventListener("pointerover", this.handlePointerOver);
++			pre.removeEventListener("pointermove", this.handlePointerMove);
