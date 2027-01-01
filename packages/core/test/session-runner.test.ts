@@ -5863,7 +5863,14 @@ describe("SessionRunnerLLM", () => {
     })
   }
 
-  for (const next of ["fresh ID", "reused ID", "reused ID on Codex", "retained external input"]) {
+  for (const next of [
+    "fresh ID",
+    "reused ID",
+    "reused ID on Codex",
+    "retained external input",
+    "reused ID followed by a failed local prompt",
+    "legacy execution followed by a failed local prompt",
+  ]) {
     scenario(`resolves automatic title ownership after a pre-receipt crash with a ${next}`, function* (s) {
       yield* prepareTitleGeneration
       const agents = yield* Agent.Service
@@ -5910,6 +5917,23 @@ describe("SessionRunnerLLM", () => {
       expect(s.requests).toHaveLength(0)
 
       const retained = next === "retained external input"
+      const legacy = next === "legacy execution followed by a failed local prompt"
+      // The upgrade adds nullable columns without inferring the admission of existing rows.
+      const upgrade = Effect.gen(function* () {
+        yield* s.db
+          .update(SessionExternalExecutionTable)
+          .set({ input_enqueued_seq: null })
+          .where(eq(SessionExternalExecutionTable.execution_id, executionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* s.db
+          .update(SessionInputResultTable)
+          .set({ enqueued_seq: null })
+          .where(eq(SessionInputResultTable.input_id, previous.id))
+          .run()
+          .pipe(Effect.orDie)
+      })
+      if (legacy) yield* upgrade
       if (retained) {
         // The fixture bypasses SessionExecution's terminal publication on a runner failure.
         yield* s.bus.publish(SessionEvent.Execution.Failed, {
@@ -5957,6 +5981,24 @@ describe("SessionRunnerLLM", () => {
         })
         const title = yield* SessionTitle.Service
         yield* s.llm.push(TestLLM.text("Unexpected generated title", "unexpected"))
+        yield* title.generate(sessionID, "automatic")
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+        yield* upgrade
+        // Replaying the original input rebuilds its membership, but never rebinds the retained execution.
+        yield* s.db
+          .delete(SessionInputResultTable)
+          .where(eq(SessionInputResultTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* replaySessionProjection(sessionID)
+        expect(
+          (yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id),
+        ).toBe("codex")
+        yield* title.generate(sessionID, "automatic")
+        expect(s.requests).toHaveLength(0)
+        yield* s.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run().pipe(Effect.orDie)
+        yield* title.generate(sessionID, "automatic")
         yield* title.generate(sessionID)
         expect(s.requests).toHaveLength(0)
         expect((yield* s.session.get(sessionID)).title).toMatch(/^Omnixa · /)
@@ -6016,6 +6058,43 @@ describe("SessionRunnerLLM", () => {
         expect(current).toHaveLength(1)
         expect(current).toMatchObject([{ inputID, sourceID: "codex", phase: "completed" }])
         expect(after.receipts).toMatchObject([{ executionID: current[0]?.executionID, status: "accepted" }])
+        return
+      }
+
+      if (legacy || next === "reused ID followed by a failed local prompt") {
+        yield* s.llm.push(Stream.fail(invalidRequest()), Stream.fail(invalidRequest()))
+        expect((yield* s.resume.pipe(Effect.exit))._tag).toBe("Failure")
+        expect(s.requests).toHaveLength(2)
+        // This fixture invokes the runner directly. Publish the terminal event normally owned by SessionExecution.
+        yield* s.bus.publish(SessionEvent.Execution.Failed, {
+          sessionID,
+          resultAnchorInputID: inputID,
+          error: { type: "unknown", message: "Local prompt failed" },
+        })
+        expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({ status: "failed" })
+        expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])).get(inputID)).toBe(
+          "builtin",
+        )
+        const title = yield* SessionTitle.Service
+        yield* s.llm.push(TestLLM.text("Recovered local title", "recovered-title"))
+        // Fold the same history into empty ownership projections, then discard the original event payloads.
+        yield* s.db
+          .delete(SessionExternalExecutionTable)
+          .where(eq(SessionExternalExecutionTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* s.db
+          .delete(SessionInputResultTable)
+          .where(eq(SessionInputResultTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* replaySessionProjection(sessionID)
+        yield* s.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run().pipe(Effect.orDie)
+        expect((yield* s.session.bindings(sessionID)).executions).toEqual(recovered.executions)
+        yield* title.generate(sessionID, "automatic")
+        expect((yield* s.session.get(sessionID)).title).toBe("Recovered local title")
+        expect(s.requests).toHaveLength(3)
+        expect(userTexts(s.requests[2]!)).toEqual(["New local input after recovery"])
         return
       }
 

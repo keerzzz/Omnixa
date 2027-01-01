@@ -193,6 +193,20 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
         sql`json_extract(${EventTable.data}, '$.inboxID') = ${message.id}`,
       ),
     )
+  // A legacy execution can survive both a revert and a projection upgrade. A record before the
+  // current enqueue proves it belongs to a different input, even when the input IDs match.
+  const update = SessionEvent.ExternalExecutionUpdated
+  const earlierExecution = db
+    .select({ id: EventTable.id })
+    .from(EventTable)
+    .where(
+      and(
+        eq(EventTable.aggregate_id, sessionID),
+        eq(EventTable.type, Event.versionedType(update.type, update.durable.version)),
+        lt(EventTable.seq, result.enqueued_seq),
+        sql`json_extract(${EventTable.data}, '$.execution.executionID') = ${execution.execution_id}`,
+      ),
+    )
   // A crash can leave no receipt. A terminal execution survives revert, but its assistant does not.
   const retainedAssistant = db
     .select({ id: message.id })
@@ -231,6 +245,11 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
       and(
         eq(execution.session_id, sessionID),
         eq(execution.input_id, message.id),
+        or(
+          isNull(result.enqueued_seq),
+          eq(execution.input_enqueued_seq, result.enqueued_seq),
+          and(isNull(execution.input_enqueued_seq), notExists(earlierExecution)),
+        ),
         // Before the assistant exists, the write-ahead dispatch owns the input.
         isNotNull(execution.assistant_message_id),
         or(

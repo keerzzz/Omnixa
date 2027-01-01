@@ -26,6 +26,7 @@ import azureCliCredentialMigration from "@omnixa/core/database/migration/2026100
 import taskAndScheduleMigration from "@omnixa/core/database/migration/20261016151043_task_and_schedule"
 import taskOperationMigration from "@omnixa/core/database/migration/20261113012729_task-operation"
 import goalScheduleMigration from "@omnixa/core/database/migration/20261113121533_goal-schedule"
+import inputOwnershipMigration from "@omnixa/core/database/migration/20270101100024_session-input-ownership"
 import { Global } from "@omnixa/util/global"
 import { V1Migration } from "@omnixa/core/database/v1-migration"
 import { SessionMessage } from "@omnixa/schema/session-message"
@@ -876,6 +877,8 @@ describe("DatabaseMigration", () => {
         expect(
           yield* db.get(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_pending'`),
         ).toEqual({ name: "session_pending" })
+        expect(yield* db.all(sql`SELECT input_enqueued_seq FROM session_external_execution`)).toEqual([])
+        expect(yield* db.all(sql`SELECT enqueued_seq FROM session_input_result`)).toEqual([])
         expect(
           yield* db.all(sql`
           SELECT 'session_input_result' AS name, count(*) AS count FROM session_input_result
@@ -1078,6 +1081,27 @@ describe("DatabaseMigration", () => {
       }),
       global,
       source,
+    )
+  })
+
+  test("preserves existing external executions and results without guessing admission sequences", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE session_external_execution (execution_id text PRIMARY KEY, input_id text)`)
+        yield* db.run(sql`CREATE TABLE session_input_result (input_id text PRIMARY KEY, joined_event_seq integer)`)
+        yield* db.run(sql`INSERT INTO session_external_execution VALUES ('exec_old', 'msg_reused')`)
+        yield* db.run(sql`INSERT INTO session_input_result VALUES ('msg_reused', 17)`)
+        yield* DatabaseMigration.applyOnly(db, [inputOwnershipMigration])
+        yield* DatabaseMigration.applyOnly(db, [inputOwnershipMigration])
+        expect(yield* db.all(sql`SELECT * FROM session_external_execution`)).toEqual([
+          { execution_id: "exec_old", input_id: "msg_reused", input_enqueued_seq: null },
+        ])
+        expect(yield* db.all(sql`SELECT * FROM session_input_result`)).toEqual([
+          { input_id: "msg_reused", joined_event_seq: 17, enqueued_seq: null },
+        ])
+        expect(yield* db.all(sql`SELECT id FROM migration`)).toEqual([{ id: inputOwnershipMigration.id }])
+      }),
     )
   })
 
