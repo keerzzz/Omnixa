@@ -54,19 +54,34 @@ export function createNamespaceStorage(
 
   // The snapshot is the whole truth at its revision: a key it lacks was deleted by then, even if
   // an older event inserted it into the cache while the load was in flight.
-  const load = () =>
-    (loading ??= driver.items(name).then((loaded) => {
-      floor = loaded.revision
-      const stale = (key: string) => !local.has(key) && (applied.get(key) ?? -1) <= loaded.revision
+  const load = () => {
+    if (loading) return loading
 
-      for (const key of [...cache.keys()]) {
-        if (!(key in loaded.items) && stale(key)) place(key, null, loaded.revision)
-      }
+    const request = driver
+      .items(name)
+      .then((loaded) => {
+        // A clear can supersede this snapshot before the host answers.
+        if (loading !== request) return
+        floor = loaded.revision
+        const stale = (key: string) => !local.has(key) && (applied.get(key) ?? -1) <= loaded.revision
 
-      for (const [key, value] of Object.entries(loaded.items)) {
-        if (stale(key)) place(key, value, loaded.revision)
-      }
-    }))
+        for (const key of cache.keys()) {
+          if (!Object.hasOwn(loaded.items, key) && stale(key)) place(key, null, loaded.revision)
+        }
+
+        for (const [key, value] of Object.entries(loaded.items)) {
+          if (stale(key)) place(key, value, loaded.revision)
+        }
+      })
+      .catch((cause) => {
+        if (loading === request) loading = undefined
+        throw cause
+      })
+
+    loading = request
+
+    return request
+  }
 
   const write = (key: string, value: string | null) => {
     if (value === null) cache.delete(key)
@@ -97,17 +112,21 @@ export function createNamespaceStorage(
     if (dirty.size > 0) {
       const batch = [...dirty].map((key) => ({ key, ...local.get(key)! }))
       dirty.clear()
-      const insert = Object.fromEntries(batch.filter((entry) => entry.value !== null).map((e) => [e.key, e.value!]))
-      const remove = batch.filter((entry) => entry.value === null).map((entry) => entry.key)
+
+      const insert = Object.fromEntries(
+        batch.flatMap((entry) => (entry.value === null ? [] : [[entry.key, entry.value]])),
+      )
+
+      const remove = batch.flatMap((entry) => (entry.value === null ? [entry.key] : []))
       const current = (entry: { key: string; seq: number }) => local.get(entry.key)?.seq === entry.seq
 
       const request = driver
         .update(name, insert, remove)
         .then((revision) => batch.filter(current).forEach((entry) => acknowledge(entry.key, revision)))
-        .catch((error: unknown) => {
+        .catch((cause) => {
           // Only a value nothing newer has replaced is worth retrying.
           batch.filter(current).forEach((entry) => dirty.add(entry.key))
-          throw error
+          throw cause
         })
         .finally(() => inflight.delete(request))
 

@@ -1,5 +1,20 @@
 import type { AsyncStorage } from "@solid-primitives/storage"
-import { Option, Schema } from "effect"
+import { Option, Predicate, Schema } from "effect"
+
+// An encoded composer can still contain optional properties set to undefined before JSON serialization.
+const DraftLeaf = Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null, Schema.Undefined])
+
+const DraftValue = Schema.Tree(DraftLeaf)
+
+type DraftValue = typeof DraftValue.Type
+
+const readDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
+
+const parseDocument = Schema.decodeUnknownSync(DraftValue)
+
+function isDraftObject(value: DraftValue): value is Schema.TreeRecord<typeof DraftLeaf.Type> {
+  return Predicate.isObject(value)
+}
 
 type BlobReference = { id: string; url: string }
 
@@ -109,26 +124,23 @@ function revoke(id: string) {
 }
 
 // Image ids a document references: `{ blob: { id } }` parts, not text chunk lists.
-function imageIDs(value: unknown, into = new Set<string>()): Set<string> {
+function imageIDs(value: DraftValue, into = new Set<string>()): Set<string> {
   if (Array.isArray(value)) {
     value.forEach((entry) => imageIDs(entry, into))
 
     return into
   }
 
-  if (!value || typeof value !== "object") return into
-  const item = value as Record<string, unknown>
-  const blob = item.blob
+  if (!isDraftObject(value)) return into
+  const blob = value.blob
 
-  if (blob && typeof blob === "object" && !("kind" in blob)) {
-    const id = (blob as Record<string, unknown>).id
-
-    if (typeof id === "string") into.add(id)
+  if (isDraftObject(blob) && !("kind" in blob)) {
+    if (Predicate.isString(blob.id)) into.add(blob.id)
 
     return into
   }
 
-  Object.values(item).forEach((entry) => imageIDs(entry, into))
+  Object.values(value).forEach((entry) => imageIDs(entry, into))
 
   return into
 }
@@ -153,8 +165,24 @@ export async function createBlobReference(blob: Blob): Promise<BlobReference> {
 
 export function createDraftStore(driver: Driver, options: { grace?: number } = {}): DraftStore {
   const grace = options.grace ?? retainedBlobGrace
-  const versions = new Map<string, number>()
+  const versions = new Map<string, { issued: number; saved: number }>()
   const loading = new Map<string, Promise<string | undefined>>()
+
+  // Only a newer successful write supersedes an acknowledgement. A rejected write leaves the stored images live.
+  const begin = (key: string) => {
+    const version = versions.get(key) ?? { issued: 0, saved: 0 }
+    const issued = ++version.issued
+    versions.set(key, version)
+
+    return {
+      current: () => version.issued === issued,
+      saved(ids: ReadonlySet<string>) {
+        if (issued < version.saved) return
+        version.saved = issued
+        retain(key, ids, grace)
+      },
+    }
+  }
 
   const loadBlobUrl = (id: string) => {
     const existing = retained.get(id)
@@ -192,8 +220,6 @@ export function createDraftStore(driver: Driver, options: { grace?: number } = {
     cache.set(key, value)
 
     if (cache.size > textCacheLimit) cache.delete(cache.keys().next().value!)
-
-    return value
   }
 
   const upload = (chunk: string) => {
@@ -203,17 +229,17 @@ export function createDraftStore(driver: Driver, options: { grace?: number } = {
 
         return id
       },
-      (error: unknown) => {
+      (cause) => {
         // A failed upload must not be reused as the answer for this content on later saves.
         if (chunkIds.get(chunk) === id) chunkIds.delete(chunk)
-        throw error
+        throw cause
       },
     )
 
-    return remember(chunkIds, chunk, id)
-  }
+    remember(chunkIds, chunk, id)
 
-  const externalize = (text: string) => Promise.all(split(text).map((chunk) => chunkIds.get(chunk) ?? upload(chunk)))
+    return id
+  }
 
   const loadChunk = async (id: string) => {
     const cached = chunks.get(id)
@@ -222,95 +248,95 @@ export function createDraftStore(driver: Driver, options: { grace?: number } = {
     const blob = await driver.getBlob(id)
 
     // A missing chunk loses that text but keeps the rest of the document decodable.
-    return remember(chunks, id, blob ? await blob.text() : "")
+    if (!blob) return ""
+    const text = await blob.text()
+    remember(chunks, id, text)
+
+    return text
   }
 
   // `sources` collects, for every blob id the encoded document references, a way to produce its
   // bytes again: the chunk text itself, or the image Blob (or object URL) the reference carries.
   type Sources = Map<string, { blob: () => Promise<Blob>; chunk?: string }>
 
-  const encode = async (value: unknown, sources: Sources): Promise<unknown> => {
-    if (typeof value === "string" && value.length >= draftTextThreshold) {
+  const encode = async (value: DraftValue, sources: Sources): Promise<DraftValue> => {
+    if (Predicate.isString(value) && value.length >= draftTextThreshold) {
       const pieces = split(value)
-      const ids = await externalize(value)
-      ids.forEach((id, index) =>
-        sources.set(id, { blob: async () => new Blob([pieces[index]!]), chunk: pieces[index] }),
-      )
+      const ids = await Promise.all(pieces.map((chunk) => chunkIds.get(chunk) ?? upload(chunk)))
+      ids.forEach((id, index) => sources.set(id, { blob: async () => new Blob([pieces[index]]), chunk: pieces[index] }))
 
       return { blob: { kind: "text", ids } }
     }
 
     if (Array.isArray(value)) return Promise.all(value.map((entry) => encode(entry, sources)))
 
-    if (!value || typeof value !== "object") return value
-    const item = value as Record<string, unknown>
+    if (!isDraftObject(value)) return value
 
-    if (item.type === "image" && typeof item.dataUrl === "string") {
-      const blob = await fetch(item.dataUrl).then((response) => response.blob())
-      const { dataUrl: _, ...rest } = item
+    if (value.type === "image" && Predicate.isString(value.dataUrl)) {
+      const blob = await fetch(value.dataUrl).then((response) => response.blob())
+      const { dataUrl: _, ...rest } = value
       const id = await driver.putBlob(blob)
       sources.set(id, { blob: async () => blob })
 
       return { ...rest, blob: { id } }
     }
 
-    if ("blob" in item && item.blob && typeof item.blob === "object") {
-      const blob = item.blob as Record<string, unknown>
+    const blob = value.blob
 
-      if (blob.kind === "text") return item
+    if (isDraftObject(blob)) {
+      if (blob.kind === "text") return value
 
-      if (typeof blob.id === "string" && blob.id.startsWith("data:")) {
+      if (Predicate.isString(blob.id) && blob.id.startsWith("data:")) {
         const data = await fetch(blob.id).then((response) => response.blob())
         const id = await driver.putBlob(data)
         sources.set(id, { blob: async () => data })
 
-        return { ...item, blob: { id } }
+        return { ...value, blob: { id } }
       }
 
-      if (typeof blob.id === "string") {
+      if (Predicate.isString(blob.id)) {
         // A live reference keeps the id it was created with; publish the id its bytes now live under.
         const id = aliases.get(blob.id) ?? blob.id
         const kept = retained.get(id)?.blob
-        const url = typeof blob.url === "string" ? blob.url : retained.get(id)?.url
+        const url = Predicate.isString(blob.url) ? blob.url : retained.get(id)?.url
 
         if (kept) sources.set(id, { blob: async () => kept })
         else if (url) sources.set(id, { blob: () => fetch(url).then((response) => response.blob()) })
 
-        return { ...item, blob: { id } }
+        return { ...value, blob: { id } }
       }
 
-      return { ...item, blob: { id: blob.id } }
+      return { ...value, blob: { id: blob.id } }
     }
 
     return Object.fromEntries(
-      await Promise.all(Object.entries(item).map(async ([key, entry]) => [key, await encode(entry, sources)])),
+      await Promise.all(Object.entries(value).map(async ([key, entry]) => [key, await encode(entry, sources)])),
     )
   }
 
-  const decode = async (value: unknown): Promise<unknown> => {
+  const decode = async (value: DraftValue): Promise<DraftValue> => {
     if (Array.isArray(value)) return Promise.all(value.map(decode))
 
-    if (!value || typeof value !== "object") return value
-    const item = value as Record<string, unknown>
+    if (!isDraftObject(value)) return value
 
-    if (item.blob && typeof item.blob === "object") {
-      const ref = item.blob as Record<string, unknown>
+    const ref = value.blob
 
+    if (isDraftObject(ref)) {
       if (ref.kind === "text" && Array.isArray(ref.ids)) {
         return (await Promise.all(ref.ids.map((id) => loadChunk(String(id))))).join("")
       }
 
       // Bytes stay in the store until something renders or sends the image (see resolveBlobUrl);
       // only an image already pinned in this page gets its URL back immediately.
-      if (typeof ref.id === "string") {
+      if (Predicate.isString(ref.id)) {
         const url = retained.get(aliases.get(ref.id) ?? ref.id)?.url
 
-        return { ...item, blob: url ? { id: ref.id, url } : { id: ref.id } }
+        return { ...value, blob: url ? { id: ref.id, url } : { id: ref.id } }
       }
     }
 
     return Object.fromEntries(
-      await Promise.all(Object.entries(item).map(async ([key, entry]) => [key, await decode(entry)])),
+      await Promise.all(Object.entries(value).map(async ([key, entry]) => [key, await decode(entry)])),
     )
   }
 
@@ -349,45 +375,44 @@ export function createDraftStore(driver: Driver, options: { grace?: number } = {
     return renamed
   }
 
-  const rename = (value: unknown, renamed: Map<string, string>): unknown => {
+  const rename = (value: DraftValue, renamed: Map<string, string>): DraftValue => {
     if (Array.isArray(value)) return value.map((entry) => rename(entry, renamed))
 
-    if (!value || typeof value !== "object") return value
-    const item = value as Record<string, unknown>
+    if (!isDraftObject(value)) return value
 
-    if (item.blob && typeof item.blob === "object") {
-      const ref = item.blob as Record<string, unknown>
+    const ref = value.blob
 
+    if (isDraftObject(ref)) {
       if (Array.isArray(ref.ids))
-        return { ...item, blob: { ...ref, ids: ref.ids.map((id) => renamed.get(String(id)) ?? id) } }
+        return { ...value, blob: { ...ref, ids: ref.ids.map((id) => renamed.get(String(id)) ?? id) } }
 
-      if (typeof ref.id === "string") return { ...item, blob: { ...ref, id: renamed.get(ref.id) ?? ref.id } }
+      if (Predicate.isString(ref.id)) return { ...value, blob: { ...ref, id: renamed.get(ref.id) ?? ref.id } }
     }
 
-    return Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, rename(entry, renamed)]))
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, rename(entry, renamed)]))
   }
 
-  const setDocument = async (key: string, document: unknown) => {
-    const version = (versions.get(key) ?? 0) + 1
-    versions.set(key, version)
+  const setDocument: DraftStore["setDocument"] = async (key, document) => {
+    const value = parseDocument(document)
+    const write = begin(key)
     const sources: Sources = new Map()
-    const encoded = await encode(document, sources)
+    const encoded = await encode(value, sources)
 
-    if (versions.get(key) !== version) return
+    if (!write.current()) return
     // The store refuses the write while any referenced blob is missing, so the previous document
     // stays visible until the bytes are back. Covers a blob collected while a cache, another tab,
     // or the composer's history still held its id.
     const missing = await driver.set(key, JSON.stringify(encoded), true)
 
     if (missing.length === 0) {
-      retain(key, imageIDs(encoded), grace)
+      write.saved(imageIDs(encoded))
 
       return
     }
 
     const renamed = await restore(missing, sources)
 
-    if (versions.get(key) !== version) return
+    if (!write.current()) return
     const unrestored = missing.filter((id) => !renamed.has(id))
 
     if (unrestored.length)
@@ -395,29 +420,31 @@ export function createDraftStore(driver: Driver, options: { grace?: number } = {
     // Anything still missing has no bytes anywhere; the owning codec drops such references on read.
     const final = rename(encoded, renamed)
     await driver.set(key, JSON.stringify(final), false)
-    retain(key, imageIDs(final), grace)
+    write.saved(imageIDs(final))
   }
 
   return {
     getItem: async (key) => {
+      const saved = versions.get(key)?.saved ?? 0
       const value = await driver.get(key)
 
       if (value === null) return null
-      const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(value)
+      const parsed = readDraft(value)
 
       // Let the owning persistence codec apply its invalid-document policy.
       if (Option.isNone(parsed)) return value
-      // A loaded document is live in the composer: pin its images before decode mints their URLs.
-      retain(key, imageIDs(parsed.value), grace)
+
+      // A later save or removal owns the pins even if this read returns last.
+      if ((versions.get(key)?.saved ?? 0) === saved) retain(key, imageIDs(parsed.value), grace)
 
       return JSON.stringify(await decode(parsed.value))
     },
     setItem: (key, value) => setDocument(key, JSON.parse(value)),
     setDocument,
     removeItem: async (key) => {
-      versions.set(key, (versions.get(key) ?? 0) + 1)
+      const write = begin(key)
       await driver.remove(key)
-      retain(key, new Set(), grace)
+      write.saved(new Set())
     },
     putBlob,
   }
@@ -452,7 +479,7 @@ export function createBrowserDraftStore(): DraftStore {
       const transaction = database.transaction(["documents", "blobs"], "readwrite")
       const documents = transaction.objectStore("documents").getAll()
       documents.addEventListener("success", () => {
-        const used = referenced(`[${documents.result.join(",")}]`)
+        const used = referencedDraftBlobs(`[${documents.result.join(",")}]`)
         const store = transaction.objectStore("blobs")
         const blobs = store.openKeyCursor()
         blobs.addEventListener("success", () => {
@@ -460,7 +487,7 @@ export function createBrowserDraftStore(): DraftStore {
 
           if (!cursor) return
 
-          if (!used.has(String(cursor.key))) store.delete(cursor.key)
+          if (Predicate.isString(cursor.key) && !used.has(cursor.key)) store.delete(cursor.key)
           cursor.continue()
         })
       })
@@ -479,26 +506,40 @@ export function createBrowserDraftStore(): DraftStore {
     })
   }
 
-  const write = async (store: string, key: string, value?: unknown) => {
+  const committed = (transaction: IDBTransaction) =>
+    new Promise<void>((resolve, reject) => {
+      transaction.addEventListener("complete", () => resolve())
+      // An abort after the last successful request has no request error and may have no cause.
+      transaction.addEventListener("abort", () =>
+        reject(transaction.error ?? new DOMException("Draft transaction aborted", "AbortError")),
+      )
+    })
+
+  const write = async (store: string, key: string, value?: Blob) => {
     const transaction = (await db).transaction(store, "readwrite")
 
     if (value === undefined) transaction.objectStore(store).delete(key)
     else transaction.objectStore(store).put(value, key)
 
-    return new Promise<void>((resolve, reject) => {
-      transaction.addEventListener("complete", () => resolve())
-      transaction.addEventListener("error", () => reject(transaction.error))
-    })
+    return committed(transaction)
   }
 
   return createDraftStore({
-    get: async (key) => ((await get("documents", key)) as string | undefined) ?? null,
+    get: async (key) => {
+      const value = await get("documents", key)
+
+      if (value === undefined) return null
+
+      if (!Predicate.isString(value)) throw new TypeError("Expected a serialized draft document")
+
+      return value
+    },
     set: async (key, value, strict) => {
       // One readwrite transaction over both stores: IndexedDB serialises overlapping readwrite
       // transactions in creation order, so a later save or removal cannot commit between the
       // reference check and this write. The put is issued from the last lookup's callback so the
       // transaction is never left without a pending request.
-      const ids = [...referenced(value)]
+      const ids = [...referencedDraftBlobs(value)]
       const transaction = (await db).transaction(["blobs", "documents"], "readwrite")
       const missing: string[] = []
 
@@ -519,11 +560,9 @@ export function createBrowserDraftStore(): DraftStore {
         })
       }
 
-      return new Promise<string[]>((resolve, reject) => {
-        transaction.addEventListener("complete", () => resolve(missing))
-        transaction.addEventListener("error", () => reject(transaction.error))
-        transaction.addEventListener("abort", () => reject(transaction.error))
-      })
+      await committed(transaction)
+
+      return missing
     },
     remove: (key) => write("documents", key),
     putBlob: async (blob) => {
@@ -532,17 +571,27 @@ export function createBrowserDraftStore(): DraftStore {
 
       return id
     },
-    getBlob: async (id) => ((await get("blobs", id)) as Blob | undefined) ?? null,
+    getBlob: async (id) => {
+      const value = await get("blobs", id)
+
+      if (value === undefined) return null
+
+      if (!(value instanceof Blob)) throw new TypeError("Expected a stored draft blob")
+
+      return value
+    },
   })
 }
 
 // Every blob id a serialized document (or array of documents) references.
-function referenced(json: string) {
+export function referencedDraftBlobs(json: string) {
   const ids = new Set<string>()
   JSON.parse(json, (_key, item) => {
-    if (item?.blob && typeof item.blob.id === "string") ids.add(item.blob.id)
+    if (item?.blob && Predicate.isString(item.blob.id)) ids.add(item.blob.id)
 
-    if (item?.blob && Array.isArray(item.blob.ids)) item.blob.ids.forEach((id: unknown) => ids.add(String(id)))
+    if (Array.isArray(item?.blob?.ids)) {
+      for (const id of Array.from(item.blob.ids, String)) ids.add(id)
+    }
 
     return item
   })
@@ -561,7 +610,7 @@ export async function blobDataUrl(blob: BlobReference, mime: string) {
     const reader = new FileReader()
     reader.addEventListener("error", () => reject(reader.error))
     reader.addEventListener("load", () => {
-      const value = typeof reader.result === "string" ? reader.result : ""
+      const value = Predicate.isString(reader.result) ? reader.result : ""
       resolve(`data:${mime};base64,${value.slice(value.indexOf(",") + 1)}`)
     })
     reader.readAsDataURL(data)
