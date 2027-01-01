@@ -14,6 +14,7 @@ import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useWorkspaceView } from "@/runtime/extension/render"
+import { showRequestError } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
 import type { AssetCreateActionState } from "./custom/asset-library"
 import type { AssetKind } from "./custom/draft"
@@ -418,15 +419,17 @@ function ChatHome(props: {
                   storageReady={() => true}
                   openChatDraft={(prompt: string | Prompt) => {
                     if (!selected.server || !selected.directory) return
-                    void tabs.newDraft(
-                      {
-                        server: selected.server,
-                        directory: selected.directory,
-                        location: { directory: selected.directory },
-                        mode: "chat",
-                      },
-                      prompt,
-                    )
+                    void tabs
+                      .newDraft(
+                        {
+                          server: selected.server,
+                          directory: selected.directory,
+                          location: { directory: selected.directory },
+                          mode: "chat",
+                        },
+                        prompt,
+                      )
+                      .catch((cause: unknown) => showRequestError(cause, language.t("common.requestFailed")))
                   }}
                   openCustomCompose={() => {
                     if (!selected.server || !selected.directory) return
