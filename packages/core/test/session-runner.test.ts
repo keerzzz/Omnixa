@@ -5885,7 +5885,7 @@ describe("SessionRunnerLLM", () => {
           if (event.data.sessionID !== sessionID || event.data.receipt.status !== "sent") return
           if (yield* Deferred.isDone(stopped)) return
           yield* Deferred.succeed(stopped, event.data.receipt.executionID)
-          return yield* Effect.die(crash)
+          yield* Effect.die(crash)
         }),
       )
       const failed = yield* s.resume.pipe(Effect.exit)
