@@ -20,6 +20,7 @@ import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { createAnimatedPresence } from "@/runtime/animated-presence"
 import { resolveBlobUrl } from "@/runtime/persistence/drafts"
+import { same } from "@/runtime/persistence/equality"
 import { ProviderModelIcon } from "@/providers/models/provider-group"
 import { useI18n } from "@omnixa/ui/context/i18n"
 import { Button } from "@omnixa/ui/button"
@@ -138,9 +139,12 @@ export function ComposerEditor(props: ComposerEditorProps) {
     transition: "opacity 200ms ease",
   }))
 
+  // An upload can finish between keydown and keyup, while the DOM caret is ahead of the draft cursor.
+  const inline = createMemo(() => props.controller.parts().filter((part) => !isAttachment(part)), [], { equals: same })
+
   createEffect(() => {
     // Hydration reconciles parts in place; track their fields before the untracked DOM render.
-    const parts = clonePrompt(props.controller.parts())
+    const parts = clonePrompt(inline())
     const boundary = editor
 
     if (!boundary) return
@@ -462,7 +466,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
   )
 }
 
-const mentionParts = new WeakMap<HTMLElement, Exclude<ComposerPrompt[number], ComposerAttachment | { type: "text" }>>()
+type InlinePart = Exclude<ComposerPrompt[number], ComposerAttachment>
+
+const mentionParts = new WeakMap<HTMLElement, Exclude<InlinePart, { type: "text" }>>()
 
 function updateSessionReferenceLabel(
   mention: HTMLElement,
@@ -480,7 +486,7 @@ function updateSessionReferenceLabel(
 
 function renderComposerEditor(
   editor: HTMLDivElement,
-  prompt: ComposerPrompt,
+  prompt: InlinePart[],
   cursor: number,
   label: ComposerEditorModel["referenceLabel"],
   open: ComposerEditorModel["openReference"],
@@ -488,10 +494,8 @@ function renderComposerEditor(
 ) {
   const active = document.activeElement === editor
   editor.replaceChildren(
-    ...prompt.flatMap<Node>((part) => {
-      if (isAttachment(part)) return []
-
-      if (part.type === "text") return [document.createTextNode(part.content)]
+    ...prompt.map((part) => {
+      if (part.type === "text") return document.createTextNode(part.content)
       const mention = document.createElement("span")
       mentionParts.set(mention, part)
       mention.textContent = part.content
@@ -532,7 +536,7 @@ function renderComposerEditor(
         })
       }
 
-      return [mention]
+      return mention
     }),
   )
 
@@ -541,7 +545,7 @@ function renderComposerEditor(
 }
 
 function parseComposerEditor(editor: HTMLDivElement) {
-  const parts: Exclude<ComposerPrompt[number], ComposerAttachment>[] = []
+  const parts: InlinePart[] = []
   let buffer = ""
   let position = 0
 
