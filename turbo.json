@@ -48,6 +48,12 @@
     "@omnixa/httpapi-codegen#test": {
       "outputs": []
     },
+    "@omnixa/latex#test": {
+      "outputs": []
+    },
+    "@omnixa/merman#test": {
+      "outputs": []
+    },
     "@omnixa/protocol#test": {
       "dependsOn": ["^build"],
       "outputs": []
