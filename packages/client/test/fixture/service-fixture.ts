@@ -1,7 +1,9 @@
+import { expect, spyOn } from "bun:test"
+import { renameSync } from "node:fs"
 import { mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { waitForExit } from "./service-timing"
+import { hasExited, waitForExit } from "./service-timing"
 
 export async function serviceFixture() {
   const directory = await mkdtemp(join(tmpdir(), "omnixa-client-service-"))
@@ -25,12 +27,44 @@ export async function serviceFixture() {
     mode,
     ...args,
   ]
+  const expectStopped = async (owner: Bun.Subprocess) => {
+    // Bun uses TerminateProcess(handle, 1) on Windows. No JS signal handler runs there.
+    expect(await owner.exited).toBe(process.platform === "win32" ? 1 : 0)
+    expect(hasExited(owner.pid)).toBe(true)
+    if (process.platform !== "win32") expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  }
 
   return {
     directory,
     registration,
     command,
     starts,
+    expectStopped,
+    async stopLingering(owner: Bun.Subprocess, stop: () => Promise<void>) {
+      if (process.platform !== "win32") {
+        await stop()
+        expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+        return
+      }
+      // Only this owner must survive TERM after unregistering. Keep all PID probes and KILL real.
+      const kill = process.kill.bind(process)
+      const requests = spyOn(process, "kill").mockImplementation((pid, signal) => {
+        if (pid !== owner.pid || signal !== "SIGTERM") return kill(pid, signal)
+        renameSync(registration, registration + ".unregistered")
+        return kill(pid, 0)
+      })
+      try {
+        await stop()
+        expect(requests.mock.calls.filter(([pid, signal]) => pid === owner.pid && signal !== 0)).toEqual([
+          [owner.pid, "SIGTERM"],
+          [owner.pid, "SIGKILL"],
+        ])
+      } finally {
+        requests.mockRestore()
+      }
+      expect(await Bun.file(registration + ".unregistered").json()).toMatchObject({ pid: owner.pid })
+      await expectStopped(owner)
+    },
     async waitForStarts(count: number) {
       for (let attempt = 0; attempt < 600; attempt++) {
         const result = await starts()

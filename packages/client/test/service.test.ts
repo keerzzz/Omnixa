@@ -1,10 +1,11 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { expect, test } from "bun:test"
+import { copyFileSync } from "node:fs"
 import { Effect, FileSystem } from "effect"
 import { writeFile } from "node:fs/promises"
 import { Service, type EnsureReason } from "../src/effect/service"
 import { expectPortAvailable, serviceFixture } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, hasExited } from "./fixture/service-timing"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -27,7 +28,7 @@ test("a concurrent same-version start cannot invalidate a resolved endpoint", as
   )
   await fixture.waitForFile(registration + ".first-request")
 
-  const resolved = await run(ensure({ file: registration, version: "test" }))
+  const resolved = await run(ensure({ file: registration, version: "test", command: [] }))
   expect(resolved.url).toBe(original.url)
 
   await writeFile(registration + ".release", "")
@@ -95,7 +96,7 @@ test("replaces an incompatible registered service", async () => {
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect(await existing.exited).toBe(0)
+  await fixture.expectStopped(existing)
   expect(replacement.version).toBe("2.1.0-next.1")
   expect(endpoint.url).toBe(replacement.url)
   expect(starts).toEqual(["version-mismatch"])
@@ -127,7 +128,7 @@ test("recovers when the starting service it waits for is stopped", async () => {
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect(await starting.exited).toBe(0)
+  await fixture.expectStopped(starting)
   expect(replacement.pid).not.toBe(starting.pid)
   expect(endpoint.url).toBe(replacement.url)
 })
@@ -187,7 +188,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   fixture.track(replacement.pid)
 
   expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
-  expect(await existing.exited).toBe(0)
+  await fixture.expectStopped(existing)
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
   expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
@@ -196,12 +197,11 @@ test("evicts an unresponsive registered service before starting its replacement"
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  const process = fixture.spawn("hanging")
+  const owner = fixture.spawn("hanging")
   await fixture.waitForFile()
 
   await run(Service.stop({ file: registration }))
-  await process.exited
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  await fixture.expectStopped(owner)
   expect(await Bun.file(registration).exists()).toBe(false)
 })
 
@@ -212,9 +212,8 @@ test("stop escalates when the registration disappears before the process exits",
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
 
-  await run(stop({ file: registration }))
+  await fixture.stopLingering(existing, () => run(stop({ file: registration })))
 
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectPortAvailable(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
@@ -243,7 +242,7 @@ test("stop waits for the original process while preserving a newly registered su
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
   // Default timing keeps the grace period open long enough for the successor to register first.
-  const stopping = run(Service.stop({ file: registration }))
+  const stopping = fixture.stopLingering(existing, () => run(Service.stop({ file: registration })))
 
   try {
     await fixture.waitForFile(registration + ".unregistered")
@@ -281,7 +280,7 @@ test("signals an incompatible service before starting its replacement", async ()
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect(await existing.exited).toBe(0)
+  await fixture.expectStopped(existing)
   expect(endpoint.url).toBe(replacement.url)
 })
 
@@ -448,29 +447,80 @@ test("reports a slow contender that eventually fails", async () => {
   ).rejects.toThrow("Server process exited with code 1")
 })
 
-test("replaces an incompatible owner that appears during startup", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  const starting = run(
-    ensure({
-      file: registration,
-      version: "test",
-      command: fixture.command("controlled"),
-    }),
-  )
-  const [contender] = await fixture.waitForStarts(1)
-  if (contender === undefined) throw new Error("Missing startup contender")
-  const old = fixture.spawn("old")
-  await fixture.waitForFile()
-  await fixture.waitForFile(registration + ".signal")
-  await old.exited
-  await fixture.release(contender, "ready")
-  const endpoint = await starting
-  const info = await Bun.file(registration).json()
-  fixture.track(info.pid)
+for (const mode of ["old", "hanging"]) {
+  test(
+    mode === "old"
+      ? "replaces an incompatible owner that appears during startup"
+      : "recovers an unresponsive owner that appears during startup",
+    async () => {
+      await using fixture = await serviceFixture()
+      const registration = fixture.registration
+      const fs = await run(FileSystem.FileSystem)
+      const state: { contender: number; published: boolean; old?: Bun.Subprocess } = { contender: 0, published: false }
+      const interleaved = {
+        ...fs,
+        readFileString: (file: string, encoding?: string) =>
+          fs.readFileString(file, encoding).pipe(
+            Effect.flatMap((text) =>
+              Effect.promise(async () => {
+                const old = state.old
+                if (file !== registration || state.published || !old || !hasExited(old.pid)) return text
+                // Keep this read's old snapshot, then publish the successor before the caller can act on it.
+                expect(JSON.parse(text)).toMatchObject({ pid: old.pid })
+                await fixture.expectStopped(old)
+                await fixture.release(state.contender, "ready")
+                await fixture.waitForFile(registration + ".published-" + state.contender)
+                expect((await Bun.file(registration).json()).pid).toBe(state.contender)
+                state.published = true
+                return text
+              }),
+            ),
+          ),
+      }
+      const starting = run(
+        ensure({
+          file: registration,
+          version: "test",
+          command: fixture.command("controlled"),
+        }).pipe(Effect.provideService(FileSystem.FileSystem, interleaved)),
+      )
+      const [contender] = await fixture.waitForStarts(1)
+      if (contender === undefined) throw new Error("Missing startup contender")
+      state.contender = contender
+      state.old = fixture.spawn(mode)
+      await fixture.waitForFile()
+      const endpoint = await starting
+      const info = await Bun.file(registration).json()
+      fixture.track(info.pid)
 
-  expect(endpoint.url).toBe(info.url)
-  expect(info.version).toBe("test")
+      expect(state.published).toBe(true)
+      expect(info.pid).toBe(contender)
+      expect(endpoint.url).toBe(info.url)
+      expect(info.version).toBe("test")
+      expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: contender })
+    },
+  )
+}
+
+test("does not stop a successor published after the version probe", async () => {
+  await using original = await serviceFixture()
+  await using successor = await serviceFixture()
+  original.spawn("old")
+  successor.spawn("graceful")
+  await Promise.all([original.waitForFile(), successor.waitForFile()])
+  const replacement = await Bun.file(successor.registration).json()
+  const options = {
+    file: original.registration,
+    version: "test",
+    command: [],
+    onStart: () => copyFileSync(successor.registration, original.registration),
+  }
+  const endpoint = await run(ensure(options))
+
+  expect(endpoint.url).toBe(replacement.url)
+  expect(await Bun.file(original.registration).json()).toEqual(replacement)
+  expect(await Bun.file(successor.registration + ".signal").exists()).toBe(false)
+  expect(await status(endpoint.url)).toMatchObject({ pid: replacement.pid, version: "test" })
 })
 
 function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {

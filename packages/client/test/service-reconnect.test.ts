@@ -71,8 +71,7 @@ for (const client of clients) {
     const replacement = await Bun.file(fixture.registration).json()
     fixture.track(replacement.pid)
 
-    expect(await owner.exited).toBe(0)
-    expect(await Bun.file(fixture.registration + ".signal").text()).toBe("SIGTERM")
+    await fixture.expectStopped(owner)
     expect(await Bun.file(fixture.registration + ".handoff-request").exists()).toBe(true)
     expect(starts).toEqual(["version-mismatch"])
     expect(replacement.pid).not.toBe(owner.pid)
@@ -87,8 +86,7 @@ for (const client of clients) {
     await Bun.write(fixture.registration + ".missing-health", "")
 
     await client.stop({ file: fixture.registration })
-    expect(await owner.exited).toBe(0)
-    expect(await Bun.file(fixture.registration + ".signal").text()).toBe("SIGTERM")
+    await fixture.expectStopped(owner)
     expect(await Bun.file(fixture.registration).exists()).toBe(false)
   })
 }
