@@ -435,6 +435,7 @@ test("keeps the parent title anchored when opening a subagent", async ({ page })
     await expect
       .poll(async () => {
         start.value = await titleInlineStart(title)
+
         return start.value
       })
       .toBeGreaterThan(0)
@@ -576,6 +577,7 @@ test("views running subagent cards and nested children beside the parent", async
   await expect(runningIcon).toHaveCSS("--omnxa-core-color", "#123456")
   await expect(unopenedRow.locator(".subagent-row-icon")).toHaveCSS("--omnxa-core-color", "#123456")
   await expect(runningRow.locator(".subagent-row-chevron")).toBeVisible()
+
   const neutral = await runningRow.evaluate((element) => {
     const probe = document.createElement("span")
     probe.style.color = "var(--v2-icon-icon-base)"
@@ -585,6 +587,7 @@ test("views running subagent cards and nested children beside the parent", async
 
     return color
   })
+
   await expect(runningIcon).toHaveCSS("color", neutral)
   await expect(unopenedRow.locator(".subagent-row-icon")).toHaveCSS("color", neutral)
   await expect(list.getByRole("heading", { name: /^(Active|Done)$/ })).toHaveCount(0)
@@ -798,6 +801,7 @@ test("keeps the active nested session visible in a narrow desktop header", async
   await expect
     .poll(async () => {
       const bounds = await heading.boundingBox()
+
       return bounds ? bounds.x + bounds.width : Infinity
     })
     .toBeLessThanOrEqual(820)
@@ -1147,6 +1151,7 @@ test("child heading uses saved outcome only while execution is idle", async ({ p
       state: "waiting",
     },
   ]
+
   await setup(page, undefined, 0, {
     sessions: [
       { id: parentID, title: parentTitle },
@@ -1188,6 +1193,7 @@ test("child heading uses saved outcome only while execution is idle", async ({ p
   await page.goto(sessionHref(parentID))
   await expectSessionTitle(page, parentTitle)
   await openSidePanel(page, "Subagents")
+
   for (const item of cases) {
     const card = page.getByRole("article", { name: `Subagent: ${item.id}`, exact: true })
     await expect(card).toBeVisible()
@@ -1198,13 +1204,16 @@ test("child heading uses saved outcome only while execution is idle", async ({ p
     await expect(status.getByText(item.expected, { exact: true })).toBeVisible()
     await expect(status.locator('[data-slot="icon-svg"]')).toHaveCount(1)
     await expectSessionMetadata(panel, item.id)
+
     if (item.state === "running")
       expect(
         await panel.locator('[data-slot="session-content-heading"]').evaluate((element) => {
           const box = element.getBoundingClientRect()
+
           return Array.from(element.querySelectorAll("h3, button, [data-slot=session-content-status-line]")).every(
             (child) => {
               const bounds = child.getBoundingClientRect()
+
               return (
                 bounds.left >= box.left &&
                 bounds.right <= box.right &&

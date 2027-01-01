@@ -104,6 +104,7 @@ describe("provider catalog ordering", () => {
       { id: "lmstudio", name: "LM Studio" },
       { id: "amazon-bedrock", name: "Amazon Bedrock" },
     ])
+
     expect(partitioned.categories.find((group) => group.id === "cloud")?.items.map((item) => item.id)).toEqual([
       "amazon-bedrock",
       "ollama-cloud",
@@ -121,6 +122,7 @@ describe("provider catalog ordering", () => {
       { category: "openai", items: [{ provider: { name: "OpenAI" } }] },
       { category: "anthropic", items: [{ provider: { name: "Anthropic" } }] },
     ]
+
     groups.sort(sortProviderGroups)
     expect(groups.map((group) => group.category)).toEqual(["anthropic", "openai", "deepseek", "ollama"])
   })

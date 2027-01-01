@@ -45,6 +45,7 @@ describe("composer persistence schemas", () => {
       metadata: { displayText: "keep this question", agent: "build" },
       delivery: "steer",
     } satisfies typeof RetryAdmission.Type
+
     const value = decode({
       prompt: [text],
       retry: { id: "msg_retry", agent: "build", providerID: "provider", modelID: "model", admission },

@@ -20,9 +20,13 @@ export function executionSourceShortLabel(
   t: ReturnType<typeof useLanguage>["t"],
 ) {
   const id = entry?.id ?? sourceID
+
   if (!id || id === "builtin") return t("composer.executionSource.tab.omnixa")
+
   if (id === "claude-code") return t("composer.executionSource.tab.claude")
+
   if (id === "codex") return t("composer.executionSource.tab.codex")
+
   return entry?.name ?? id
 }
 
@@ -60,6 +64,7 @@ export function ExecutionSourceSegmentTabs(props: {
           {(entry) => {
             const active = () => props.activeTab === entry.id
             const warning = () => !entry.enabled || entry.availability.status !== "ready"
+
             return (
               <button
                 type="button"
@@ -105,31 +110,41 @@ export function ExecutionSourceExternalPanel(props: {
   const language = useLanguage()
 
   const currentSelection = () => props.control.selection()
+
   const isSelectedSource = () => {
     const current = currentSelection()
+
     if (!current || current.source !== props.sourceID) return false
+
     if (props.entry && current.contributionID && current.contributionID !== props.entry.contributionID) return false
+
     return true
   }
 
   const resolvedConnection = createMemo(() =>
     resolveActiveExecutionSourceConnection(props.entry, props.selectedConnection, currentSelection()),
   )
+
   const activeConnection = () => {
     const resolved = resolvedConnection()
+
     return resolved.ok ? resolved.connection : props.selectedConnection
   }
 
   const snapshot = createMemo(() =>
     resolvedConnection().ok ? executionSourceSnapshot(props.entry, activeConnection()) : undefined,
   )
+
   const choices = createMemo(() =>
     resolvedConnection().ok ? executionSourceModels(props.entry, activeConnection()) : [],
   )
+
   const filteredModels = createMemo(() => {
     const models = choices()
     const query = props.search.trim().toLowerCase()
+
     if (!query) return models
+
     return models.filter(
       (item) =>
         item.id.toLowerCase().includes(query) ||
@@ -140,13 +155,17 @@ export function ExecutionSourceExternalPanel(props: {
 
   const exactModelMatch = createMemo(() => {
     const query = props.search.trim().toLowerCase()
+
     if (!query) return false
+
     return choices().some((item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query)
   })
 
   const customAllowed = () => {
     const resolved = resolvedConnection()
+
     if (!resolved.ok) return false
+
     return canAcceptCustomExecutionSourceModel(props.entry, resolved.connection)
   }
 
@@ -157,16 +176,24 @@ export function ExecutionSourceExternalPanel(props: {
 
   const statusMessage = () => {
     if (props.control.connected?.() === false) return language.t("composer.executionSource.connecting")
+
     if (props.control.catalogLoaded?.() === false && !props.entry) return language.t("composer.executionSource.loading")
+
     if (!props.entry) return language.t("settings.executionSources.status.unavailable")
+
     if (!props.entry.enabled) return language.t("settings.executionSources.status.disabled")
+
     if (props.entry.availability.status === "missing_dependency")
       return language.t("settings.executionSources.status.missingDependency")
+
     if (props.entry.availability.status === "protocol_incompatible")
       return language.t("settings.executionSources.status.protocolIncompatible")
+
     if (props.entry.availability.status === "unverified_producer")
       return language.t("settings.executionSources.status.unverifiedProducer")
+
     if (props.entry.availability.status !== "ready") return language.t("settings.executionSources.status.unavailable")
+
     return undefined
   }
 
@@ -296,6 +323,7 @@ export function ExecutionSourceExternalPanel(props: {
                       (currentSelection()?.model === model.id ||
                         (!currentSelection()?.model &&
                           (entry().snapshots ? model.id === "default" : Boolean(model.isDefault))))
+
                     const label = () =>
                       model.id === "default"
                         ? language.t("composer.executionSource.followDefaultNamed", {
@@ -353,6 +381,7 @@ export function ExecutionSourceExternalPanel(props: {
                 <For each={entry().instances}>
                   {(instance) => {
                     const active = () => sameExecutionSourceConnection(activeConnection(), instance.connection)
+
                     return (
                       <button
                         type="button"
@@ -386,6 +415,7 @@ export function ExecutionSourceRefreshButton(props: { control: ExecutionSourceCo
   const handleRefresh = async () => {
     if (spinning() || !props.control.refresh) return
     setSpinning(true)
+
     try {
       await props.control.refresh()
     } finally {

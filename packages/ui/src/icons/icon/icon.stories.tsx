@@ -52,6 +52,7 @@ export const Gallery = {
   render: () => {
     const [state, setState] = createStore({ query: "" })
     const matches = () => names.filter((name) => name.includes(state.query.toLowerCase()))
+
     return (
       <div style={{ display: "grid", gap: "16px", "min-width": "0" }}>
         <input

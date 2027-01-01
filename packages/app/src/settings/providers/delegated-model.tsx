@@ -16,9 +16,11 @@ export function DelegatedModelSetting(props: {
   const sdk = useServerSDK()
   const definitions = useData().location.provider.definition
   const [state, set] = createStore({ saving: false, error: "", revision: 1 })
+
   const options = createMemo(() =>
     props.list.definitions.flatMap((item) => {
       if (props.model && props.model.providerID !== item.providerID) return []
+
       return (item.delegatedModelIDs ?? [])
         .filter((id) => !props.model || props.model.modelID === id)
         .flatMap((modelID) =>
@@ -37,21 +39,28 @@ export function DelegatedModelSetting(props: {
         )
     }),
   )
+
   const current = () => props.list.delegatedModel
+
   const same = (a: ConfigDelegatedModel, b: ConfigDelegatedModel) =>
     a.providerID === b.providerID && a.modelID === b.modelID && a.credentialID === b.credentialID
+
   const selected = () => options().find((option) => current() && same(option, current()!))
+
   async function save(value: ConfigDelegatedModel | null) {
     if (state.saving) return
     const api = sdk.api
     const location = props.location
     set({ saving: true, error: "" })
+
     try {
       await api.config.update({ delegated_cli_model: value })
+
       if (api !== sdk.api) return
       definitions.invalidate(location)
       await definitions.sync(location)
       const actual = definitions.list(location)?.delegatedModel
+
       if (value ? !actual || !same(actual, value) : actual !== null)
         set("error", language.t("provider.delegated.readback"))
     } catch {
@@ -60,6 +69,7 @@ export function DelegatedModelSetting(props: {
       set({ saving: false, revision: state.revision + 1 })
     }
   }
+
   return (
     <Show when={props.list.delegatedModel !== undefined && (!props.model || options().length)}>
       <div class="flex min-w-0 flex-col gap-2">

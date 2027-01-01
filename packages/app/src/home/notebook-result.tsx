@@ -10,17 +10,25 @@ export function NotebookResult(props: {
   clearPassage: () => void
 }) {
   const language = useLanguage()
+
   const text = () => {
     const result = props.result
+
     if ("content" in result) return result.content
+
     if (result.resultText !== undefined) return result.resultText
+
     if (result.kind === "studio" && result.status === "pending") return language.t("home.notebook.preparingBrief")
+
     if (result.status === "failed" && result.studioFormat === "flashcards")
       return language.t("home.notebook.cardsFailed")
+
     if (result.status === "failed" && result.studioFormat === "audio_script")
       return language.t("home.notebook.scriptFailed")
+
     return language.t(`home.notebook.status.${result.status}`)
   }
+
   return (
     <Switch
       fallback={
@@ -42,6 +50,7 @@ export function NotebookResult(props: {
       <Match when={props.result.scriptLines} keyed>
         {(lines) => {
           const citations = createMemo(() => new Map(props.result.citations.map((ref) => [ref.segmentID, ref])))
+
           return (
             <section
               aria-label={language.t("home.notebook.transcript")}

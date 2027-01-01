@@ -14,6 +14,7 @@ const MANUAL_DRAFT_KEY = "__manual__"
 const defaultTitle = (text: string, fallback: string) => {
   const first = text.trim().split(/\r?\n/)[0]?.trim() ?? ""
   const clean = first.replace(/[/\\]/g, " ").trim().slice(0, 48).trim()
+
   return clean.length > 0 && clean !== "." && clean !== ".." ? clean : fallback
 }
 
@@ -37,7 +38,9 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   ctx.add(MenuItem, (): MenuItem | undefined => {
     const session = ctx.sessions.current()
+
     if (!session || !isAssistantSession(session)) return undefined
+
     return {
       id: "open",
       menu: "session.panel",
@@ -46,11 +49,13 @@ const setup: Setup<typeof definition> = (ctx) => {
       order: 60,
       run: () => {
         const current = ctx.sessions.current()
+
         if (!current || !isAssistantSession(current)) return
         const stored = ctx.stores.drafts(current)
         stored.update((draft) => {
           const key = `${current.key}:${MANUAL_DRAFT_KEY}`
           draft.activeKey = key
+
           if (!draft.items[key]) {
             draft.items[key] = { title: "", content: "" }
           }
@@ -79,6 +84,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       const updateTitle = (next: string) => {
         const handle = stored()
         const key = activeKey()
+
         if (!handle.value) return
         handle.update((draft) => {
           draft.activeKey = key
@@ -89,6 +95,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       const updateContent = (next: string) => {
         const handle = stored()
         const key = activeKey()
+
         if (!handle.value) return
         handle.update((draft) => {
           draft.activeKey = key
@@ -110,13 +117,16 @@ const setup: Setup<typeof definition> = (ctx) => {
         const submittedTitle = title().trim()
         const submittedContent = content()
         setSubmitting(true)
+
         try {
           await targetSession.server.client.kb.create({
             title: submittedTitle,
             content: submittedContent,
             scope: "global",
           })
+
           if (lifetime.signal.aborted) return
+
           if (props.session.key !== targetSessionKey || targetSession.server.attempt !== attempt) return
           targetStore.update((draft) => {
             draft.saved[targetDraftKey] = true
@@ -199,6 +209,7 @@ const setup: Setup<typeof definition> = (ctx) => {
         const initialContent = input.text
         handle.update((draft) => {
           draft.activeKey = key
+
           if (!draft.items[key]) {
             draft.items[key] = { title: initialTitle, content: initialContent }
           }

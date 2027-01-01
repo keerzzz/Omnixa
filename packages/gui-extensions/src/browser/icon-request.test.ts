@@ -37,6 +37,7 @@ class FakeResponse extends EventEmitter implements IconResponse {
 
 function createFakeRequest() {
   const request = new FakeRequest()
+
   return {
     request,
     emitter: request,
@@ -47,6 +48,7 @@ function createFakeRequest() {
 
 function createFakeResponse(statusCode: number, headers: Record<string, string | string[] | undefined>) {
   const response = new FakeResponse(statusCode, headers)
+
   return { response, emitter: response }
 }
 
@@ -60,6 +62,7 @@ test("accepts streamed image chunks up to the exact 256 KiB limit", async () => 
 
   const chunkCount = 256
   const chunkSize = MAX_ICON_BYTES / chunkCount
+
   for (let i = 0; i < chunkCount; i++) res.emitter.emit("data", Buffer.alloc(chunkSize, i % 251))
   res.emitter.emit("end")
 
@@ -143,6 +146,7 @@ test("rejects non-200 status codes, non-image content types, and late responses 
 
 test("turns synchronous request factory errors into rejections so candidate fallback continues", async () => {
   const second = createFakeRequest()
+
   const candidates = [
     () => {
       throw new Error("invalid url")
@@ -151,15 +155,18 @@ test("turns synchronous request factory errors into rejections so candidate fall
   ]
 
   let result: { mime: string; data: Buffer } | undefined
+
   for (const factory of candidates) {
     if (result) break
     const attempt = readIconRequest(factory, proxy).catch(() => undefined)
+
     if (factory === candidates[1]) {
       const res = createFakeResponse(200, { "content-type": "image/png" })
       second.emitter.emit("response", res.response)
       res.emitter.emit("data", Buffer.from([9, 8, 7]))
       res.emitter.emit("end")
     }
+
     result = await attempt
   }
 

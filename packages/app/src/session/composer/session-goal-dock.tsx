@@ -205,6 +205,7 @@ export function SessionGoalDock(props: {
                       const composer = event.currentTarget
                         .closest('[data-slot="session-chat-panel"], [data-component="session-content-panel"]')
                         ?.querySelector<HTMLElement>('[data-component="composer-editor"]')
+
                       props.view().goal.dismiss({
                         id: current().id,
                         revision: current().revision,

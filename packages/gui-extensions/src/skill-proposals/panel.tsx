@@ -649,11 +649,14 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     stored.update((draft) => {
       delete draft.writes[writeKey()]
     })
+
     try {
       await stored.flush()
+
       return live()
     } catch {
       if (live()) setState({ type: "unconfirmed", reason: "storage" })
+
       return false
     }
   }

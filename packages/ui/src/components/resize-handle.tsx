@@ -16,6 +16,7 @@ interface ResizeHandleProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, "on
 
 export function ResizeHandle(props: ResizeHandleProps) {
   const i18n = useI18n()
+
   const [local, rest] = splitProps(props, [
     "direction",
     "edge",
@@ -29,31 +30,43 @@ export function ResizeHandle(props: ResizeHandleProps) {
     "class",
     "classList",
   ])
+
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
+
     if (event.key === "Enter" && local.onCollapse) {
       event.preventDefault()
       local.onCollapse()
+
       return
     }
+
     const horizontal = local.direction === "horizontal"
     const edge = local.edge ?? (horizontal ? "end" : "start")
+
     const rtl =
       horizontal && event.currentTarget instanceof Element && getComputedStyle(event.currentTarget).direction === "rtl"
+
     const forward = horizontal ? event.key === "ArrowRight" : event.key === "ArrowDown"
     const backward = horizontal ? event.key === "ArrowLeft" : event.key === "ArrowUp"
+
     if (!forward && !backward && event.key !== "Home" && event.key !== "End") return
     event.preventDefault()
     const sign = (edge === "start") !== rtl ? -1 : 1
     const delta = (forward ? 1 : -1) * sign * (event.shiftKey ? 50 : 10)
+
     if (backward || forward) {
       if (delta < 0 && local.size <= local.min && local.onCollapse) {
         local.onCollapse()
+
         return
       }
+
       local.onResize(Math.min(local.max, Math.max(local.min, local.size + delta)))
+
       return
     }
+
     local.onResize(event.key === "Home" ? local.min : local.max)
   }
 

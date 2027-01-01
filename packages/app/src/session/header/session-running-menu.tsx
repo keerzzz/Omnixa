@@ -52,6 +52,7 @@ export function SessionRunningMenu(props: {
 
   const agentCoreColor = (id: string | undefined) => {
     const child = id ? server.ctx.data.session.get(id) : undefined
+
     const agent = child?.agent
       ? server.ctx.data.location.agent
           .list(child.location)

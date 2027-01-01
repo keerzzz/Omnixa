@@ -4,12 +4,15 @@ import type { ServerRef } from "../sdk"
 /** Permission and form requests suspend execution even while the transport reports running. */
 export function executionStatus(server: ServerRef, sessionID?: string) {
   if (!sessionID || !server.data.session.get(sessionID)) return undefined
+
   if (!server.connected) return "disconnected"
+
   if (
     (server.data.session.permission.list(sessionID)?.length ?? 0) > 0 ||
     (server.data.session.form.list(sessionID)?.length ?? 0) > 0
   )
     return "waiting"
+
   return server.data.session.status(sessionID)
 }
 

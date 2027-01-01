@@ -37,13 +37,16 @@ export function createActiveComposerAdapter(input: {
       const owner = server.api
       const directory = location().directory
       const owned = () => !disposed && server.api === owner && location().directory === directory
+
       const requireOwner = () => {
         if (!owned()) throw new ClientError("Transport", { detail: "Session submission owner changed" })
       }
+
       const afterOwner = async <T>(run: () => Promise<T>) => {
         requireOwner()
         const value = await run()
         requireOwner()
+
         return value
       }
 
@@ -85,6 +88,7 @@ export function createActiveComposerAdapter(input: {
               }),
             prompt: (input) => {
               requireOwner()
+
               return data.session.prompt({
                 ...input,
                 gate: Promise.all([input.gate, afterOwner(async () => undefined)]),

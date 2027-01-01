@@ -1155,6 +1155,7 @@ test("withdraws each delivery summary, collapses the empty footer, and restores 
   const candidateID = "msg_delivery_visibility_candidate"
   const title = "Delivery summary visibility"
   const candidate = "The revised document is ready for review."
+
   const { editor } = await openSession(page, {
     name: title,
     sessions: [
@@ -1180,6 +1181,7 @@ test("withdraws each delivery summary, collapses the empty footer, and restores 
   const footer = page.locator(`[data-message-id="${userID}"] [data-slot="session-response-delivery"]`)
   const actions = footer.getByRole("button", { includeHidden: true })
   const settings = page.getByTestId("settings-screen")
+
   const setDisplay = async (checked: boolean, ...names: string[]) => {
     await editor.click()
     await page.keyboard.press("Control+,")
@@ -1783,10 +1785,12 @@ async function expectHeaderClearOfToggle(page: Page, toggle: Locator, progress: 
   const clip = (await toggle.boundingBox())!
   // Header contents must make no difference to the pixels behind the fixed toggle.
   const visible = await page.screenshot({ clip })
+
   const hidden = await page.screenshot({
     clip,
     style: ".session-review-v2-tabs-bar { visibility: hidden !important; }",
   })
+
   await test.info().attach(`review-header-visible-${progress}.png`, { body: visible, contentType: "image/png" })
   await test.info().attach(`review-header-hidden-${progress}.png`, { body: hidden, contentType: "image/png" })
   expect(visible).toEqual(hidden)
@@ -2177,11 +2181,13 @@ test("WK08 S9A WorkReview gates requireReview apply, inserts change prompt, dete
 
 test("Review and Details retain diffs on refresh failure and expose an explicit retry", async ({ page }, testInfo) => {
   const state = { error: "Diff unavailable" }
+
   const workspace = await openSession(page, {
     name: "ReviewReadFailure",
     vcsDiff: [fileDiff("src/retained.ts")],
     vcsDiffError: () => state.error || undefined,
   })
+
   await openSidePanel(page, "Review")
   const review = page.locator("#review-panel")
   await expect(review.getByRole("alert")).toContainText("Diff unavailable")
@@ -2211,6 +2217,7 @@ test("Review and Details retain diffs on refresh failure and expose an explicit 
         const root = document.documentElement
         const style = getComputedStyle(element)
         const focus = document.activeElement
+
         return {
           viewport: { width: innerWidth, height: innerHeight },
           locale: root.lang,
@@ -2296,6 +2303,7 @@ test("Review and Details retain diffs on refresh failure and expose an explicit 
         const root = document.documentElement
         const style = getComputedStyle(element)
         const focus = document.activeElement
+
         return {
           viewport: { width: innerWidth, height: innerHeight },
           locale: root.lang,

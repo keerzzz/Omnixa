@@ -380,7 +380,9 @@ export function Titlebar() {
                     directory: activeSession.location.directory,
                     mode: ModeRoute.sourceMode(route, undefined, activeSession),
                   }
+
                   const ctx = global.serverCtx(sessionTab.server)
+
                   const composer = ctx
                     ? createTabComposerState(tabs, sessionTab, ctx.sdk.scope, {
                         dir: base64Encode(draft.directory),

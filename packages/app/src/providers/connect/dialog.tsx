@@ -419,9 +419,11 @@ function ProviderConnection(props: {
     directory,
     onComplete: async () => {
       await global.models.ready.promise
+
       if (lifetime.disposed || lifetime.api !== sdk.api) return
       const method = controller.currentMethod()
       props.onConnected?.(method?.type === "oauth" ? method.id : undefined)
+
       // The picker only lists the newest model per family by default, which hides most of
       // what a new connection just unlocked. Retain the user's explicit hidden preferences.
       const hidden = new Set(
@@ -429,6 +431,7 @@ function ProviderConnection(props: {
           .filter((model) => model.visibility === "hide")
           .map((model) => model.providerID + ":" + model.modelID),
       )
+
       global.models.show(
         connectionModels()
           .filter((model) => !hidden.has(model.providerID + ":" + model.id))
@@ -455,6 +458,7 @@ function ProviderConnection(props: {
       })
     },
   })
+
   const submitting = () => controller.auth.state() === "pending" || controller.auth.state() === "refreshing"
 
   // Captured before the new credential lands, so the connection itself never counts as existing.
@@ -476,6 +480,7 @@ function ProviderConnection(props: {
     const ids = new Set(connectionProviders().map((provider) => provider.id))
 
     const connection = controller.auth.connection()
+
     const models = connection
       ? [...ids].flatMap((providerID) => data.location.model.catalog.get(providerID, connection, location()) ?? [])
       : (data.location.model.list(location()) ?? [])
@@ -876,6 +881,7 @@ function ProviderConnection(props: {
       value: "",
       label: controller.auth.keyLabel() ?? "",
     })
+
     createEffect(() => setFormStore("label", controller.auth.keyLabel() ?? ""))
 
     onMount(() => {

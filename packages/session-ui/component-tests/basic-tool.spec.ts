@@ -78,13 +78,16 @@ story(
     for (const theme of ["oc-2", "nord", "catppuccin", "icon-fallback"]) {
       await root.getByRole("combobox", { name: "Theme", exact: true }).selectOption(theme)
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme)
+
       for (const scheme of ["Light", "Dark"]) {
         await root.getByRole("button", { name: scheme, exact: true }).click()
         await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme.toLowerCase())
+
         const colors = await progress.first().evaluate((element) => ({
           icon: getComputedStyle(element).color,
           expected: getComputedStyle(document.documentElement).getPropertyValue("--v2-icon-icon-base"),
         }))
+
         expect(colors.icon).not.toBe("rgba(0, 0, 0, 0)")
         expect(colors.expected).not.toBe("")
       }
@@ -98,6 +101,7 @@ story(
     await expect(task.getByText("Task details: inspect the actual result before accepting completion.")).toBeVisible()
 
     const titleX = (await task.locator('[data-slot="basic-tool-tool-title"]').boundingBox())?.x
+
     for (const status of ["waiting", "completed", "failed", "cancelled"]) {
       await root.getByRole("button", { name: status, exact: true }).click()
       await expect(progress).toHaveCount(0)
@@ -105,6 +109,7 @@ story(
       await expect(root.getByRole("status")).toHaveText("Session " + status)
       expect((await task.locator('[data-slot="basic-tool-tool-title"]').boundingBox())?.x).toBe(titleX)
     }
+
     await page.setViewportSize({ width: 390, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   },

@@ -35,6 +35,7 @@ for (const tool of ["edit", "write"]) {
     const root = await mount("current-session-file-changes--file-tool-fallbacks", {
       args: { tool, malformedDiagnostic: tool === "edit" },
     })
+
     const file = root.getByRole("button", { name: /example\.ts/ })
     await expect(file).toHaveAttribute("aria-expanded", "false")
     await file.click()

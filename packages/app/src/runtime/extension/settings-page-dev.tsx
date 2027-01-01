@@ -27,8 +27,11 @@ export function GuiExtensionsSettings() {
 
   const externalStatus = (item: Installed) => {
     if (!item.enabled) return language.t("settings.guiExtensions.status.disabled")
+
     if (bridge?.packaged) return language.t("settings.guiExtensions.status.blocked")
+
     if (item.error) return language.t("settings.guiExtensions.status.failed")
+
     return language.t("settings.guiExtensions.status.active")
   }
 

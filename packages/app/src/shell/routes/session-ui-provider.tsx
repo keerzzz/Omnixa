@@ -162,6 +162,7 @@ export function SessionUIProvider(
   const toolRequests = createMemo(() => {
     const permissions = data.session.permission.list(params.id) ?? []
     const forms = data.session.form.list(params.id) ?? []
+
     const sources = [
       ...permissions.flatMap((request) => (request.source?.type === "operation" ? [] : [request.source])),
       ...forms.map((form) => Option.getOrUndefined(decodeFormTool(form.metadata))?.tool),

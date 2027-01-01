@@ -49,6 +49,7 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
 function ResolvedDraftContent(props: { draft: DraftTab }) {
   const server = useServer()
   const tabs = useTabs()
+
   const liveDraft = createMemo(
     () =>
       tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === props.draft.draftID) ??

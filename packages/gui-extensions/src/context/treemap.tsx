@@ -48,19 +48,25 @@ export function ContextTreemap(props: {
   const [size, setSize] = createStore({ width: 0, height: 0 })
   const expanded = createMemo(() => props.rows.find((row) => row.key === props.expanded))
   const category = (key: InputCategoryKey) => ctx.t("composition.category." + key)
+
   const nodes = createMemo<Tile[]>(() => {
     const row = expanded()
+
     if (!row) return props.rows.map((row) => ({ row, label: category(row.key), tokens: row.tokens }))
 
     const items = row.items.map((item, index) => ({ row, index, label: item.label, tokens: item.estimatedTokens }))
+
     // Core truncates the item list but keeps the estimate for the whole category.
     if (row.truncated && row.estimatedTokens !== undefined) {
       const omitted = row.estimatedTokens - items.reduce((sum, item) => sum + item.tokens, 0)
+
       if (omitted > 0)
         items.push({ row, index: items.length, label: ctx.t("composition.omittedItems"), tokens: omitted })
     }
+
     return items
   })
+
   const tiles = createMemo(() => layoutTreemap(nodes(), size))
   let back: HTMLButtonElement | undefined
 
@@ -108,21 +114,28 @@ export function ContextTreemap(props: {
               // Keep the focused button mounted while the panel resizes.
               const tile = () => tiles()[index()]
               const row = node.row
+
               const share = () =>
                 props.format.share(node.tokens, node.index === undefined ? props.total : row.estimatedTokens)
+
               const description = () => {
                 const tokens = props.format.number(node.tokens)
                 const percent = share()
+
                 if (node.index === undefined)
                   return ctx.t("composition.tileAria", { category: node.label, tokens, percent: percent ?? "—" })
+
                 return percent === undefined
                   ? ctx.t("composition.itemEstimate", { label: node.label, tokens })
                   : ctx.t("composition.itemAria", { label: node.label, tokens, percent })
               }
+
               const pick = () => props.onHighlight({ key: row.key, item: node.index })
+
               const active = () =>
                 props.highlighted?.key === row.key &&
                 (props.highlighted.item === undefined || props.highlighted.item === node.index)
+
               const content = () => (
                 <>
                   <span class="context-tile-label">
@@ -140,6 +153,7 @@ export function ContextTreemap(props: {
                   </span>
                 </>
               )
+
               return (
                 <div
                   data-slot="context-tile"

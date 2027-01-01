@@ -29,6 +29,7 @@ import { ModeRoute } from "./routes/mode"
 import "./mode-navigation.css"
 
 const REPO_URL = "https://github.com/keerzzz/Omnixa"
+
 const HELP_URL = "https://github.com/keerzzz/Omnixa/issues/new"
 
 const builtinIcons = {
@@ -73,6 +74,7 @@ function AddModeDialog(props: {
 }) {
   const language = useLanguage()
   const dialog = useDialog()
+
   const [state, setState] = createStore<{ label: string; icon: IconName }>({
     label: "",
     icon: nextCycleIcon(props.items().map((item) => resolveRailIcon(item.icon))),
@@ -81,6 +83,7 @@ function AddModeDialog(props: {
   const submit = (event: SubmitEvent) => {
     event.preventDefault()
     const created = props.onAdd({ label: state.label, icon: state.icon })
+
     if (!created) return
     dialog.close()
     props.onNavigate(customModeHref(created.id, { compose: true }))
@@ -119,6 +122,7 @@ function AddModeDialog(props: {
                 <For each={CUSTOM_MODE_ICON_POOL}>
                   {(icon) => {
                     const selected = () => state.icon === icon
+
                     return (
                       <button
                         type="button"
@@ -305,9 +309,12 @@ export function ModeNavigation() {
 
   const activeCustomID = createMemo(() => {
     const route = layout.route()
+
     if (route.type !== "mode" || route.mode !== "custom") return undefined
     const id = activeRailModeID(location.search)
+
     if (!id) return undefined
+
     return rail.items().some((item) => item.id === id) ? id : undefined
   })
 

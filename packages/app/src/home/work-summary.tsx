@@ -133,8 +133,11 @@ export function HomeWorkSummary(props: { home: HomeController; sessions: HomeSes
 
   const rowTone = (groupID: string, record: ReturnType<HomeSessionsController["data"]["records"]>[number]) => {
     if (groupID === "waiting" || groupID === "reviewPending") return "warning"
+
     if (groupID === "running") return "info"
+
     if (record.session.outcome === "failed") return "danger"
+
     return "success"
   }
 

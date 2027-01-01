@@ -1,6 +1,7 @@
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 const source = (path: string) => sourceURL(new URL(path, import.meta.url))
+
 story.beforeEach(async ({ page }) => {
   await page.goto(source("./assistant-host.html"), { waitUntil: "commit" })
   await page.locator('html[data-host-ready="true"]').waitFor({ state: "attached" })
@@ -15,7 +16,9 @@ story(
           import(urls.fixture),
           import(urls.builtins),
         ])
+
         const definition = builtins.find((d: { id: string }) => d.id === "assistant-citations")
+
         if (!definition) return { registered: false }
         const [local, setLocal] = createSignal(true)
         const [current, setCurrent] = createSignal("ses_one")
@@ -25,6 +28,7 @@ story(
         const [active, setActive] = createSignal(true)
         const pending = Promise.withResolvers<{ status: string; title: string; line: number; text: string }>()
         const calls: string[] = []
+
         const messages = () => [
           { id: "msg_input", type: "user" },
           {
@@ -47,14 +51,17 @@ story(
           },
           { id: "msg_answer", type: "assistant", content: [{ type: "text", text: text() }] },
         ]
+
         const client = {
           session: {
             answerSource: async (input: { kind?: string }) => {
               calls.push(input.kind ?? "list")
+
               return input.kind ? pending.promise : { status: "listed", kinds: ["kb", "notebook"] }
             },
           },
         }
+
         const server = {
           id: "local",
           client,
@@ -63,6 +70,7 @@ story(
           compatible: true,
           data: { session: { get: () => ({ mode: "assistant" }), message: { list: messages } } },
         }
+
         const host = mountExtensions({
           definitions: [definition],
           responseActions: () => ({
@@ -88,12 +96,15 @@ story(
             latest: true,
           }),
         })
+
         host.release()
         await until(() => host.ready())
+
         const button = (label: string) =>
           Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
             (b) => b.textContent?.trim() === label,
           )
+
         await until(() => !!button("View sources"))
         const eager = calls.length
         setLocal(false)
@@ -129,10 +140,12 @@ story(
         await new Promise((resolve) => requestAnimationFrame(resolve))
         const stale = document.body.textContent?.includes("OLD PASSAGE") ?? false
         host.unmount()
+
         return { registered: true, eager, calls, stale, substring, unmarked, historical }
       },
       { fixture: source("./extension-host.fixture.tsx"), builtins: source("../../gui-extensions/src/renderer.ts") },
     )
+
     expect(result).toEqual({
       registered: true,
       eager: 0,
@@ -154,13 +167,16 @@ story(
           import(urls.fixture),
           import(urls.builtins),
         ])
+
         const a = "East only",
           b = "Opens at ten"
+
         const text = `Incidental ${a} detail. “${b}” first. “${a}” next.`
         const [collision, setCollision] = createSignal(false)
         const late = Promise.withResolvers<{ status: string; title: string; line: number; text: string }>()
         const calls: string[] = []
         const signals: AbortSignal[] = []
+
         const tool = (id: string, key: string, line: string) => ({
           type: "tool",
           id,
@@ -172,6 +188,7 @@ story(
             content: [{ type: "text", text: line }],
           },
         })
+
         const messages = () => [
           { type: "user", id: "input" },
           {
@@ -187,6 +204,7 @@ story(
           },
           { type: "assistant", id: "answer", content: [{ type: "text", text }] },
         ]
+
         const server = {
           connected: true,
           compatible: true,
@@ -196,17 +214,22 @@ story(
             session: {
               answerSource: (i: { callID: string; kind?: string }, options: { signal: AbortSignal }) => {
                 calls.push(`${i.callID}:${i.kind ?? "list"}`)
+
                 if (!i.kind)
                   return Promise.resolve({ status: "listed", kinds: i.callID === "b" ? ["kb", "notebook"] : ["kb"] })
+
                 if (i.kind === "notebook") {
                   signals.push(options.signal)
+
                   return late.promise
                 }
+
                 return Promise.resolve({ status: "available", title: "Entrance", text: "East only", line: 3 })
               },
             },
           },
         }
+
         const host = mountExtensions({
           definitions: builtins.filter((d: { id: string }) => d.id === "assistant-citations"),
           responseActions: () => ({
@@ -223,21 +246,27 @@ story(
             contentID: "text:0",
           }),
         })
+
         host.release()
         await until(() => host.ready())
         const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
         const find = (label: string) => buttons().find((el) => el.textContent?.trim() === label)
         await until(() => !!find("View sources"))
         const count = buttons().filter((el) => el.textContent?.trim() === "View sources").length
+
         if (count !== 1) {
           host.unmount()
+
           return { count }
         }
+
         find("View sources")?.click()
         await until(() => !!find(b))
+
         const order = buttons()
           .map((el) => el.textContent?.trim())
           .filter((s) => s === a || s === b)
+
         const eager = calls.length
         find(b)?.click()
         await until(() => !!find("Notebook passage"))
@@ -257,10 +286,12 @@ story(
         await until(() => !!find("Knowledge passage"))
         const ambiguous = !find("Notebook passage") && !find(b)
         host.unmount()
+
         return { count, order, eager, calls, aborted: signals[0].aborted, correct, ambiguous }
       },
       { fixture: source("./extension-host.fixture.tsx"), builtins: source("../../gui-extensions/src/renderer.ts") },
     )
+
     expect(result).toEqual({
       count: 1,
       order: ["Opens at ten", "East only"],

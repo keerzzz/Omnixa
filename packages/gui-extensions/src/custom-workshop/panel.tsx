@@ -25,10 +25,13 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
   const ctx = useExtension<typeof definition>()
   const ui = () => ctx.stores.ui(props.session)
   const review = () => ctx.uses.review()
+
   const activeReview = () => {
     const state = review()
+
     return state.status === "active" ? state.value : undefined
   }
+
   const [selectedAssetKey, setSelectedAssetKey] = createVisitState<string | undefined>(undefined)
   const [focusedDependency, setFocusedDependency] = createVisitState<FocusedDependency | undefined>(undefined)
   const [dependencyLoading, setDependencyLoading] = createSignal(false)
@@ -48,11 +51,13 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
   const summary = createMemo(() => {
     const messages = props.session.server.data.session.message.list(props.session.id)
     const pendingIDs = new Set(props.session.server.data.session.input.list(props.session.id))
+
     return CustomWorkshop.summarizeWorkshop(messages, pendingIDs)
   })
 
   const viewMode = () => {
     const store = ui()
+
     return store.ready() && store.value ? store.value.viewMode : "blueprint"
   }
 
@@ -62,7 +67,9 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
     () => {
       const assets = summary().assets
       const key = selectedAssetKey()
+
       if (key !== undefined) return assets.find((item) => item.key === key)
+
       return assets.at(-1)
     },
     undefined,
@@ -78,9 +85,12 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
 
   const missingRequestedTarget = createMemo(() => {
     const key = selectedAssetKey()
+
     if (key === undefined || activeAsset()) return undefined
     const target = focusedDependency()
+
     if (target && target.key === key) return target
+
     return { key, label: key }
   })
 
@@ -109,13 +119,18 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
     setDependencyError("")
 
     const hasTarget = () => summary().assets.some((item) => item.key === target.key)
+
     if (hasTarget()) {
       setDependencyLoading(false)
+
       return
     }
+
     const messages = props.session.server.data.session.message
+
     if (!messages.more(props.session.id)) {
       setDependencyLoading(false)
+
       return
     }
 
@@ -124,19 +139,26 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
     const sameAttempt = () => stillCurrentRequest() && props.session.server.attempt === requestAttempt
 
     setDependencyLoading(true)
+
     try {
       let stalled = 0
+
       while (sameAttempt() && !hasTarget() && messages.more(props.session.id)) {
         const beforeCount = messages.list(props.session.id).length
         await messages.loadMore(props.session.id, { signal: controller.signal })
+
         if (!sameAttempt()) return
+
         if (hasTarget()) break
         const afterCount = messages.list(props.session.id).length
+
         if (afterCount <= beforeCount && messages.more(props.session.id)) {
           stalled += 1
+
           if (stalled >= 2) break
           continue
         }
+
         stalled = 0
       }
     } catch (error) {
@@ -158,6 +180,7 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
     const target: FocusedDependency = { key, label }
     setFocusedDependency(target)
     setSelectedAssetKey(key)
+
     if (!summary().assets.some((item) => item.key === key)) {
       void loadMissingCandidate(target)
     }
@@ -308,6 +331,7 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
               <Show when={activeAsset()} keyed>
                 {(asset) => {
                   const AssetReview = contract().AssetReview
+
                   return (
                     <div data-slot="workshop-inline-review" data-component="workshop-inline-asset-review">
                       <AssetReview
@@ -350,6 +374,7 @@ function WorkshopBody(props: Pick<PanelProps, "session" | "screen">) {
           <Show when={activeReview()}>
             {(contract) => {
               const ProfileReview = contract().ProfileReview
+
               return (
                 <div data-slot="workshop-inline-review" data-component="workshop-inline-profile-review">
                   <ProfileReview

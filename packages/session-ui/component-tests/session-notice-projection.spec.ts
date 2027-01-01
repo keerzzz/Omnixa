@@ -24,9 +24,11 @@ story(
   async ({ mount }) => {
     const timeline = await mount("current-session-timeline-rows--conversation", { args: { scenario: "coordination" } })
     const task = timeline.locator('[data-slot="session-timeline-coordination"]').filter({ hasText: "Task request" })
+
     const share = timeline
       .locator('[data-slot="session-timeline-coordination"]')
       .filter({ hasText: "Shared session content" })
+
     await expect(timeline.getByLabel("Opened Task operation", { exact: true })).toHaveText("None")
     await expect(timeline.getByLabel("Opened Session", { exact: true })).toHaveText("None")
     await expect(task).toContainText("Sent by meta")

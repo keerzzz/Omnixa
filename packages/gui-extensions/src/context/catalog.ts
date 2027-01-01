@@ -61,6 +61,7 @@ export function catalogModel(
 ) {
   const ref = location(session)
   const providers = session.server.data.location.provider.list(ref)
+
   const models = attempt?.connection
     ? session.server.data.location.model.catalog.get(model.providerID, attempt.connection, ref)
     : session.server.data.location.model.list(ref)

@@ -23,6 +23,7 @@ describe("settings routing helpers", () => {
       method: "key" as const,
       active: false,
     }
+
     const value = { id: "provider", name: "Provider", methods: [], connections: [account] }
     expect(activeConnectionRef(value)).toBeUndefined()
     expect(activeConnectionRef({ ...value, connections: [{ type: "env", name: "PROVIDER_KEY" }, account] })).toEqual({
@@ -213,6 +214,7 @@ describe("settings routing helpers", () => {
   test("marks Default only on the effective winning layer and formats read-only default selections", () => {
     const globalSource = { scope: "global" as const, path: "/home/test/.config/omnixa/omnixa.jsonc" }
     const projectSource = { scope: "project" as const, path: "/projects/demo/omnixa.jsonc" }
+
     const globalDef = {
       groupID: "fast",
       source: globalSource,
@@ -225,6 +227,7 @@ describe("settings routing helpers", () => {
         affinity: "turn" as const,
       },
     }
+
     const projectDef = {
       groupID: "fast",
       source: projectSource,
@@ -237,6 +240,7 @@ describe("settings routing helpers", () => {
         affinity: "turn" as const,
       },
     }
+
     const read = {
       targets: [],
       defaultSelection: { type: "group" as const, groupID: "fast" },
@@ -249,6 +253,7 @@ describe("settings routing helpers", () => {
 
     // Two pathless virtual sources with identical scope/path select only the last (winning) layer.
     const virtualSource = { scope: "virtual" as const }
+
     const retiredVirtual = {
       groupID: "route",
       source: virtualSource,
@@ -261,6 +266,7 @@ describe("settings routing helpers", () => {
         affinity: "turn" as const,
       },
     }
+
     const winningVirtual = {
       groupID: "route",
       source: { ...virtualSource },
@@ -273,12 +279,14 @@ describe("settings routing helpers", () => {
         affinity: "turn" as const,
       },
     }
+
     const virtualRead = {
       targets: [],
       defaultSelection: { type: "group" as const, groupID: "route" },
       definitions: [retiredVirtual, winningVirtual],
       effective: [{ groupID: "route", source: winningVirtual.source, definition: winningVirtual.definition }],
     }
+
     expect(effectiveDefaultGroup(virtualRead)).toBe(winningVirtual)
     expect(effectiveDefaultGroup(virtualRead) === retiredVirtual).toBe(false)
 
@@ -289,6 +297,7 @@ describe("settings routing helpers", () => {
       inherited: [globalSource],
       definition: { name: "", enabled: true, members: [], strategy: "order" as const, affinity: "turn" as const },
     }
+
     expect(
       describeDefaultSelection({
         selection: { type: "group", groupID: "route" },

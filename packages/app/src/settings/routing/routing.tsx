@@ -18,7 +18,9 @@ export const SettingsRouting: Component<{ active?: boolean }> = (props) => {
 
   const defaultSummary = createMemo(() => {
     const read = definition.list()
+
     if (!read?.defaultSelection) return undefined
+
     return describeDefaultSelection({
       selection: read.defaultSelection,
       effective: read.effective,
@@ -49,7 +51,9 @@ export const SettingsRouting: Component<{ active?: boolean }> = (props) => {
           {(summary) => {
             const label = () => {
               const current = summary()
+
               if (current.kind === "group") return language.t("model.group.selection", { name: current.name })
+
               return `${current.name} (${current.providerID})${current.variant ? ` · ${current.variant}` : ""}`
             }
 

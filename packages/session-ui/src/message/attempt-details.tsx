@@ -17,13 +17,16 @@ import { useData } from "../context"
 export function AssistantAttemptsPopover(props: { messages: readonly SessionMessageAssistant[] }) {
   const i18n = useI18n()
   const [state, setState] = createStore({ open: false })
+
   const messages = createMemo(() =>
     props.messages.filter((message) => Boolean(message.attempts?.length || message.executionMeta)),
   )
 
   const title = () => {
     const attemptCount = messages().reduce((count, message) => count + (message.attempts?.length ?? 0), 0)
+
     if (attemptCount > 0) return i18n.plural("ui.modelAttempts.title", attemptCount)
+
     return i18n.t("ui.executionDetails.title")
   }
 
@@ -57,11 +60,14 @@ export function AssistantAttemptsPopover(props: { messages: readonly SessionMess
 function AssistantAttemptsBody(props: { messages: readonly SessionMessageAssistant[] }) {
   const data = useData()
   const i18n = useI18n()
+
   const [bindings, { refetch }] = createResource(
     () => {
       if (!data.executionDetails || !data.sessionID) return undefined
       const external = props.messages.filter((message) => message.executionMeta)
+
       if (!external.length) return undefined
+
       return JSON.stringify([
         data.sessionID,
         ...external.map((message) => [message.executionMeta?.executionID, message.time.completed]),
@@ -322,7 +328,9 @@ function AssistantAttemptDetails(props: { message: SessionMessageAssistant; rece
 
             const connectionText = () => {
               if (!attempt.connection || !attempt.connectionAlias) return i18n.t("ui.modelAttempts.notObserved")
+
               if (attempt.connection.type === "credential") return attempt.connectionAlias
+
               return i18n.t("ui.modelAttempts.environment", { name: attempt.connectionAlias })
             }
 

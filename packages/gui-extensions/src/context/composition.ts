@@ -13,6 +13,7 @@ const categoryGroups = {
 } as const satisfies Record<InputCategoryKey, "session" | "setup">
 
 export type ContextGroup = (typeof categoryGroups)[InputCategoryKey]
+
 export type TimeMode = "added" | "total" | "cache"
 
 export function categoryGroup(key: InputCategoryKey): ContextGroup {
@@ -33,10 +34,12 @@ export function attemptSeries<T extends { readonly inputTokens?: number; readonl
 
   return attempts.flatMap((attempt, index) => {
     const source = mode === "cache" ? attempt.reuseRate : attempt.inputTokens
+
     if (source === undefined) return []
 
     const baseline = mode === "added" && previousInput === undefined
     const value = mode === "added" ? Math.max(0, source - (previousInput ?? 0)) : source
+
     if (mode === "added") previousInput = source
 
     return [{ sample: index + 1, attempt, value, baseline }]
@@ -60,6 +63,7 @@ export function layoutTreemap<T extends { readonly tokens: number | undefined }>
   const positive = entries
     .flatMap((item) => (item.tokens !== undefined && item.tokens > 0 ? [{ item, tokens: item.tokens }] : []))
     .toSorted((left, right) => right.tokens - left.tokens)
+
   const total = positive.reduce((sum, entry) => sum + entry.tokens, 0)
   const nodes = positive.map((entry) => ({ item: entry.item, area: (entry.tokens / total) * size.width * size.height }))
   const result: ContextTile<T>[] = []
@@ -80,10 +84,12 @@ export function layoutTreemap<T extends { readonly tokens: number | undefined }>
     while (end < nodes.length) {
       const nextArea = rowArea + nodes[end].area
       const nextAreaSquared = nextArea * nextArea
+
       const worst = Math.max(
         (shortSideSquared * nodes[start].area) / nextAreaSquared,
         nextAreaSquared / (shortSideSquared * nodes[end].area),
       )
+
       if (end > start && worst > best) break
       rowArea = nextArea
       best = worst
@@ -93,6 +99,7 @@ export function layoutTreemap<T extends { readonly tokens: number | undefined }>
     const column = width >= height
     const thickness = end === nodes.length ? Math.max(width, height) : rowArea / shortSide
     let offset = 0
+
     for (const entry of nodes.slice(start, end)) {
       const span = (entry.area / rowArea) * shortSide
       result.push({
@@ -104,14 +111,17 @@ export function layoutTreemap<T extends { readonly tokens: number | undefined }>
       })
       offset += span
     }
+
     if (column) {
       x += thickness
       width -= thickness
     }
+
     if (!column) {
       y += thickness
       height -= thickness
     }
+
     start = end
   }
 

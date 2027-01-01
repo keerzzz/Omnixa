@@ -4,6 +4,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import { showToast } from "@/shell/notifications/toast"
+
 export function SettingsAbout(_props: { active: boolean }) {
   const language = useLanguage()
   const platform = usePlatform()

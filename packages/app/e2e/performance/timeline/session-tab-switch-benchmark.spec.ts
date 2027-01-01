@@ -19,6 +19,7 @@ const scenarios = [
 ] as const
 
 const viewport = { width: 1440, height: 900 }
+
 const resizedViewport = { width: 1096, height: 900 }
 
 const reviewDiffs = createReviewDiffs()
@@ -47,6 +48,7 @@ scenarios.forEach((scenario) => {
         .poll(() => chat.evaluate((panel) => panel.getBoundingClientRect().width))
         .toBeLessThan(initialTimelineWidth)
     }
+
     await expectReviewPane(page, reviewOpen)
     await expectReadyTimeline(page, fixture.sourceID)
     const switchedTimelineWidth = await chat.evaluate((panel) => panel.getBoundingClientRect().width)
@@ -171,10 +173,13 @@ async function expectReviewPane(page: Page, open: boolean) {
     String(open),
   )
   const review = page.locator("#session-side-panel-review-tabpanel")
+
   if (!open) {
     await expect(review).toBeHidden()
+
     return
   }
+
   await expect(page.locator("#session-side-panel-review-tab")).toHaveAttribute("aria-selected", "true")
   await expect(review).toBeVisible()
   await expect(review).toContainText("generated-000.ts")

@@ -165,10 +165,12 @@ for (const kind of ["draft", "session"] as const) {
           await until(() => host.status("fixture") === "disabled" && host.status("recorder") === "disabled")
 
           const withdrawn = present()
+
           const withdrawnStatusFallback =
             at === "session.composer.model"
               ? (() => {
                   const status = host.container.querySelector('[data-slot="composer-source-status"]')
+
                   return status !== null && status.tagName !== "BUTTON" && status.querySelector("button") === null
                 })()
               : true
@@ -202,10 +204,12 @@ for (const kind of ["draft", "session"] as const) {
           await until(() => forwarded.length > forwardedBeforeRestore)
 
           const restored = present()
+
           const restoredStatusFallbackGone =
             at === "session.composer.model"
               ? host.container.querySelector('[data-slot="composer-source-status"]') === null
               : true
+
           const restoredForwarded = forwarded[forwardedBeforeRestore]
 
           const afterRestore = readDraft()
@@ -250,6 +254,7 @@ for (const kind of ["draft", "session"] as const) {
         attachments: ["notes.md", "diagram.png"],
         model: "omnixa:fixture-model",
       })
+
       // Removing one attachment reached the real editor while the entry was withdrawn: only that card disappeared,
       // and the draft and the model stayed as they were.
       const remainingDraft = {

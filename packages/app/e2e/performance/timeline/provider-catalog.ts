@@ -6,6 +6,7 @@ export const count = Number(process.env.PROVIDER_MEMORY_MODELS ?? 1200)
 export async function installCatalog(page: Parameters<typeof mockOmnixaServer>[0]) {
   const provider = fixture.provider.all[0]
   const selected = { ...provider.models["claude-opus-4-6"] }
+
   const models = {
     [selected.id]: selected,
     ...Object.fromEntries(
@@ -25,6 +26,7 @@ export async function installCatalog(page: Parameters<typeof mockOmnixaServer>[0
       }),
     ),
   }
+
   const mock = await mockOmnixaServer(page, {
     directory: fixture.directory,
     project: fixture.project,
@@ -39,6 +41,7 @@ export async function installCatalog(page: Parameters<typeof mockOmnixaServer>[0
       all: [{ ...provider, models }],
     },
   })
+
   await installTimelineSettings(page)
   await installStressSessionTabs(page)
   await page.addInitScript(
@@ -54,5 +57,6 @@ export async function installCatalog(page: Parameters<typeof mockOmnixaServer>[0
     },
     { providerID: provider.id, modelIDs: Object.keys(models) },
   )
+
   return { provider, selected, mock }
 }

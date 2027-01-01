@@ -36,6 +36,7 @@ const installs = [
 installs.map((input) =>
   test.skipIf(process.platform !== "linux")(`WSL CLI ${input.name}`, async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "omnixa-wsl-install-"))
+
     try {
       const home = path.join(directory, "home")
       const commands = path.join(directory, "commands")
@@ -60,6 +61,7 @@ installs.map((input) =>
         '#!/bin/sh\nprintf "attempted\\n" > "$WSL_KEEPER_DOWNLOAD_LOG"\nexit 97\n',
       )
       await chmod(path.join(commands, "curl"), 0o755)
+
       const child = Bun.spawn(["bash", "-c", wslCliInstallCommand({ version: "2.3.4", binary })], {
         env: {
           HOME: home,
@@ -69,15 +71,19 @@ installs.map((input) =>
         stdout: "ignore",
         stderr: "pipe",
       })
+
       const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
       expect(await Bun.file(downloads).exists()).toBe(false)
       expect(await Bun.file(destination).text()).toBe(input.install ? source : previous)
       expect((await stat(destination)).mode & 0o777).toBe(0o755)
       expect((await readdir(path.dirname(destination))).filter((name) => name.startsWith(".install-"))).toEqual([])
+
       if (input.install) {
         expect(code, stderr).toBe(0)
+
         return
       }
+
       expect(code, stderr).not.toBe(0)
     } finally {
       await rm(directory, { recursive: true, force: true })

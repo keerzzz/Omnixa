@@ -15,6 +15,7 @@ export function SessionWorkingIndicator(props: { sessionID?: string }) {
 
   const coreColor = createMemo(() => {
     const child = props.sessionID ? server.ctx.data.session.get(props.sessionID) : undefined
+
     const agent = child?.agent
       ? server.ctx.data.location.agent
           .list(child.location)
