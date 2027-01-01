@@ -257,13 +257,21 @@ function formRequestOptions(sessionID: string, ref?: LocationRef) {
 function createSync() {
   // `started` is false while a reload waits for the load it replaces. Invalidations that land in
   // that window are already covered, since the reload has not read anything yet.
-  type Pending = { promise: Promise<void>; invalidated: boolean; started: boolean }
+  type Pending = {
+    promise: Promise<void>
+    invalidated: boolean
+    started: boolean
+    titleRefreshOwner?: OmnixaClient
+  }
   const state = new Map<string, true | Pending>()
   const start = (key: string, load: (current: () => boolean) => Promise<void>, wait?: Promise<void>) => {
     const entry: Pending = { promise: Promise.resolve(), invalidated: false, started: !wait }
+    // Keep the binding visible to joiners only while this replacement waits.
+    if (wait) entry.titleRefreshOwner = pending(key)?.titleRefreshOwner
     state.set(key, entry)
     const run = () => {
       entry.started = true
+      if (wait) entry.titleRefreshOwner = undefined
       return load(() => state.get(key) === entry && !entry.invalidated)
     }
     entry.promise = (wait ? wait.catch(() => undefined).then(run) : run())
@@ -274,6 +282,10 @@ function createSync() {
         if (state.get(key) === entry) state.delete(key)
       })
     return entry.promise
+  }
+  function pending(key: string) {
+    const active = state.get(key)
+    return active === true ? undefined : active
   }
   return {
     run(key: string, load: (current: () => boolean) => Promise<void>) {
@@ -298,17 +310,13 @@ function createSync() {
       return matched
     },
     reading(key: string) {
-      const active = state.get(key)
+      const active = pending(key)
 
-      return active !== undefined && active !== true && active.started && !active.invalidated
+      return active !== undefined && active.started && !active.invalidated
     },
-    pending(key: string) {
-      const active = state.get(key)
-      return active !== undefined && active !== true
-    },
+    pending,
     wait(key: string) {
-      const active = state.get(key)
-      return active !== undefined && active !== true ? active.promise : undefined
+      return pending(key)?.promise
     },
     forget(key: string) {
       state.delete(key)
@@ -413,6 +421,13 @@ export function createData(config: CreateDataInput) {
     })
   }
 
+  type PendingRename = {
+    client: OmnixaClient
+    seq: number
+    created: number
+    applied?: { title: string; epoch: number }
+  }
+  const pendingRenames = new Map<string, PendingRename>()
   const taskKey = (sessionID: string) => `session.task:${sessionID}`
   const delegationOwners = new Map<string, { client: OmnixaClient; location: string }>()
   const identityOwners = new Map<
@@ -424,12 +439,16 @@ export function createData(config: CreateDataInput) {
   let executionSourcePreferencesEpoch = 0
   const childrenMutationByParent = new Map<string, number>()
   let unknownParentMutationVersion = 0
-  const childrenScanEpoch = new Map<string, number>()
+  // A family read can publish a parent and several children. A title acknowledgement
+  // supersedes only its own row in reads that have already started, even on a timestamp tie.
+  let sessionReadEpoch = 0
+  const titleReadCutoff = new Map<string, number>()
   const committedChildrenEpoch = new Map<string, number>()
-  const nextChildrenEpoch = (parentID: string) => {
-    const next = (childrenScanEpoch.get(parentID) ?? 0) + 1
-    childrenScanEpoch.set(parentID, next)
-    return next
+  const currentSessionRead = (id: string, epoch: number) => epoch > (titleReadCutoff.get(id) ?? 0)
+  // Only a replacement requested by the PATCH belongs to its API. An ordinary queued load chooses its own.
+  const bindTitleRefresh = (id: string) => {
+    const read = sync.pending(`session:${id}`)
+    if (read?.started) read.titleRefreshOwner = api()
   }
   const revokeChildrenComplete = (parentID: string) => {
     childrenMutationByParent.set(parentID, (childrenMutationByParent.get(parentID) ?? 0) + 1)
@@ -1108,11 +1127,9 @@ export function createData(config: CreateDataInput) {
   // POST's canonical ID.
   const outbox = new Set<string>()
 
-  // Session IDs of optimistic create admissions still awaiting acknowledgement
-  // (the session.created echo or the create response itself). A failed create
-  // only rolls back a session the server never acknowledged. Unlike
-  // `creating`, this clears on the echo rather than request settlement.
-  const sessionOutbox = new Set<string>()
+  // Only an unacknowledged create uses the local clock. The first server snapshot or echo
+  // confirms it independently of the POST that still gates sends in `creating`.
+  const sessionOutbox = new Map<string, OmnixaClient>()
 
   // In-flight optimistic creates by session ID. prompt() gates its POST on
   // this so a prompt sent to a still-creating session waits for the session
@@ -1300,6 +1317,71 @@ export function createData(config: CreateDataInput) {
     return current
   }
 
+  function foreignCreation(id: string) {
+    const owner = sessionOutbox.get(id)
+    return owner !== undefined && owner !== api()
+  }
+
+  // Retire just the old client's placeholder and its empty collection markers. No deletion was observed.
+  function discardForeignCreation(id: string) {
+    if (disposed || !foreignCreation(id)) return
+    sessionOutbox.delete(id)
+    titleReadCutoff.delete(id)
+    for (const key of ["session", "session.family", "session.pending", "session.message"])
+      sync.invalidate(`${key}:${id}`)
+    setStore(
+      "session",
+      produce((draft) => {
+        delete draft.info[id]
+        const family = draft.family[id]
+        if (!family) return
+        draft.family[id] = family.filter((member) => member !== id)
+        if (!draft.family[id].length) delete draft.family[id]
+      }),
+    )
+  }
+
+  function hasNewerSession(id: string, updated: number) {
+    return !sessionOutbox.has(id) && (store.session.info[id]?.time.updated ?? -Infinity) > updated
+  }
+
+  // Capture before dispatch. Creation and selection callers keep the original response, even
+  // when its title is stale or the Session has since been removed.
+  function captureReply(id: string, client: OmnixaClient) {
+    const epoch = ++sessionReadEpoch
+    return (info: SessionInfo) => {
+      const current = store.session.info[id]
+      if (disposed || api() !== client || !current || info.id !== id) return
+      const row = structuredClone(info)
+      if (!currentSessionRead(id, epoch)) row.title = current.title
+      result.session.remember(row)
+    }
+  }
+
+  function captureSelectionReply(id: string, client: OmnixaClient) {
+    const origin = store.session.info[id]?.location.directory
+    const publish = captureReply(id, client)
+    return (info: SessionInfo) => {
+      const current = store.session.info[id]
+      if (!current || info.location.directory !== origin || current.location.directory === origin) return publish(info)
+      // The selection was acknowledged at the old Location. Keep the placement published by session.moved.
+      publish({ ...info, location: { ...current.location }, projectID: current.projectID, subpath: current.subpath })
+    }
+  }
+
+  function adoptSession(info: SessionInfo, current?: SessionInfo) {
+    const lastMessage = foreignCreation(info.id) ? undefined : current?.time.message
+    // The optimistic insert is always fresh. Only a replacement acknowledges it.
+    if (current) sessionOutbox.delete(info.id)
+    // A newer snapshot includes the title. A live source or agent change only advances the row timestamp.
+    const pending = pendingRenames.get(info.id)
+    if (pending && info.time.updated > pending.created) pendingRenames.delete(info.id)
+    return {
+      ...info,
+      time: { ...info.time, message: Math.max(info.time.message ?? 0, lastMessage ?? 0) || undefined },
+    }
+  }
+
   // Register one session into the family index. Idempotent: syncing an
   // existing session never duplicates its ID. When a tentative family keyed by
   // sessionID exists (descendants arrived while sessionID's own info was
@@ -1347,12 +1429,8 @@ export function createData(config: CreateDataInput) {
     sync.forget(`session.facts:${sessionID}`)
     factOwners.delete(sessionID)
     childrenMutationByParent.delete(sessionID)
-    childrenScanEpoch.delete(sessionID)
     committedChildrenEpoch.delete(sessionID)
     messageLoads.delete(sessionID)
-    childrenMutationByParent.delete(sessionID)
-    childrenScanEpoch.delete(sessionID)
-    committedChildrenEpoch.delete(sessionID)
     // Keep unacknowledged submissions until their echo or rollback settles them.
     const pending = store.session.pending[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
     const messages = store.session.message[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
@@ -1384,15 +1462,20 @@ export function createData(config: CreateDataInput) {
   }
 
   function removeSession(sessionID: string) {
+    creating.delete(sessionID)
+    sessionOutbox.delete(sessionID)
+    pendingRenames.delete(sessionID)
     activeUpdates?.set(sessionID, undefined)
     store.session.pending[sessionID]?.forEach((item) => outbox.delete(item.id))
     messageIndex.delete(sessionID)
     messageLoads.delete(sessionID)
     childrenMutationByParent.delete(sessionID)
-    childrenScanEpoch.delete(sessionID)
+    titleReadCutoff.delete(sessionID)
     committedChildrenEpoch.delete(sessionID)
-    sync.invalidate(`session:${sessionID}`)
-    sync.invalidate(`session.family:${sessionID}`)
+    // Forget queued metadata reloads too. They must not start after a deletion.
+    sync.forget(`session:${sessionID}`)
+    sync.forget(`session.family:${sessionID}`)
+    sync.forget(`session.reference:${sessionID}`)
     provisional.delete(`session.pending:${sessionID}`)
     provisional.delete(`session.message:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
@@ -1413,9 +1496,6 @@ export function createData(config: CreateDataInput) {
     metaSync.forget(sessionID)
     sync.forget(`session.facts:${sessionID}`)
     factOwners.delete(sessionID)
-    childrenMutationByParent.delete(sessionID)
-    childrenScanEpoch.delete(sessionID)
-    committedChildrenEpoch.delete(sessionID)
     setStore(
       "session",
       produce((draft) => {
@@ -1527,7 +1607,16 @@ export function createData(config: CreateDataInput) {
         setStore("project", "info", event.data.id, reconcile(event.data))
         return
       case "session.created":
-        sessionOutbox.delete(event.data.sessionID)
+        discardForeignCreation(event.data.sessionID)
+        if (sessionOutbox.delete(event.data.sessionID)) {
+          // The echo and later snapshots use the server clock. Keep an already advanced server row.
+          const time = store.session.info[event.data.sessionID]?.time
+          if (time && time.updated === time.created)
+            setStore("session", "info", event.data.sessionID, "time", {
+              created: event.created,
+              updated: event.created,
+            })
+        }
         if (event.data.parentID) revokeChildrenComplete(event.data.parentID)
         result.session.invalidate(event.data.sessionID)
         refresh(() => result.session.sync(event.data.sessionID))
@@ -1539,6 +1628,7 @@ export function createData(config: CreateDataInput) {
         sync.complete(`session.message:${event.data.sessionID}`)
         return
       case "session.forked":
+        discardForeignCreation(event.data.sessionID)
         sessionOutbox.delete(event.data.sessionID)
         result.session.invalidate(event.data.sessionID)
         if (event.data.child === true) {
@@ -1754,15 +1844,41 @@ export function createData(config: CreateDataInput) {
         }
         return
       case "session.renamed": {
-        // Preserve the live title when it races the session's initial read.
-        refresh(() => {
-          const family = sync.pending(`session.family:${event.data.sessionID}`)
-            ? result.session.sync(event.data.sessionID, { children: true })
-            : Promise.resolve()
-          return Promise.all([result.session.sync(event.data.sessionID), family]).then(() => {
-            if (store.session.info[event.data.sessionID])
-              setStore("session", "info", event.data.sessionID, "title", event.data.title)
-          })
+        refresh(async () => {
+          const client = api()
+          const sessionID = event.data.sessionID
+          const pending = pendingRenames.get(sessionID)
+          if (pending?.client === client && pending.seq >= event.durable.seq) return
+          if (hasNewerSession(sessionID, event.created)) return
+          const rename: PendingRename = { client, seq: event.durable.seq, created: event.created }
+          pendingRenames.set(sessionID, rename)
+          try {
+            const key = `session:${sessionID}`
+            const family = sync.pending(`session.family:${sessionID}`)
+            if (sessionOutbox.has(sessionID) && !sync.pending(key)) sync.invalidate(key)
+            // Only an explicit invalidation warrants a replacement, even if the discarded GET failed.
+            for (;;) {
+              const load = sync.wait(key) ?? result.session.sync(sessionID)
+              const reading = sync.pending(key)
+              const [row, children] = await Promise.allSettled([load, family?.promise])
+              if (disposed || api() !== client || pendingRenames.get(sessionID) !== rename) return
+              // A failed refresh leaves a confirmed row available for the event's own title.
+              if (store.session.info[sessionID] && !sessionOutbox.has(sessionID)) break
+              if (children.status === "rejected" && !family?.invalidated) throw children.reason
+              if (row.status === "rejected" && !reading?.invalidated) throw row.reason
+              if (!reading?.invalidated || (config.connection && config.connection.status() !== "connected")) return
+            }
+            const session = store.session.info[sessionID]
+            const updated = Math.max(session.time.updated, event.created)
+            rename.applied = { title: event.data.title, epoch: ++sessionReadEpoch }
+            titleReadCutoff.set(sessionID, rename.applied.epoch)
+            setStore("session", "info", sessionID, {
+              title: event.data.title,
+              time: { ...session.time, updated },
+            })
+          } finally {
+            if (pendingRenames.get(sessionID) === rename) pendingRenames.delete(sessionID)
+          }
         })
         return
       }
@@ -2841,10 +2957,11 @@ export function createData(config: CreateDataInput) {
     listen: config.event.listen,
     session: {
       list() {
-        return sessions()
+        return sessionOutbox.size ? sessions().filter((info) => !foreignCreation(info.id)) : sessions()
       },
       get(sessionID: string) {
-        return store.session.info[sessionID]
+        const session = store.session.info[sessionID]
+        return foreignCreation(sessionID) ? undefined : session
       },
       /** Whether this Data owner observed the canonical deletion event for the Session. */
       deleted(sessionID: string) {
@@ -2853,12 +2970,20 @@ export function createData(config: CreateDataInput) {
       creating(sessionID: string) {
         return creating.has(sessionID)
       },
-      remember(info: SessionInfo) {
-        if (
-          disposed ||
-          (!sessionOutbox.has(info.id) && (store.session.info[info.id]?.time.updated ?? -Infinity) > info.time.updated)
-        )
-          return
+      remember(info: SessionInfo, source: "server" | "list" | "rename" = "server") {
+        if (disposed || hasNewerSession(info.id, info.time.updated)) return
+        const row = store.session.info[info.id]
+        if (source !== "server" && store.session.removed[info.id]) return
+        if (source === "list" && row) return
+        if (source === "rename") {
+          bindTitleRefresh(info.id)
+          titleReadCutoff.set(info.id, ++sessionReadEpoch)
+          // A title-only acknowledgement cannot confirm an optimistic creation or its local clock.
+          if (row) {
+            setStore("session", "info", info.id, "title", info.title)
+            return
+          }
+        }
         batch(() => {
           setStore(
             "session",
@@ -2867,31 +2992,61 @@ export function createData(config: CreateDataInput) {
               delete draft[info.id]
             }),
           )
-          setStore(
-            "session",
-            "info",
-            info.id,
-            reconcile({
-              ...info,
-              time: {
-                ...info.time,
-                message: Math.max(info.time.message ?? 0, store.session.info[info.id]?.time.message ?? 0) || undefined,
-              },
-            }),
-          )
+          setStore("session", "info", info.id, reconcile(adoptSession(info, row)))
           sync.complete(`session:${info.id}`)
           registerSession(info.id)
         })
       },
+      captureReply(id: string) {
+        return captureReply(id, api())
+      },
+      async rename(session: SessionInfo, title: string) {
+        const client = api()
+        const id = session.id
+        const original = result.session.get(id) ?? session
+        // Creation and selection can change time.updated without changing the title.
+        const before = { title: original.title, epoch: titleReadCutoff.get(id) }
+        const pending = pendingRenames.get(id)
+        await client.session.update({ sessionID: id, title })
+        if (disposed || api() !== client || store.session.removed[id]) return
+
+        // Only an event already seen at submission is superseded by this acknowledgement.
+        if (pending && pendingRenames.get(id) === pending) pendingRenames.delete(id)
+        const expected = pending?.applied ?? before
+        const current = result.session.get(id) ?? session
+        const unchanged = current.title === expected.title && titleReadCutoff.get(id) === expected.epoch
+        if (unchanged) result.session.remember({ ...current, title }, "rename")
+        if (!unchanged) bindTitleRefresh(id)
+
+        // Recover the canonical Home sort time even if this client's rename event was missed.
+        result.session.invalidate(id)
+        void result.session.sync(id).catch(() => undefined)
+      },
+      async verifyReference(sessionID: string): Promise<SessionInfo | undefined> {
+        const client = api()
+        // An explicit link check must hit the server without blocking the normal metadata queue.
+        const key = `session.reference:${sessionID}`
+        sync.forget(key)
+        let found = false
+        await sync.run(key, async (current) => {
+          const epoch = ++sessionReadEpoch
+          const info = await client.session.get({ sessionID })
+          if (!current()) return
+          sync.forget(key)
+          if (disposed || api() !== client || info.id !== sessionID || info.time.archived !== undefined) return
+          if (currentSessionRead(sessionID, epoch)) result.session.remember(info)
+          found = true
+        })
+        return found && !disposed && api() === client ? result.session.get(sessionID) : undefined
+      },
       async selectExecutor(input: { sessionID: string; executorPreference: SessionExecutorPreference }) {
         const client = api()
+        const publish = captureSelectionReply(input.sessionID, client)
         const info = await client.session.selectExecutor({
           sessionID: input.sessionID,
           payload: input.executorPreference,
         })
-        if (disposed || api() !== client || !store.session.info[input.sessionID]) return info
-        // Cache publication must not mutate the canonical mutation response.
-        result.session.remember(structuredClone(info))
+        publish(info)
         return info
       },
       async previewExecutionSource(input: { sessionID: string; executionSource: ExecutionSourceSelection }) {
@@ -2904,12 +3059,12 @@ export function createData(config: CreateDataInput) {
       },
       async switchExecutionSource(input: { sessionID: string; executionSource: ExecutionSourceSelection }) {
         const client = api()
+        const publish = captureSelectionReply(input.sessionID, client)
         const info = await client.session.switchExecutionSource({
           sessionID: input.sessionID,
           executionSource: input.executionSource,
         })
-        if (disposed || api() !== client || !store.session.info[input.sessionID]) return info
-        result.session.remember(structuredClone(info))
+        publish(info)
         return info
       },
       async bindings(sessionID: string) {
@@ -2948,14 +3103,14 @@ export function createData(config: CreateDataInput) {
       async syncChildrenAll(sessionID: string, options?: { signal?: AbortSignal }) {
         if (disposed || options?.signal?.aborted) return
         const client = api()
-        const scanEpoch = nextChildrenEpoch(sessionID)
+        const scanEpoch = ++sessionReadEpoch
         const startParentVer = childrenMutationByParent.get(sessionID) ?? 0
         const startUnknownVer = unknownParentMutationVersion
-        const seen = new Set<string>()
-        const collected: SessionInfo[] = []
+        const collected = new Map<string, { info: SessionInfo; epoch: number }>()
         let cursor: string | undefined
         while (true) {
           if (disposed || api() !== client || options?.signal?.aborted) return
+          const pageEpoch = cursor ? ++sessionReadEpoch : scanEpoch
           const response = await client.session.list({
             parentID: sessionID,
             order: "desc",
@@ -2963,10 +3118,10 @@ export function createData(config: CreateDataInput) {
           })
           if (disposed || api() !== client || options?.signal?.aborted) return
           if (response.data.length === 0) break
-          for (const item of response.data) {
-            if (seen.has(item.id)) continue
-            seen.add(item.id)
-            collected.push(item)
+          for (const info of response.data) {
+            const seen = collected.get(info.id)
+            if (seen && currentSessionRead(info.id, seen.epoch)) continue
+            collected.set(info.id, { info, epoch: pageEpoch })
           }
           const next = response.cursor?.next
           if (!next || next === cursor) break
@@ -2976,21 +3131,17 @@ export function createData(config: CreateDataInput) {
         const mutatedDuringDrain =
           (childrenMutationByParent.get(sessionID) ?? 0) !== startParentVer ||
           unknownParentMutationVersion !== startUnknownVer
-        const liveCollected = collected.filter((session) => !store.session.removed[session.id])
+        const liveCollected = Array.from(collected.values()).flatMap(({ info, epoch }) =>
+          !store.session.removed[info.id] && currentSessionRead(info.id, epoch) ? [info] : [],
+        )
         batch(() => {
           setStore(
             "session",
             "info",
             produce((draft) => {
               for (const session of liveCollected) {
-                if ((draft[session.id]?.time.updated ?? -Infinity) > session.time.updated) continue
-                draft[session.id] = {
-                  ...session,
-                  time: {
-                    ...session.time,
-                    message: Math.max(session.time.message ?? 0, draft[session.id]?.time.message ?? 0) || undefined,
-                  },
-                }
+                if (hasNewerSession(session.id, session.time.updated)) continue
+                draft[session.id] = adoptSession(session, draft[session.id])
               }
             }),
           )
@@ -3738,10 +3889,13 @@ export function createData(config: CreateDataInput) {
         const { projectID, ...payload } = input
         const id = payload.id ?? SessionID.create()
         const location = payload.location ?? defaultLocation()
+        const client = api()
+        const publish = captureReply(id, client)
+        discardForeignCreation(id)
         const fresh = !store.session.info[id]
         if (fresh) {
           const now = Date.now()
-          sessionOutbox.add(id)
+          sessionOutbox.set(id, client)
           result.session.remember({
             id,
             projectID: projectID ?? store.location[locationKey(location)]?.info?.project.id ?? "",
@@ -3765,21 +3919,21 @@ export function createData(config: CreateDataInput) {
           sync.complete(`session.message:${id}`)
         }
         // Wrapped so even a synchronous client failure reaches the rollback.
-        const client = api()
         const request = Promise.resolve()
           .then(() => client.session.create({ ...payload, id, location }))
           .then((info) => {
-            if (disposed || api() !== client || (fresh && !store.session.info[id])) return info
-            result.session.remember(structuredClone(info))
-            sessionOutbox.delete(id)
+            // A deleted Session may already have a new create request under the same ID.
+            if (!fresh || creating.get(id) === request) publish(info)
             return info
           })
           .catch((error) => {
             if (disposed || api() !== client) throw error
-            // Roll back only a record this call admitted and neither the echo
-            // nor the response has acknowledged: anything else is server state.
-            if (fresh && sessionOutbox.delete(id)) removeSession(id)
+            // An accepted server snapshot survives a late create failure.
+            if (fresh && creating.get(id) === request && sessionOutbox.get(id) === client) removeSession(id)
             throw error
+          })
+          .finally(() => {
+            if (sessionOutbox.get(id) === client) discardForeignCreation(id)
           })
         if (fresh) track(creating, id, request)
         return { id, request }
@@ -3883,24 +4037,32 @@ export function createData(config: CreateDataInput) {
         await result.session.readback(sessionID, options)
       },
       async readback(sessionID: string, options?: { children?: boolean }) {
+        discardForeignCreation(sessionID)
+        const key = options?.children ? `session.family:${sessionID}` : `session:${sessionID}`
+        // An explicit read on a replacement API must not join an old API's queued title refresh.
+        const pending = sync.pending(key)
+        if (pending?.titleRefreshOwner && pending.titleRefreshOwner !== api()) sync.forget(key)
+        const owner = sync.pending(key)?.titleRefreshOwner
         // A joined or discarded read cannot acknowledge this caller's selection.
         let adopted: { client: OmnixaClient; info: SessionInfo } | undefined
-        await sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async (current) => {
-          const client = api()
+        await sync.run(key, async (current) => {
           if (disposed || !current()) return
-          const syncEpoch = options?.children ? nextChildrenEpoch(sessionID) : undefined
+          const client = api()
+          if (owner && owner !== client) return sync.invalidate(key)
+          const syncEpoch = ++sessionReadEpoch
           const startParentVer = options?.children ? (childrenMutationByParent.get(sessionID) ?? 0) : 0
           const startUnknownVer = options?.children ? unknownParentMutationVersion : 0
           const [info, childrenPage] = await Promise.all([
             client.session.get({ sessionID }),
             options?.children ? client.session.list({ parentID: sessionID, order: "desc" }) : undefined,
           ])
-          if (disposed || api() !== client || !current()) return
+          if (disposed || !current()) return
+          if (api() !== client) return sync.invalidate(key)
           const children = (childrenPage?.data ?? []).filter((child) => !store.session.removed[child.id])
-          const sessions = [info, ...children]
-          const accepted = sessions.filter(
-            (session) => (store.session.info[session.id]?.time.updated ?? -Infinity) <= session.time.updated,
-          )
+          const rows = [info, ...children]
+          const sessions = rows.filter((session) => currentSessionRead(session.id, syncEpoch))
+          if (sessions.length !== rows.length) sync.invalidate(key)
+          const accepted = sessions.filter((session) => !hasNewerSession(session.id, session.time.updated))
           batch(() => {
             setStore(
               "session",
@@ -3909,13 +4071,7 @@ export function createData(config: CreateDataInput) {
                 for (const session of accepted) {
                   // Store events can mutate the cached object during publication.
                   const canonical = session === info ? structuredClone(info) : undefined
-                  draft[session.id] = {
-                    ...session,
-                    time: {
-                      ...session.time,
-                      message: Math.max(session.time.message ?? 0, draft[session.id]?.time.message ?? 0) || undefined,
-                    },
-                  }
+                  draft[session.id] = adoptSession(session, draft[session.id])
                   if (canonical) adopted = { client, info: canonical }
                 }
               }),
@@ -3931,7 +4087,7 @@ export function createData(config: CreateDataInput) {
               sync.complete(`session:${session.id}`)
               registerSession(session.id)
             }
-            if (childrenPage !== undefined && syncEpoch !== undefined) {
+            if (childrenPage !== undefined) {
               if (syncEpoch >= (committedChildrenEpoch.get(info.id) ?? 0)) {
                 committedChildrenEpoch.set(info.id, syncEpoch)
                 const mutatedDuringSync =
@@ -3942,8 +4098,7 @@ export function createData(config: CreateDataInput) {
             }
           })
         })
-        if (disposed || !adopted || api() !== adopted.client) return
-        return adopted.info
+        return adopted && !disposed && api() === adopted.client ? adopted.info : undefined
       },
       invalidate(sessionID: string) {
         sync.invalidate(`session:${sessionID}`)
@@ -4588,6 +4743,7 @@ export function createData(config: CreateDataInput) {
       setStore("executionSource", "preferences", undefined)
     }
     if (identityConnection.client === client && identityConnection.status === status) return
+    if (identityConnection.client !== client) sessionOutbox.forEach((_owner, id) => discardForeignCreation(id))
     identityConnection.client = client
     identityConnection.status = status
     identityOwners.forEach((_owner, sessionID) => result.session.identity.invalidate(sessionID))

@@ -15,6 +15,7 @@ import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
 import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
 import { ExecutionSourceStore } from "@omnixa/core/execution-source/store"
 import { SessionExternalRunner } from "@omnixa/core/execution-source/external-runner"
+import { Agent } from "@omnixa/core/agent"
 import { Bus } from "@omnixa/core/bus"
 import { Credential } from "@omnixa/core/credential"
 import { Database } from "@omnixa/core/database/database"
@@ -48,6 +49,7 @@ const it = testEffect(
       Bus.node,
       KV.node,
       Credential.node,
+      Agent.node,
       SessionInbox.node,
       SessionProjector.node,
       SessionStore.node,
@@ -126,6 +128,8 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             version: "2.0.0",
           })
 
+          const agents = yield* Agent.Service
+          const runtime = { db, bus, store, location, registry, permission, credentials, compositions, agents }
           const codexInjectedBatches: unknown[][] = []
           const codexThreadsUsed: string[] = []
           const claudePrompts: string[] = []
@@ -267,7 +271,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
               type: "user",
               delivery: "steer",
               payload: {
-                text: "Start on Codex",
+                text: "Private Codex input\nSecond line",
                 executionSource: { source: "codex", model: "gpt-5.3-codex" },
               },
             },
@@ -290,19 +294,13 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
           expect(retryPending.delivery).toBe("steer")
 
           const out1 = yield* SessionExternalRunner.tryDrainExternal({
-            db,
-            bus,
-            store,
-            location,
-            registry,
-            permission,
-            credentials,
-            compositions,
+            ...runtime,
             session: (yield* store.get(sessionID))!,
             pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(out1).toMatchObject({ handled: true, outcome: "completed" })
+          expect((yield* store.get(sessionID))?.title).toBeUndefined()
 
           // A11: Retry AFTER consumption reconciles from projected User message and preserves codex.
           const retryConsumed = yield* inbox.reconcile({
@@ -312,6 +310,13 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             delivery: "queue",
           })
           expect(retryConsumed?.type === "user" && retryConsumed.payload.executionSource?.source).toBe("codex")
+
+          // Enabling the title Agent after delivery must not expose the previous source's prompt.
+          yield* agents.transform((editor) =>
+            editor.update(Agent.ID.make("title"), (agent) => {
+              agent.hidden = true
+            }),
+          )
 
           // Turn 2 on Claude (receives Codex Turn 1 via inline handoff)
           const m2 = SessionMessage.ID.create()
@@ -328,20 +333,18 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             },
           })
           const out2 = yield* SessionExternalRunner.tryDrainExternal({
-            db,
-            bus,
-            store,
-            location,
-            registry,
-            permission,
-            credentials,
-            compositions,
+            ...runtime,
             session: (yield* store.get(sessionID))!,
             pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(out2).toMatchObject({ handled: true, outcome: "completed" })
+          expect((yield* store.get(sessionID))?.title).toMatch(
+            /^Claude Code · \d{2}:\d{2}:\d{2} UTC · \d{4}-\d{2}-\d{2}$/,
+          )
           expect(claudePrompts[0]).toContain("Codex reply #1")
+
+          yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "Manual title" })
 
           // Turn 3 back on Codex (A -> B -> A) + A25 disable/park/re-enable/explicit-resume
           const m3 = SessionMessage.ID.create()
@@ -362,14 +365,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
 
           yield* registry.setEnabled("codex", false)
           const parked = yield* SessionExternalRunner.tryDrainExternal({
-            db,
-            bus,
-            store,
-            location,
-            registry,
-            permission,
-            credentials,
-            compositions,
+            ...runtime,
             session: (yield* store.get(sessionID))!,
             pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
@@ -381,19 +377,13 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
 
           yield* registry.setEnabled("codex", true)
           const out3 = yield* SessionExternalRunner.tryDrainExternal({
-            db,
-            bus,
-            store,
-            location,
-            registry,
-            permission,
-            credentials,
-            compositions,
+            ...runtime,
             session: (yield* store.get(sessionID))!,
             pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(out3).toMatchObject({ handled: true, outcome: "completed" })
+          expect((yield* store.get(sessionID))?.title).toBe("Manual title")
           expect(codexThreadsUsed).toEqual([
             "thread/start:codex-thread-persistent",
             "thread/resume:codex-thread-persistent",

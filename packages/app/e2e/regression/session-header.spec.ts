@@ -16,7 +16,7 @@ import { SessionEvent } from "@omnixa/schema/session-event"
 import { WorkflowEvent } from "@omnixa/schema/workflow-event"
 import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
 import { base64Encode } from "@omnixa/util/encode"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Response } from "@playwright/test"
 import { readFile } from "node:fs/promises"
 import { Schema } from "effect"
 import {
@@ -30,7 +30,7 @@ import {
   sessionKey,
   SERVER,
 } from "../utils/app"
-import { currentSession, mockServers, type MockServerConfig } from "../utils/mock-server"
+import { currentSession, mockServers, rejectSessionRename, type MockServerConfig } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { homeModeSessions, waitForHomeModeList } from "../utils/home-mode"
@@ -1273,6 +1273,164 @@ test.describe("session menu commands", () => {
   }
 })
 
+test("a confirmed heading survives old reads and a failed refresh without a rename event", async ({ page }) => {
+  const id = fixture.targetID
+  const sessions = fixture.sessions.map((item) => ({ ...item }))
+  const target = sessions.find((item) => item.id === id)!
+  const original = { id, title: target.title, time: { updated: target.time.updated } }
+  const saved = "Saved offline title"
+  const release = Promise.withResolvers<void>()
+  const idle = { ...target.time, idle: target.time.updated }
+  target.time = idle
+  const viewed = { ...idle, viewed: idle.idle }
+  let held = false
+  const mock = await mockStressTimeline(page, {
+    sessions,
+    beforeSessionReadResponse: async (info) => {
+      if (info.id !== id) return undefined
+      if (info.title === saved) return { status: 503, body: "Readback unavailable" }
+      if (held || info.time.viewed !== viewed.idle) return undefined
+      held = true
+
+      return release.promise
+    },
+  })
+
+  const path = `/api/session/${id}`
+  const matches = (response: Response, method: string) => {
+    const url = new URL(response.url())
+    return response.request().method() === method && url.origin === SERVER && url.pathname === path
+  }
+  const preload = page.waitForResponse((response) => matches(response, "GET"))
+  await page.goto("/")
+  const row = page.locator(`[data-component="home-session-row-container"][data-session-id="${id}"]`)
+  await expect(row.getByText(original.title, { exact: true })).toBeVisible()
+  const initial = await preload
+  expect(await initial.json()).toMatchObject({ data: original })
+
+  const writes: { url: string; body: unknown }[] = []
+  page.on("request", (request) => {
+    if (request.method() !== "PATCH") return
+    const url = new URL(request.url())
+    if (url.pathname.startsWith("/api/session/"))
+      writes.push({ url: url.origin + url.pathname, body: request.postDataJSON() })
+  })
+  const heading = page.locator("[data-session-title]").getByRole("heading", { level: 1 })
+  const edit = page.locator('input[data-slot="session-title-child"]')
+  const tab = page.locator(`[data-titlebar-tab-link][href="${sessionHref(id)}"] [data-titlebar-tab-title]`)
+  try {
+    await row.getByText(original.title, { exact: true }).click()
+    await expect(heading).toHaveText(original.title)
+    await heading.click()
+    await expect(edit).toBeFocused()
+    await expect(edit).toHaveValue(original.title)
+    await edit.fill(saved)
+
+    // Start a real refresh after the editor is ready. The view changes no title or sort time.
+    target.time = viewed
+    await mock.push([
+      {
+        id: "evt_view_before_edit",
+        type: "session.viewed",
+        created: viewed.idle + 1,
+        durable: { aggregateID: id, seq: 1, version: 1 },
+        location: { directory: fixture.directory },
+        data: { sessionID: id, idle: viewed.idle },
+      },
+    ])
+    await expect.poll(() => held).toBe(true)
+    await expect(edit).toHaveValue(saved)
+    const patch = page.waitForResponse((response) => matches(response, "PATCH"))
+    const failed = page.waitForResponse((response) => matches(response, "GET") && response.status() === 503)
+    await edit.press("Enter")
+    expect((await patch).status()).toBe(204)
+    await expect(edit).toBeHidden()
+    await expect(heading).toHaveText(saved)
+    expect(target).toMatchObject({ title: saved, time: original.time })
+
+    // The failed refresh may be queued behind the old GET, so let the old body through first.
+    const old = page.waitForResponse((response) => matches(response, "GET") && response.status() === 200)
+    release.resolve()
+    await expect((await old).json()).resolves.toMatchObject({ data: { ...original, time: viewed } })
+    expect((await failed).status()).toBe(503)
+
+    await heading.click()
+    await expect(edit).toBeFocused()
+    await expect(edit).toHaveValue(saved)
+    await edit.press("Escape")
+    await expect(heading).toHaveText(saved)
+    await expect(tab).toHaveText(saved)
+    await page.getByRole("button", { name: "Home", exact: true }).click()
+    await expect(row.locator('[data-component="home-session-title"]')).toHaveText(saved)
+    expect(writes).toEqual([{ url: SERVER + path, body: { title: saved } }])
+  } finally {
+    release.resolve()
+  }
+})
+
+for (const surface of ["heading", "Home"] as const) {
+  test(`a late ${surface} rename reply preserves the newer session title`, async ({ page }) => {
+    const sessionID = fixture.targetID
+    const sessions = fixture.sessions.map((item) => ({ ...item }))
+    const target = sessions.find((item) => item.id === sessionID)!
+    const committed = Promise.withResolvers<string>()
+    const reply = Promise.withResolvers<void>()
+    const mock = await mockStressTimeline(page, {
+      sessions,
+      beforeSessionRenameResponse: async (id) => {
+        committed.resolve(id)
+        await reply.promise
+      },
+    })
+    const row = page.locator(`[data-component="home-session-row-container"][data-session-id="${sessionID}"]`)
+    const heading = page.locator("[data-session-title]").getByRole("heading", { level: 1 })
+    await page.goto("/")
+    await row.getByText(fixture.expected.targetTitle, { exact: true }).click()
+    await expectSessionTitle(page, fixture.expected.targetTitle)
+    if (surface === "heading") await heading.click()
+    if (surface === "Home") {
+      await page.getByRole("button", { name: "Home", exact: true }).click()
+      await row.getByRole("button", { name: "More options", exact: true }).click()
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
+    }
+    const input = page.locator(
+      surface === "heading" ? 'input[data-slot="session-title-child"]' : '[data-component="home-session-rename"]',
+    )
+    await expect(input).toBeFocused()
+    await input.fill("First edit")
+    await input.press("Enter")
+    expect(await committed.promise).toBe(sessionID)
+    expect(target.title).toBe("First edit")
+    const newer = "Changed on another client"
+    const created = Date.now()
+    target.title = newer
+    target.time = { ...target.time, updated: created }
+    const latest = tabs(page).filter({ hasText: newer })
+    const sync = await holdRoute(page, (url) => url.pathname === `/api/session/${sessionID}`, { method: "GET" })
+    try {
+      await mock.push([
+        {
+          id: "evt_other_title",
+          type: "session.renamed",
+          created,
+          location: { directory: fixture.directory },
+          durable: { aggregateID: sessionID, seq: 2, version: 1 },
+          data: { sessionID, title: newer },
+        },
+      ])
+      await expect(latest).toBeVisible()
+      reply.resolve()
+      await expect(input).toBeHidden()
+      await expect(latest).toBeVisible()
+      if (surface === "Home") await expect(row).toContainText(newer)
+      if (surface === "heading") await expect(heading).toHaveText(newer)
+    } finally {
+      reply.resolve()
+      sync.release()
+    }
+  })
+}
+
 test.describe("rename", () => {
   const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true })
   // Rename requests (`PATCH /api/session/:id`); the mock stores the new title for later reads.
@@ -1327,12 +1485,22 @@ test.describe("rename", () => {
     })
   }
 
+  test("keeps the saved title when renaming a session tab fails", async ({ page }) => {
+    await rejectSessionRename(page, fixture.targetID)
+    await tabs(page).filter({ hasText: fixture.expected.targetTitle }).click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
+    const editor = page.locator('[data-slot="tab-title"][contenteditable="true"]')
+    await expect(editor).toBeFocused()
+    await editor.fill("Unconfirmed tab edit")
+    await editor.press("Enter")
+    await expect(page.getByText("Request failed", { exact: true })).toBeVisible()
+    await expect(heading(page, fixture.expected.targetTitle)).toBeVisible()
+    await expect(tabs(page).filter({ hasText: fixture.expected.targetTitle })).toBeVisible()
+    expect(renames).toEqual([{ sessionID: fixture.targetID, body: { title: "Unconfirmed tab edit" } }])
+  })
+
   test("keeps the draft when saving the session heading fails", async ({ page }) => {
-    await page.route("**/api/session/*", (route) =>
-      route.request().method() === "PATCH"
-        ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" } })
-        : route.fallback(),
-    )
+    await rejectSessionRename(page, fixture.targetID)
     await heading(page, fixture.expected.targetTitle).click()
     const input = page.locator('input[data-slot="session-title-child"]')
     await input.fill("Retry this title")
@@ -1340,6 +1508,7 @@ test.describe("rename", () => {
     await expect(page.getByText("Request failed", { exact: true })).toBeVisible()
     await expect(input).toBeEnabled()
     await expect(input).toHaveValue("Retry this title")
+    expect(renames).toEqual([{ sessionID: fixture.targetID, body: { title: "Retry this title" } }])
     await expect(tabs(page).filter({ hasText: fixture.expected.targetTitle })).toBeVisible()
   })
 

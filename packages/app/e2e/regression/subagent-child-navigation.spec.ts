@@ -1,8 +1,8 @@
 import type { OmnixaEvent, PermissionRequest, SessionMessageInfo } from "@omnixa/client/promise"
 import { Agent } from "@omnixa/schema/agent"
 import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
-import { expect, test, type Locator, type Page } from "@playwright/test"
-import { expectPath, SERVER, sessionHref } from "../utils/app"
+import { expect, test, type Locator, type Page, type Response } from "@playwright/test"
+import { expectPath, holdRoute, SERVER, sessionHref } from "../utils/app"
 import { currentSession, type MockCommunicationMutation } from "../utils/mock-server"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
 import { assistantMessage, session, sessionID, setupTimeline, textPart, toolPart, userMessage } from "../utils/timeline"
@@ -876,22 +876,11 @@ test("keeps the parent visible while the child session resolves", async ({ page 
 })
 
 test("keeps the parent tab selected while a loaded child session resolves", async ({ page }) => {
-  await setup(page)
+  const workspace = await setup(page)
   await openChildFromParent(page)
   await expectSessionTitle(page, taskDescription)
   await page.goBack()
   await Promise.all([expect(page).toHaveURL(sessionHref(parentID)), expectSessionTitle(page, parentTitle)])
-
-  const requested = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  await page.route(
-    (url) => url.pathname === `/api/session/${childID}` && url.port === serverPort,
-    async (route) => {
-      requested.resolve()
-      await release.promise
-      await route.fallback()
-    },
-  )
 
   const parentTab = page.locator("[data-titlebar-tab-slot]", {
     has: page.locator('[data-slot="tab-title"]', { hasText: parentTitle }),
@@ -901,12 +890,29 @@ test("keeps the parent tab selected while a loaded child session resolves", asyn
   const view = page.locator('[data-component="session-content-panel"]')
 
   await expectSessionMetadata(view, childID)
-  await view.getByRole("button", { name: "Open as main session", exact: true }).click()
-  await Promise.all([requested.promise, expect(page).toHaveURL(sessionHref(childID))])
-  await Promise.all([
-    expect(parentTab).toHaveAttribute("data-active", "true"),
-    expect(page.locator('[data-slot="session-title-parent"]')).toHaveText(parentTitle),
-  ]).finally(() => release.resolve())
+  // A cached route can open without a GET. Hold a real refresh before promoting the child.
+  const read = await holdRoute(page, (url) => url.origin === SERVER && url.pathname === `/api/session/${childID}`, {
+    method: "GET",
+  })
+  try {
+    await workspace.push([
+      {
+        id: "evt_child_viewed",
+        type: "session.viewed",
+        created: 1700000003000,
+        durable: { aggregateID: childID, seq: 1, version: 1 },
+        location: { directory: workspace.directory },
+        data: { sessionID: childID, idle: 1700000002000 },
+      },
+    ])
+    await read.arrived
+    await view.getByRole("button", { name: "Open as main session", exact: true }).click()
+    await expect(page).toHaveURL(sessionHref(childID))
+    await expect(parentTab).toHaveAttribute("data-active", "true")
+    await expect(page.locator('[data-slot="session-title-parent"]')).toHaveText(parentTitle)
+  } finally {
+    read.release()
+  }
   await expectSessionTitle(page, taskDescription)
 
   const home = page.getByRole("button", { name: "Home" })
@@ -971,6 +977,120 @@ test.describe("session ID links", () => {
     await expect(page.getByText("This session cannot be found")).toBeVisible()
     await expectPath(page, sessionHref(sessionID))
   })
+
+  for (const state of ["current", "deleted", "archived", "renamed", "updated"] as const) {
+    test(`resolves a held session link when the cached target is ${state}`, async ({ page }) => {
+      const original = "Original link"
+      const saved = "Saved link"
+      const record = session({ id: target, title: original })
+      const records = [session(), record]
+      const release = Promise.withResolvers<void>()
+      let armed = false
+      let held = false
+      const stream = await setupTimeline(page, {
+        sessions: records,
+        tabs: [sessionID, target],
+        messages: [userMessage(), assistantMessage([textPart("prt_link", `Visit ${target} to see the result.`)])],
+        beforeSessionReadResponse: async (info) => {
+          if (!armed || info.id !== target) return undefined
+          if (info.title === saved) return { status: 503, body: "Readback unavailable" }
+          if (held) return undefined
+          held = true
+
+          return release.promise
+        },
+      })
+
+      const path = `/api/session/${target}`
+      const matches = (response: Response, method: string) => {
+        const url = new URL(response.url())
+        return url.origin === SERVER && url.pathname === path && response.request().method() === method
+      }
+      const writes: { url: string; body: unknown }[] = []
+      page.on("request", (request) => {
+        const url = new URL(request.url())
+        if (request.method() === "PATCH" && url.pathname.startsWith("/api/session/"))
+          writes.push({ url: url.origin + url.pathname, body: request.postDataJSON() })
+      })
+
+      const tab = (id: string) => page.locator(`[data-titlebar-tab-link][href="${sessionHref(id)}"]`)
+      const heading = page.locator("[data-session-title]").getByRole("heading", { level: 1 })
+      await tab(target).click()
+      await expect(heading).toHaveText(original)
+      await tab(sessionID).click()
+      await expectPath(page, sessionHref(sessionID))
+      const unavailable = state === "deleted" || state === "archived"
+      if (unavailable) {
+        const slot = page.locator("[data-titlebar-tab-slot]").filter({ has: tab(target) })
+        await slot.getByRole("button", { name: "Close tab", exact: true }).click()
+        await expect(tab(target)).toHaveCount(0)
+      }
+      const markdown = page.locator('[data-component="markdown"]').filter({ hasText: "Visit " })
+      await expect(markdown).toHaveAttribute("data-markdown-ready", "")
+      const link = markdown.locator(`button[data-session-id="${target}"]`)
+      await expect(link).toHaveText(original)
+
+      if (state === "archived") record.time = { ...record.time, archived: record.time.updated + 1 }
+      const title = state === "updated" ? "Current server title" : original
+      record.title = title
+      const snapshot = { id: target, title, time: { ...record.time } }
+      try {
+        armed = true
+        await link.click()
+        await expect.poll(() => held).toBe(true)
+        if (state === "deleted") {
+          records.splice(1)
+          await stream.send({
+            id: "evt_link_deleted",
+            type: "session.deleted",
+            created: record.time.updated + 1,
+            durable: { aggregateID: target, seq: 1, version: 2 },
+            location: record.location,
+            data: { sessionID: target },
+          })
+          await expect(link).toHaveText(target)
+        }
+        if (state === "renamed") {
+          await tab(target).click()
+          await expect(heading).toHaveText(original)
+          await heading.click()
+          const edit = page.locator('input[data-slot="session-title-child"]')
+          await expect(edit).toBeFocused()
+          await edit.fill(saved)
+          const patch = page.waitForResponse((response) => matches(response, "PATCH"))
+          const failed = page.waitForResponse((response) => matches(response, "GET") && response.status() === 503)
+          await edit.press("Enter")
+          expect((await patch).status()).toBe(204)
+          expect((await failed).status()).toBe(503)
+          await expect(heading).toHaveText(saved)
+          await expect(tab(target)).toContainText(saved)
+          await tab(sessionID).click()
+          await expectPath(page, sessionHref(sessionID))
+          await expect(link).toHaveText(saved)
+        }
+
+        const old = page.waitForResponse((response) => matches(response, "GET") && response.status() === 200)
+        release.resolve()
+        await expect((await old).json()).resolves.toMatchObject({ data: snapshot })
+        if (unavailable) {
+          await expect(page.getByText("This session cannot be found", { exact: true })).toBeVisible()
+          await expectPath(page, sessionHref(sessionID))
+          await expect(tab(target)).toHaveCount(0)
+          await expect(link).toHaveText(state === "deleted" ? target : original)
+          expect(writes).toEqual([])
+
+          return
+        }
+        await expectPath(page, sessionHref(target))
+        const expected = state === "renamed" ? saved : title
+        await expect(heading).toHaveText(expected)
+        await expect(tab(target).locator("[data-titlebar-tab-title]")).toHaveText(expected)
+        expect(writes).toEqual(state === "renamed" ? [{ url: SERVER + path, body: { title: saved } }] : [])
+      } finally {
+        release.resolve()
+      }
+    })
+  }
 })
 
 async function setup(

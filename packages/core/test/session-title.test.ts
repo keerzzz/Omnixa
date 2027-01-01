@@ -17,6 +17,8 @@ import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { llmClient } from "@omnixa/core/effect/app-node-platform"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Bus } from "@omnixa/core/bus"
+import { SessionContext } from "@omnixa/core/session/context"
+import { SessionGoal } from "@omnixa/core/session/goal"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionProjector } from "@omnixa/core/session/projector"
@@ -127,6 +129,10 @@ const it = testEffect(
       Agent.node,
       PluginHooks.node,
       SessionTitle.node,
+      SessionContext.node,
+      SessionGoal.node,
+      Model.node,
+      llmClient,
     ]),
     [
       llmClient.replace(client),
@@ -165,7 +171,12 @@ const insertSession = (id: Session.ID, title?: string, created?: number, model?:
       .pipe(Effect.orDie)
   })
 
-const prompt = (sessionID: Session.ID, text: string, selection?: Model.Intent | null) =>
+const prompt = (
+  sessionID: Session.ID,
+  text: string,
+  selection?: Model.Intent | null,
+  executionSource?: Session.Info["executionSource"],
+) =>
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const store = yield* SessionStore.Service
@@ -178,6 +189,7 @@ const prompt = (sessionID: Session.ID, text: string, selection?: Model.Intent | 
         type: "user",
         payload: {
           text,
+          executionSource,
           selection:
             selection === null
               ? undefined
@@ -193,6 +205,7 @@ const prompt = (sessionID: Session.ID, text: string, selection?: Model.Intent | 
     yield* bus.publish(SessionEvent.InboxDelivered, {
       sessionID,
       inboxID: messageID,
+      membership: { anchorInputID: messageID },
     })
   })
 
@@ -599,6 +612,7 @@ it.effect("regenerates an existing title using the title agent", () =>
       ordinal: 1,
       text: "The actual issue is expired OAuth credentials.",
     })
+    yield* prompt(sessionID, "Private external input", undefined, { source: "codex" })
     yield* prompt(sessionID, "Switch to fixing OAuth token refresh")
 
     const title = yield* SessionTitle.Service
@@ -611,6 +625,7 @@ it.effect("regenerates an existing title using the title agent", () =>
     expect(JSON.stringify(requests[0]?.messages)).toContain("The actual issue is expired OAuth credentials.")
     expect(JSON.stringify(requests[0]?.messages)).toContain("Switch to fixing OAuth token refresh")
     expect(JSON.stringify(requests[0]?.messages)).not.toContain("Private reasoning that should not appear")
+    expect(JSON.stringify(requests[0]?.messages)).not.toContain("Private external input")
     expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
   }),
 )
@@ -721,5 +736,33 @@ it.effect("preserves a manual rename completed while generation is in flight", (
     const store = yield* SessionStore.Service
     expect(requests).toHaveLength(1)
     expect((yield* store.get(sessionID))?.title).toBe("Manual title")
+  }),
+)
+
+it.effect("keeps a generated title when another session event commits before the rename", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_title_interleaved")
+    yield* insertSession(sessionID)
+    yield* prompt(sessionID, "Generate this title")
+    const bus = yield* Bus.Service
+    const store = yield* SessionStore.Service
+    let interleaved = false
+    const title = yield* SessionTitle.Service.pipe(
+      Effect.provide(Layer.fresh(SessionTitle.layer)),
+      Effect.provideService(Bus.Service, {
+        ...bus,
+        publish: (definition, data, options) => {
+          const publish = bus.publish(definition, data, options)
+          if (interleaved || definition.type !== SessionEvent.Renamed.type) return publish
+          interleaved = true
+          return bus.publish(SessionEvent.Permissions, { sessionID, permissions: [] }).pipe(Effect.andThen(publish))
+        },
+      }),
+    )
+    yield* title.generate(sessionID)
+    expect(interleaved).toBe(true)
+    expect(requests).toHaveLength(1)
+    expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
   }),
 )

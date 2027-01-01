@@ -259,6 +259,9 @@ export interface MockServerConfig {
   vcsDiffError?: () => string | undefined
   // Benchmark latency only. Tests hold message pages with `beforeMessagesResponse`.
   messageDelay?: number
+  // Capture the session before delaying the reply so a concurrent rename cannot change its body.
+  beforeSessionReadResponse?: (info: ReturnType<typeof currentSession>) => Promise<MockAnswer | void>
+  beforeSessionRenameResponse?: (sessionID: string) => Promise<void>
   beforeMessagesResponse?: (input: { sessionID: string; before?: string }) => Promise<void>
   onMessages?: (input: { sessionID: string; before?: string; phase: "start" | "end" }) => void
   message?: (sessionID: string, messageID: string) => SessionMessageInfo | undefined
@@ -972,6 +975,14 @@ export async function mockServers(page: Page, servers: Record<string, Omit<MockS
         return [origin, { transport, pty: mock.pty }] as const
       }),
     ),
+  )
+}
+
+export function rejectSessionRename(page: Page, sessionID: string) {
+  return page.route(
+    (url) => url.origin === SERVER && url.pathname === `/api/session/${sessionID}`,
+    (route) =>
+      route.request().method() === "PATCH" ? route.fulfill({ status: 500, headers: corsHeaders }) : route.fallback(),
   )
 }
 
@@ -3667,7 +3678,13 @@ function mockHandlers(
 
             if (!session) return yield* new MockNotFound({ message: "Session not found" })
 
-            return { data: currentSession(session, config.directory) }
+            const data = currentSession(session, config.directory)
+            const before = config.beforeSessionReadResponse
+            if (before) {
+              const answer = yield* Effect.promise(() => before(data))
+              if (answer) return HttpServerResponse.jsonUnsafe(answer.body, { status: answer.status })
+            }
+            return { data }
           }),
         sessionRemove: () => noContent,
         sessionShell: () => noContent,
@@ -4310,11 +4327,12 @@ function mockHandlers(
           }).pipe(Effect.andThen(noContent))
         },
         sessionRename: (ctx) =>
-          Effect.sync(() => {
+          Effect.promise(async () => {
             const title = Option.getOrUndefined(decodeSessionRename(ctx.payload))?.title
             const session = config.sessions.find((item) => item.id === ctx.params.sessionID)
 
             if (session && title !== undefined) session.title = title
+            await config.beforeSessionRenameResponse?.(ctx.params.sessionID)
           }).pipe(Effect.andThen(noContent)),
         sessionCommand: (ctx) => {
           const recordCommand = config.onCommand

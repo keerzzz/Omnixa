@@ -1,13 +1,19 @@
 export * as ExecutionSourceStore from "./store.js"
 
-import { and, asc, desc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm"
 import { Effect, Schema } from "effect"
+import { Event } from "@omnixa/schema/event"
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import type { Database } from "../database/database.js"
+import { EventTable } from "../event/sql.js"
+import { SessionEvent } from "../session/event.js"
+import type { SessionMessage } from "../session/message.js"
 import type { SessionSchema } from "../session/schema.js"
 import {
   SessionExternalExecutionTable,
   SessionHandoffReceiptTable,
+  SessionInputResultTable,
+  SessionMessageTable,
   SessionNativeBindingTable,
   SessionSourceAdoptionTable,
 } from "../session/sql.js"
@@ -154,6 +160,75 @@ export const deriveAcceptedWatermark = Effect.fn("ExecutionSourceStore.deriveAcc
     .get()
     .pipe(Effect.orDie)
   return rows ? { throughSeq: rows.throughSeq, instructionEpoch: rows.instructionEpoch } : undefined
+})
+
+// A copied input can carry a model selection without any evidence of where it ran.
+export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInputSources")(function* (
+  db: DB,
+  sessionID: SessionSchema.ID,
+  inputIDs: SessionMessage.ID[],
+) {
+  if (!inputIDs.length) return new Map<SessionMessage.ID, ExecutionSource.ID>()
+  const message = SessionMessageTable
+  const execution = SessionExternalExecutionTable
+  const result = SessionInputResultTable
+  // Deliveries before input membership can still be identified when the event log was retained.
+  const delivered = SessionEvent.InboxDelivered
+  const legacy = db
+    .select({ id: EventTable.id })
+    .from(EventTable)
+    .where(
+      and(
+        eq(EventTable.aggregate_id, sessionID),
+        eq(EventTable.seq, message.seq),
+        eq(EventTable.type, Event.versionedType(delivered.type, delivered.durable.version)),
+        sql`json_extract(${EventTable.data}, '$.inboxID') = ${message.id}`,
+      ),
+    )
+  // A handoff ends with its input. Without that ID, the sequence may be a fallback from an earlier message.
+  const receipt = SessionHandoffReceiptTable
+  const earlierHandoff = db
+    .select({ id: receipt.receipt_id })
+    .from(receipt)
+    .where(
+      and(
+        eq(receipt.session_id, execution.session_id),
+        eq(receipt.execution_id, execution.execution_id),
+        lt(receipt.through_message_seq, result.joined_event_seq),
+        sql`json_extract(${receipt.data}, '$.includedMessageIDs[#-1]') = ${execution.input_id}`,
+      ),
+    )
+  const rows = yield* db
+    .select({ id: message.id, source: execution.source_id })
+    .from(message)
+    .leftJoin(
+      result,
+      and(eq(result.session_id, sessionID), eq(result.input_id, message.id), eq(result.joined_event_seq, message.seq)),
+    )
+    .leftJoin(
+      execution,
+      and(
+        eq(execution.session_id, sessionID),
+        eq(execution.input_id, message.id),
+        // Preserve the write-ahead dispatch until a result or an older handoff disambiguates a reused ID.
+        isNotNull(execution.assistant_message_id),
+        or(
+          eq(execution.assistant_message_id, result.assistant_message_id),
+          and(isNull(result.assistant_message_id), notExists(earlierHandoff)),
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(message.session_id, sessionID),
+        eq(message.type, "user"),
+        inArray(message.id, inputIDs),
+        or(isNotNull(result.input_id), exists(legacy)),
+      ),
+    )
+    .all()
+    .pipe(Effect.orDie)
+  return new Map(rows.map((row) => [row.id, row.source ?? ExecutionSource.BuiltinID]))
 })
 
 export const listExecutions = Effect.fn("ExecutionSourceStore.listExecutions")(function* (

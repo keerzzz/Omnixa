@@ -25,7 +25,7 @@ import { sessionTreeIDs } from "@/session/requests/session-request-tree"
 import { pathKey } from "@/workspaces/path-key"
 import { fetchSessionExport, saveSessionExport, sessionExportFilename } from "@/session/commands/export"
 import { usePlatform } from "@/runtime/platform/platform"
-import { sessionLabel, sessionTitle } from "@/session/title"
+import { renameSession, sessionLabel, sessionTitle } from "@/session/title"
 import { showToast } from "@/shell/notifications/toast"
 import { archiveHomeSession } from "./archive"
 import type { HomeController } from "../model"
@@ -324,20 +324,8 @@ export function createHomeSessionsController(home: HomeController, surface: "hom
 
     if (!next || next === sessionLabel(session)) return true
 
-    return ctx.sdk.api.session
-      .update({ sessionID: session.id, title: next })
-      .then(() => {
-        ctx.data.session.remember({ ...(ctx.data.session.get(session.id) ?? session), title: next })
-        // Rename advances time.updated server-side; re-sync the canonical
-        // record so date grouping and ordering do not go stale.
-        ctx.data.session.invalidate(session.id)
-        void ctx.data.session.sync(session.id).catch(() => {})
-        queryClient.setQueriesData<SessionInfo[]>({ queryKey: ["home-sessions", conn], exact: false }, (current) =>
-          current?.map((item) => (item.id === session.id ? { ...item, title: next } : item)),
-        )
-
-        return true
-      })
+    return renameSession(ctx, session, next)
+      .then(() => true)
       .catch((cause) => {
         showToast({
           title: language.t("common.requestFailed"),
@@ -561,7 +549,7 @@ export function createHomeSessionsController(home: HomeController, surface: "hom
           const tab = tabs.addSessionTab({ server: connKey, sessionId: session.id })
 
           if (!options?.background) tabs.select(tab)
-          ctx.data.session.remember(session)
+          ctx.data.session.remember(session, "list")
           ctx.projects.open(directory)
 
           if (!options?.background) ctx.projects.touch(directory)

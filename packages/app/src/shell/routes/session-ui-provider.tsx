@@ -3,7 +3,7 @@ import { SessionCommunication } from "@omnixa/schema/session-communication"
 import { createLatest } from "@omnixa/gui-extensions/sdk"
 import { MarkdownProvider, type ReadMarkdownImage } from "@omnixa/session-ui/context/markdown"
 import { useNavigate } from "@solidjs/router"
-import { createMemo, type Accessor, type ParentProps } from "solid-js"
+import { createMemo, onCleanup, type Accessor, type ParentProps } from "solid-js"
 import { Option, Schema } from "effect"
 import { useProviders } from "@/providers/catalog/providers"
 import { LocalProvider } from "@/providers/models/selection"
@@ -66,19 +66,25 @@ export function SessionUIProvider(
     navigate(href(sessionID))
   }
 
+  let reference = 0
+  onCleanup(() => {
+    reference++
+  })
   const openReferencedSession = async (sessionID: string) => {
-    // The transcript may mention a session from another server (or one that was deleted).
-    // Resolve it on this server before touching tabs or the current route.
-    const session = await serverSDK.api.session.get({ sessionID }).catch(() => undefined)
+    const request = ++reference
+    const server = props.server
+    const client = serverSDK.api
+    const source = params.id
+    const session = await data.session.verifyReference(sessionID).catch(() => undefined)
+    if (request !== reference || props.server !== server || serverSDK.api !== client || params.id !== source) return
 
-    if (!session || session.time.archived) {
+    if (!session || session.time.archived !== undefined || data.session.deleted(sessionID)) {
       showToast({ title: language.t("session.error.notFound") })
 
       return
     }
 
-    data.session.remember(session)
-    tabs.select(tabs.addSessionTab({ server: props.server, sessionId: session.id }))
+    tabs.select(tabs.addSessionTab({ server, sessionId: sessionID }))
   }
 
   const providers = useProviders(directory)
