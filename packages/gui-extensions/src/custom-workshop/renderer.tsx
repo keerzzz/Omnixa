@@ -34,6 +34,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   function openWorkshop() {
     const session = ctx.sessions.current()
+
     if (!session || !ctx.screen.current()) return
     ctx.stores.ui(session).update((draft) => {
       draft.dismissed = false
@@ -43,11 +44,14 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   const available = () => {
     const session = ctx.sessions.current()
+
     if (!session || !ctx.screen.current()) return false
     const info = session.server.data.session.get(session.id)
+
     if (info?.mode === "chat") return true
     const messages = session.server.data.session.message.list(session.id)
     const pendingIDs = new Set(session.server.data.session.input.list(session.id))
+
     return CustomWorkshop.isExplicitBuildSession(messages, pendingIDs)
   }
 
@@ -55,7 +59,9 @@ const setup: Setup<typeof definition> = (ctx) => {
   createKeyed(
     () => {
       const session = ctx.sessions.current()
+
       if (!session || !ctx.screen.current()) return undefined
+
       return { session, attempt: session.server.attempt }
     },
     ({ session }) => {
@@ -63,12 +69,16 @@ const setup: Setup<typeof definition> = (ctx) => {
       createKeyed(
         () => {
           const messages = session.server.data.session.message.list(session.id)
+
           if (!messages.length) return undefined
+
           const summary = CustomWorkshop.summarizeWorkshop(
             messages,
             new Set(session.server.data.session.input.list(session.id)),
           )
+
           const ids = messages.map((message) => message.id)
+
           return {
             summary,
             ids,
@@ -78,8 +88,10 @@ const setup: Setup<typeof definition> = (ctx) => {
         ({ summary, ids }) => {
           const observed = CustomWorkshop.recordObservedProposals(tracker, ids, summary.proposals)
           tracker = observed.tracker
+
           if (!observed.freshLiveKeys.length || !summary.explicitBuild || ctx.layout.narrow()) return
           const ui = ctx.stores.ui(session)
+
           if (ui.ready() && !ui.value?.dismissed) ctx.layout.open(`${ctx.id}:builder`, session, { tab: "select" })
         },
         { equals: (previous, next) => previous.stamp === next.stamp },
@@ -126,6 +138,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     },
     render: (props) => {
       const frame = usePanel()
+
       return (
         <Show when={frame.visible()}>
           <Suspense fallback={<p role="status">{ctx.t("panel.loading")}</p>}>

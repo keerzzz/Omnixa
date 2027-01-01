@@ -12,8 +12,11 @@ import {
 } from "./handoff"
 
 const scope = ServerScope.fromServerKey(ServerConnection.Key.make("sidecar"))
+
 const otherScope = ServerScope.fromServerKey(ServerConnection.Key.make("https://other.example"))
+
 const directory = "/p2a/pilot"
+
 const otherDirectory = "/p2a/other"
 
 const profile = CustomProfile.Info.make({
@@ -44,6 +47,7 @@ describe("Custom Profile handoff", () => {
   test("a generic asset draft replaces the prior Profile without inheriting its saved identity", () => {
     stageComposeDraftFromProfile(scope, directory, profile)
     const previous = peekStagedComposeDraft(scope, directory)
+
     const root = {
       source: "asset" as const,
       kind: "agent" as const,
@@ -51,14 +55,17 @@ describe("Custom Profile handoff", () => {
       relativePath: "release-root.md",
       revision: "c".repeat(64),
     }
+
     stageComposeDraft(scope, directory, { ...initialComposeDraft(), root })
     const current = peekStagedComposeDraft(scope, directory)
     expect(current?.draft.root).toEqual(root)
     expect(current?.profile).toBeUndefined()
     expect(peekStagedComposeDraft(otherScope, directory)).toBeUndefined()
     expect(peekStagedComposeDraft(scope, otherDirectory)).toBeUndefined()
+
     if (previous) clearStagedComposeDraft(previous.nonce)
     expect(peekStagedComposeDraft(scope, directory)?.nonce).toBe(current?.nonce)
+
     if (current) clearStagedComposeDraft(current.nonce)
   })
 

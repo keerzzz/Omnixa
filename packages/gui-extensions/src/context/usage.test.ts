@@ -214,7 +214,9 @@ const measured: SessionMessageAssistant = {
   ...assistant,
   attempts: [{ ...initial, terminal: { ...initial.terminal!, status: "completed" } }],
 }
+
 const running: SessionAttemptInfo = { ...initial, attemptID: "attempt_running", started: 2_000, terminal: undefined }
+
 const pending: SessionMessageAssistant = { ...assistant, id: "msg_running", tokens: undefined, attempts: [running] }
 
 function previous(messages: SessionMessageInfo[]) {
@@ -227,6 +229,7 @@ test("shows only the preceding measured request while running, leaving current o
     { type: "user", id: "msg_next", time: { created: 1_900 }, text: "Continue" },
     pending,
   ]
+
   expect(previous(messages)?.total).toBe(350)
   expect(previous(messages)?.message).toBe(measured)
   expect(sessionContextUsage(messages)?.total).toBeUndefined()
@@ -259,6 +262,7 @@ test("previous readings cannot cross compaction, a historical fork, or a change 
     summary: "Summary",
     recent: "",
   }
+
   expect(previous([measured, compacted, pending])).toBeUndefined()
   expect(previous([{ ...measured, origin: { kind: "historical" } }, pending])).toBeUndefined()
   expect(previousContextUsage([measured], sessionContextUsage([pending]))).toBeUndefined()
@@ -271,11 +275,13 @@ test("previous readings require the same physical model, connection and executio
     sourceRevision: "version-a",
     selectionRevision: 2,
   }
+
   const read = (change: Partial<SessionAttemptInfo>) =>
     previous([
       { ...measured, attempts: [source] },
       { ...pending, attempts: [{ ...source, ...change, attemptID: running.attemptID, terminal: undefined }] },
     ])
+
   expect(read({ connection: { type: "credential", id: "primary" } })?.total).toBe(350)
   expect(read({ connection: { type: "credential", id: "secondary" } })).toBeUndefined()
   expect(read({ connection: { type: "env", name: "primary" } })).toBeUndefined()

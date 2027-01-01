@@ -3,6 +3,7 @@ import type { ProviderDefinitionInfo } from "@omnixa/client/promise"
 import { connectionDefinition, connectionPatch } from "./definition"
 
 const connection = { type: "credential", id: "editor-b" } as const
+
 const info: ProviderDefinitionInfo = {
   providerID: "relay",
   source: { scope: "global", path: "/tmp/editor.jsonc" },
@@ -100,6 +101,7 @@ test("saving one connection model writes only its changed fields and preserves m
     },
     "preserve",
   )
+
   expect(patch.set?.modelsMode).toBe("explicit")
   expect(patch.set?.models).toEqual({ shared: { name: "Renamed B" } })
   expect(patch.unset).toEqual([["models", "shared", "name"]])
@@ -110,6 +112,7 @@ test("saving one connection model writes only its changed fields and preserves m
 test("the connection editor uses its own completed receipt unless the shared platform is pending", () => {
   const shared = info.definition.adoption!
   const local = { ...shared, phase: "ready" as const, stage: "complete" as const, submissionID: "account-b" }
+
   const source = {
     ...info,
     definition: {
@@ -117,6 +120,7 @@ test("the connection editor uses its own completed receipt unless the shared pla
       connections: { "credential:editor-b": { adoption: local } },
     },
   }
+
   expect(connectionDefinition(source, connection).definition.adoption).toEqual(shared)
   const ready = { ...source, definition: { ...source.definition, adoption: { ...local, submissionID: "platform" } } }
   expect(connectionDefinition(ready, connection).definition.adoption).toEqual(local)
@@ -128,7 +132,9 @@ test("the connection editor keeps required cost and quote fields while inheritin
     quote: { status: "known" as const, prices: [{ input: 1, output: 2, cache: { read: 0, write: 0 } }] },
     limit: { context: 128000, output: 16000 },
   }
+
   const source = { ...info, definition: { ...info.definition, models: { shared: model } } }
+
   const patch = connectionPatch(
     source,
     connection,
@@ -145,6 +151,7 @@ test("the connection editor keeps required cost and quote fields while inheritin
     },
     "preserve",
   )
+
   expect(patch.set?.models?.shared).toEqual({
     cost: { input: 1, output: 3 },
     quote: { ...model.quote, source: "updated" },

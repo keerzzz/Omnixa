@@ -54,6 +54,7 @@ export function applyProviderMetricEvent(state: ProviderMetricState, event: Prov
       assistantMessageID: event.data.assistantMessageID,
       started: event.data.started,
     }
+
     return
   }
 
@@ -65,12 +66,15 @@ export function applyProviderMetricEvent(state: ProviderMetricState, event: Prov
     event.type === "session.tool.input.started"
   ) {
     state.attempt.first ??= event.created
+
     if (event.type === "session.text.started") state.attempt.answer ??= event.created
+
     return
   }
 
   if (event.type === "session.step.streamed") {
     state.attempt.streamed = event.created
+
     return
   }
 
@@ -89,6 +93,7 @@ export function projectedProviderMetrics(messages: readonly SessionMessageInfo[]
     (item): item is SessionMessageAssistant =>
       item.type === "assistant" && item.time.streamed !== undefined && item.tokens !== undefined,
   )
+
   if (!message) return
   // Content is chronological; only a non-text head carries the first-output time.
   const head = message.content[0]
@@ -98,6 +103,7 @@ export function projectedProviderMetrics(messages: readonly SessionMessageInfo[]
   const text = message.content.findIndex((item) => item.type === "text")
   const before = text > 0 ? message.content[text - 1] : undefined
   const answer = first !== undefined && before?.type === "reasoning" ? before.time?.completed : undefined
+
   return attemptMetrics({
     assistantMessageID: message.id,
     started: message.time.created,
@@ -115,6 +121,7 @@ function attemptMetrics(attempt: Attempt): ProviderMetrics {
   // Output tokens exclude reasoning, so measure them from the answer start when one exists.
   const generation = elapsed(attempt.answer ?? attempt.first, attempt.streamed)
   const output = attempt.tokens?.output
+
   return {
     tps: generation && output && generation > 0 && output > 0 ? output / (generation / 1_000) : undefined,
     ttft,
@@ -125,5 +132,6 @@ function attemptMetrics(attempt: Attempt): ProviderMetrics {
 
 function elapsed(start: number | undefined, end: number | undefined) {
   if (start === undefined || end === undefined) return
+
   return Math.max(0, end - start)
 }

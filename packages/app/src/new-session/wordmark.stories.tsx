@@ -14,6 +14,7 @@ export const Reveal = {
 export const StartupHandoff = {
   render: () => {
     const [state, setState] = createStore({ covering: true, hidden: false })
+
     return (
       <section aria-label="Wordmark startup handoff">
         <div class="flex gap-2 pb-4">

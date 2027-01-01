@@ -104,6 +104,7 @@ describe("normalizeProjectInfo", () => {
       time: { created: 1, updated: 1, active: 1 },
       sandboxes: [],
     }
+
     expect(normalizeProjectInfo({ ...project, vcs: "git" }).vcs).toBe("git")
     expect(normalizeProjectInfo({ ...project, vcs: "hg" }).vcs).toBe("hg")
     expect(normalizeProjectInfo(project).vcs).toBeUndefined()

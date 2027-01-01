@@ -46,27 +46,37 @@ export function Composer(props: {
   const modelSlotActive = useComposerSlotActive("session.composer.model")
   const selectedModel = () => props.model.model.selection.identity?.() ?? props.model.model.selection.current()
   const activeExecutionSource = () => props.model.executionSource?.selection()
+
   const externalExecutionSelected = () =>
     Boolean(activeExecutionSource() && activeExecutionSource()?.source !== "builtin")
+
   const unavailableVariant = () =>
     externalExecutionSelected() ? undefined : props.model.model.selection.variant.unavailable?.()
+
   const canSwitchExecutionSource = () => props.model.executionSource?.canSwitch?.() ?? true
   const serverKey = () => (props.target.kind === "session" ? props.target.session.server.id : props.target.server)
+
   const openExecutionSourceSettings = settingsSurface
     ? () => {
         const key = serverKey()
+
         if (key) {
           settingsSurface.openServer(key, "extensions", "execution-sources")
+
           return
         }
+
         settingsSurface.open("extensions", "execution-sources")
       }
     : undefined
+
   const fallbackSourceLabel = () => {
     const selection = activeExecutionSource()
+
     if (selection && selection.source !== "builtin") {
       return formatExecutionSourceTriggerLabel(selection, props.model.executionSource?.entry())
     }
+
     return selectedModel()?.name ?? "Omnixa"
   }
 
@@ -193,17 +203,20 @@ function ManageModelButton(props: { model: ComposerModel; target: ComposerTarget
   const data = useData()
   const location = useWorkspaceLocation()
   const tabs = useTabs()
+
   const manageModel = () => {
     const model = props.model.model.selection.current()
 
     if (!model) return
     const target = props.target
+
     const bindings =
       target.kind === "session"
         ? data.session.get(target.session.id)?.modelBindings
         : tabs.store.flatMap((tab) =>
             tab.type === "draft" && tab.draftID === target.draftID ? [tab.modelBindings] : [],
           )[0]
+
     const connection = bindings?.[model.provider.id]
     const directory = location().directory
     void dialog.show(() => (
@@ -290,43 +303,62 @@ function ComposerModelControl(props: {
 
   const activeExternal = () => {
     const sel = props.executionSource?.selection()
+
     return sel && sel.source !== "builtin" ? sel : undefined
   }
+
   const hasVisibleExternalCandidates = createMemo(() => {
     if (!props.executionSource || props.canSwitchExecutionSource === false) return false
+
     if (props.executionSource.showInComposer?.() === false) return false
+
     return props.executionSource.catalog().some(isExecutionSourceCandidateReady)
   })
+
   const externalStatusSuffix = () => {
     if (!activeExternal() || !props.executionSource) return undefined
+
     if (props.executionSource.connected?.() === false) return language.t("composer.executionSource.status.disconnected")
     const blocked = props.executionSource.sendBlockReason?.()
+
     if (blocked === "checking") return language.t("composer.executionSource.status.verifying")
+
     if (blocked === "error") return language.t("composer.executionSource.status.verifyFailed")
+
     if (props.executionSource.catalogLoaded?.() === false && !props.executionSource.entry())
       return language.t("composer.executionSource.status.loading")
+
     if (props.executionSource.unavailableReason()) return language.t("composer.executionSource.status.unavailable")
+
     return undefined
   }
+
   const displayName = () => {
     const ext = activeExternal()
+
     if (ext) return formatExecutionSourceTriggerLabel(ext, props.executionSource?.entry())
+
     return props.modelName
   }
+
   const tooltipDetail = () => {
     if (activeExternal()) {
       const blocked = props.executionSource?.sendBlockReason?.()
+
       if (blocked === "checking") return language.t("composer.executionSource.protectionChecking")
+
       if (blocked === "error") return language.t("composer.executionSource.protectionError")
       const selection = activeExternal()
       const entry = props.executionSource?.entry()
       const model = findSelectedModelDescriptor(selection, entry)
+
       const identity =
         selection?.model && selection.model !== "default"
           ? [selection.modelProvider ?? model?.modelProvider, selection.model].filter(Boolean).join(" · ")
           : language.t("composer.executionSource.followDefaultNamed", {
               source: entry?.name ?? selection?.source ?? "",
             })
+
       return (
         props.executionSource?.unavailableReason() ??
         [
@@ -339,6 +371,7 @@ function ComposerModelControl(props: {
           .join(" · ")
       )
     }
+
     return props.unavailable
   }
 

@@ -15,11 +15,13 @@ export function NotebookFlashcards(props: {
   const [revealed, reveal] = createSignal(false)
   const card = () => props.cards[index()]
   const citation = () => props.citations.find((ref) => ref.segmentID === card().segmentID)
+
   const move = (to: number) => {
     props.clearPassage()
     reveal(false)
     select(to)
   }
+
   return (
     <section
       aria-label={language.t("home.notebook.studyCards")}

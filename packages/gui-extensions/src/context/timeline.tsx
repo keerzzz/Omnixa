@@ -17,6 +17,7 @@ export function ContextTimeline(props: {
   const [mode, setMode] = createVisitState<TimeMode>("added")
   const points = createMemo(() => attemptSeries(props.attempts, mode()))
   const title = () => ctx.t("composition.temporal." + mode() + "Title")
+
   const peak = createMemo(() =>
     Math.max(
       0,
@@ -25,20 +26,27 @@ export function ContextTimeline(props: {
         .map((point) => point.value),
     ),
   )
+
   const maximum = () => (mode() === "cache" ? 100 : Math.max(1, peak()))
   const chartY = (value: number) => 50 - (45 * value) / maximum()
   const x = (sample: number) => ((sample - 0.5) * 100) / props.attempts.length
   const rate = (value: number) => props.format.percent(Math.round(value * 100) / 100)
+
   const summary = () => {
     const latest = points().at(-1)
+
     if (!latest || latest.baseline) return undefined
+
     if (mode() === "added") return ctx.t("composition.temporal.peak", { value: props.format.compact(peak()) })
+
     return ctx.t("composition.temporal.latest", {
       value: mode() === "cache" ? rate(latest.value) : props.format.compact(latest.value),
     })
   }
+
   const detail = (point: ReturnType<typeof points>[number]) => {
     const value = mode() === "cache" ? rate(point.value) : props.format.number(point.value)
+
     return ctx.t(point.baseline ? "composition.temporal.baselineValue" : "composition.temporal.sampleValue", {
       sample: point.sample,
       value,
@@ -47,6 +55,7 @@ export function ContextTimeline(props: {
 
   const endpoint = (index: number) => {
     const point = points()[index]
+
     return (
       <span>
         {ctx.t("composition.temporal.sample", { sample: point.sample })}
@@ -86,6 +95,7 @@ export function ContextTimeline(props: {
               <For each={points()}>
                 {(point, index) => {
                   const previous = points()[index() - 1]
+
                   return (
                     <Show when={previous?.sample === point.sample - 1}>
                       <line
@@ -109,6 +119,7 @@ export function ContextTimeline(props: {
             <For each={points()}>
               {(point) => {
                 const attempt = point.attempt
+
                 return (
                   <div
                     class="context-time-point"

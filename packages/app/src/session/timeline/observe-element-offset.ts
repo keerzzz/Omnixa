@@ -7,6 +7,7 @@ export function observeElementOffsetReconnectAware<TScrollElement extends Elemen
 ) {
   let active = true
   const element = instance.scrollElement
+
   const readOffset = (target: TScrollElement) =>
     instance.options.horizontal ? target.scrollLeft * (instance.options.isRtl ? -1 : 1) : target.scrollTop
 

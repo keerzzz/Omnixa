@@ -84,15 +84,18 @@ const cases = [
 cases.map((input) =>
   test.skipIf(process.platform === "win32")(`SSH bootstrap ${input.name}`, async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "omnixa-ssh bootstrap-"))
+
     try {
       const commands = path.join(directory, "commands")
       const scripts = path.join(directory, "scripts")
+
       const registration = {
         url: "http://127.0.0.1:1234",
         password: "fixture-secret",
         version: input.registered ? "2.3.4" : input.version,
         pid: 42,
       }
+
       await mkdir(commands)
       await Bun.write(scripts, "")
       await Bun.write(
@@ -123,6 +126,7 @@ esac
       await chmod(path.join(commands, "ssh"), 0o755)
       const http: string[] = []
       const stages: string[] = []
+
       const result = await Effect.runPromise(
         bootstrap({
           target: parseTarget("fixture"),
@@ -155,6 +159,7 @@ esac
                 effect.pipe(
                   Effect.map((request) => {
                     http.push(request.url)
+
                     return HttpClientResponse.fromWeb(
                       request,
                       request.url.endsWith("/beta")
@@ -171,6 +176,7 @@ esac
           Effect.provide(NodeServices.layer),
         ),
       )
+
       const received = (await Bun.file(scripts).text()).split("\nOMNIXA_SSH_KEEPER_END\n").filter(Boolean)
       expect({
         result,
@@ -205,9 +211,11 @@ esac
         http: [],
       })
       expect(received[0]).toContain("service status")
+
       if (input.registered) return
       expect(received[1]).toContain(`/${input.version}/omnixa`)
       expect(received[1]).toContain("--version")
+
       if (!input.staged) return
       expect(received[2]).toContain(`/${input.version}/omnixa`)
       expect(received[2]).toContain(`service ${input.replace ? "restart" : "start"}`)

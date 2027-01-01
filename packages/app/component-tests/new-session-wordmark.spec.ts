@@ -133,9 +133,11 @@ story("first-launch drawing keeps four wings and reports one completion", async 
     await Promise.allSettled(animations.map((animation) => animation.finished))
   })
   await expect(page.getByLabel("Drawing completions", { exact: true })).toHaveText("1")
+
   const wings = await splash.locator('[data-component="logo-splash"] [data-slot^="wing-"]').evaluateAll((elements) =>
     elements.map((element) => {
       const bounds = element.getBoundingClientRect()
+
       return {
         slot: element.getAttribute("data-slot"),
         x: bounds.x + bounds.width / 2,
@@ -143,10 +145,12 @@ story("first-launch drawing keeps four wings and reports one completion", async 
       }
     }),
   )
+
   const top = wings.find((wing) => wing.slot === "wing-top")
   const right = wings.find((wing) => wing.slot === "wing-right")
   const bottom = wings.find((wing) => wing.slot === "wing-bottom")
   const left = wings.find((wing) => wing.slot === "wing-left")
+
   if (!top || !right || !bottom || !left) throw new Error("Expected all four startup wings")
   expect(top.y).toBeLessThan(bottom.y)
   expect(left.x).toBeLessThan(right.x)

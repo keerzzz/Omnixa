@@ -16,6 +16,7 @@ export function createSessionContextFormatter(locale: string) {
     percent,
     share(value: number | undefined, total: number | undefined) {
       if (value === undefined || !total) return undefined
+
       return percent(Math.round((value / total) * 1000) / 10)
     },
     compact(value: number | null | undefined) {

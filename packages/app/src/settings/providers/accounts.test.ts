@@ -36,6 +36,7 @@ test("inactive stored accounts remain manageable while an environment default or
     method: "key" as const,
     active: false,
   }
+
   expect(providerAccounts(integration([{ type: "env", name: "OPENAI_API_KEY" }, account]))).toEqual([account])
   expect(activeProviderAccount(integration([{ type: "env", name: "OPENAI_API_KEY" }, account]))).toBeUndefined()
   expect(activeProviderAccount(integration([account]))).toBeUndefined()

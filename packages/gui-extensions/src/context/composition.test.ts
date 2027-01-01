@@ -10,18 +10,21 @@ test("treemap preserves areas and traversal order without overlap at narrow and 
     { id: "zero", tokens: 0 },
     { id: "unknown", tokens: undefined },
   ]
+
   for (const size of [
     { width: 256, height: 240 },
     { width: 520, height: 340 },
   ]) {
     const tiles = layoutTreemap(entries, size)
     expect(tiles.map((tile) => tile.item.id)).toEqual(["large", "first", "second", "small"])
+
     for (const [index, tile] of tiles.entries()) {
       expect(tile.x).toBeGreaterThanOrEqual(0)
       expect(tile.y).toBeGreaterThanOrEqual(0)
       expect(tile.x + tile.width).toBeLessThanOrEqual(size.width + 1e-8)
       expect(tile.y + tile.height).toBeLessThanOrEqual(size.height + 1e-8)
       expect(tile.width * tile.height).toBeCloseTo((size.width * size.height * (tile.item.tokens ?? 0)) / 100)
+
       for (const other of tiles.slice(index + 1)) {
         const overlapX = Math.min(tile.x + tile.width, other.x + other.width) - Math.max(tile.x, other.x)
         const overlapY = Math.min(tile.y + tile.height, other.y + other.height) - Math.max(tile.y, other.y)
@@ -29,6 +32,7 @@ test("treemap preserves areas and traversal order without overlap at narrow and 
       }
     }
   }
+
   expect(layoutTreemap(entries.slice(-2), { width: 256, height: 240 })).toEqual([])
   expect(layoutTreemap(entries, { width: 0, height: 240 })).toEqual([])
   expect(layoutTreemap(entries, { width: 256, height: 0 })).toEqual([])
@@ -58,6 +62,7 @@ test("recent samples keep chronological positions and distinguish a baseline, ad
     { ordinal: 0, inputTokens: 375 },
     { ordinal: 0, inputTokens: 475, reuseRate: 100 },
   ]
+
   const values = (mode: "added" | "total" | "cache") =>
     attemptSeries(recent, mode).map((point) => [point.sample, point.value, point.baseline])
 

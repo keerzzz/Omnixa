@@ -20,6 +20,7 @@ const setup: MainSetup<typeof definition> = async (ctx) => {
   const platform = enabled
     ? await (async () => {
         const { make } = await import("./platform")
+
         return runPromise(make(build.channel))
       })()
     : undefined

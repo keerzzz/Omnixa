@@ -299,6 +299,7 @@ export function createServerSessionEntries(props: {
     )
 
     if (current.signal.aborted) return []
+
     return search ? entries : entries.slice(0, ENTRY_LIMIT)
   }
 }

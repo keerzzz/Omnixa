@@ -77,11 +77,14 @@ export function createSessionRequestModel() {
 
     return sessionPermissionRequest(data.session.list(), data.session.permission.list, params.id)
   })
+
   const permissionProject = createMemo(() => {
     const request = permissionRequest()
     const session = request ? data.session.get(request.sessionID) : undefined
+
     if (!session) return undefined
     const project = server.ctx.projects.forSession(session)
+
     return project ? displayName(project) : session.location.directory
   })
 

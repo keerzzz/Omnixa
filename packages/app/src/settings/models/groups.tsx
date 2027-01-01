@@ -203,6 +203,7 @@ export function SettingsModelGroups(props: {
             <For each={groups()}>
               {(group) => {
                 const shares = () => computeWeightShares(group.definition.members.map((member) => member.weight))
+
                 const showWeights = () =>
                   group.definition.strategy === "weight" ||
                   group.definition.members.some((member) => member.weight !== undefined)
@@ -390,6 +391,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
     if (!integrations.ready() || data.location.provider.list() === undefined) {
       return { resolved: false, connection: undefined }
     }
+
     return { resolved: true, connection: activeConnectionRef(integration(member)) }
   }
 
@@ -406,6 +408,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
   // Schedule a single timer for the next freshness or validity boundary so open dialogs reflect expiration without polling.
   createEffect(() => {
     const current = now()
+
     const nextAt = nextObservationBoundary({
       members: state.members,
       quotaFor: (member) => modelMetadata(member)?.quota,
@@ -1006,11 +1009,13 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                               <Show when={configured()}>
                                 {(() => {
                                   let connectionWeightInput: HTMLInputElement | undefined
+
                                   const connectionShare = () => {
                                     const position =
                                       member.connections?.findIndex(
                                         (connection) => connectionRefKey(connection.ref) === key,
                                       ) ?? -1
+
                                     return position >= 0 ? connectionWeightShares()[position] : undefined
                                   }
 
@@ -1127,6 +1132,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                           const quota = () => {
                             const target =
                               key === "active" ? activeConnection(member) : { resolved: true, connection: ref() }
+
                             return resolveQuotaObservation({
                               observation: model()?.metadata?.quota,
                               targetConnection: target.connection,

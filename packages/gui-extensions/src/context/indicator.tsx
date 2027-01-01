@@ -133,6 +133,7 @@ export function SessionContextUsage(props: {
 
   const status = () => {
     if (!context()?.running) return undefined
+
     return ctx.t(context()?.usage == null ? "usage.measuring" : "usage.updating")
   }
 

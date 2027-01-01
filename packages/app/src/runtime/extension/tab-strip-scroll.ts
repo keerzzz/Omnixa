@@ -66,6 +66,7 @@ export const createTabStripScroll = (input: {
 
     // Native focus reveals the trigger only; include its sibling close button on selection and resize.
     const selected = input.el.querySelector('[role="tab"][aria-selected="true"]')?.parentElement
+
     if (clientWidth !== prevClientWidth || selected !== prevSelected) {
       const bounds = selected?.getBoundingClientRect()
       const viewport = input.el.getBoundingClientRect()

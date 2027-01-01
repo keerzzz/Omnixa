@@ -37,6 +37,7 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
     event: {
       listen(fn) {
         listener = fn
+
         return () => {
           listener = undefined
         }
@@ -47,10 +48,12 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
         delivery: {
           inbox: async ({ sessionID }) => {
             inboxCalls.push(sessionID)
+
             return inboxDeferred.promise
           },
           recent: async (input) => {
             recentCalls.push(input?.limit ?? 20)
+
             return [makeDelivery({ deliveryKey: "del_recent", sessionID: "ses_2", deliveredAt: 100 })]
           },
           read: async ({ deliveryKey }) => {
@@ -63,6 +66,7 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
 
   const root = createRoot((dispose) => {
     const state = createServerDeliveryState({ sdk })
+
     return { state, dispose }
   })
 

@@ -98,6 +98,7 @@ test("Workflow reloads its selected definition after SSH sign-in replaces the cl
   expect((await selected).status()).toBe(200)
   await expect(selection).toContainText(first.name)
   await expect(disclosure).toContainText(first.name)
+
   if ((await disclosure.getAttribute("aria-expanded")) !== "true") await disclosure.click()
   await expect(disclosure).toHaveAttribute("aria-expanded", "true")
   await expect(definition).toContainText(first.revision)
@@ -136,6 +137,7 @@ test("Workflow reloads its selected definition after SSH sign-in replaces the cl
   await expect(panel).toBeVisible()
   await expect(selection).toContainText(next.name)
   await expect(disclosure).toContainText(next.name)
+
   if ((await disclosure.getAttribute("aria-expanded")) !== "true") await disclosure.click()
   await expect(disclosure).toHaveAttribute("aria-expanded", "true")
   await expect(definition).toContainText(next.revision)

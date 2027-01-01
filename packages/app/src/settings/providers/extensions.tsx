@@ -33,6 +33,7 @@ export const SettingsExtensions: Component<{
   const serverSdk = useServerSDK()
   const data = useData()
   const location = createMemo(() => (props.directory ? { directory: props.directory } : undefined))
+
   const serverHost = () =>
     URL.canParse(serverSdk.url) ? new URL(serverSdk.url).host : language.t("settings.executionSources.server")
 
@@ -88,6 +89,7 @@ export const SettingsExtensions: Component<{
     const owner = serverSdk.api
     setTogglingPreference(true)
     setSourceError(undefined)
+
     try {
       await data.executionSource.preferences.set({ showInComposer: checked })
     } catch {
@@ -103,6 +105,7 @@ export const SettingsExtensions: Component<{
     const target = location()
     setRefreshingSources(true)
     setSourceError(undefined)
+
     try {
       const requests = executionSources().flatMap((entry) =>
         entry.id === "opencode" && !target
@@ -111,10 +114,13 @@ export const SettingsExtensions: Component<{
               owner["server.executionSource"].discover({ sourceID: entry.id, instanceID, location: target }),
             ),
       )
+
       const results = await Promise.allSettled(requests)
+
       if (disposed || serverSdk.api !== owner) return
       data.location.executionSource.invalidate(target)
       await data.location.executionSource.sync(target)
+
       if (
         results.some((result) => result.status === "rejected") &&
         !disposed &&
@@ -135,6 +141,7 @@ export const SettingsExtensions: Component<{
     const owner = serverSdk.api
     setTogglingSource(entry.id)
     setSourceError(undefined)
+
     try {
       await data.location.executionSource.setEnabled(entry.id, checked, location())
     } catch {
@@ -318,14 +325,19 @@ export const SettingsExtensions: Component<{
                   {(entry) => {
                     const statusLabel = () => {
                       if (!entry.enabled) return language.t("settings.executionSources.status.disabled")
+
                       if (entry.availability.status === "ready")
                         return language.t("settings.executionSources.status.ready")
+
                       if (entry.availability.status === "missing_dependency")
                         return language.t("settings.executionSources.status.missingDependency")
+
                       if (entry.availability.status === "protocol_incompatible")
                         return language.t("settings.executionSources.status.protocolIncompatible")
+
                       if (entry.availability.status === "unverified_producer")
                         return language.t("settings.executionSources.status.unverifiedProducer")
+
                       return language.t("settings.executionSources.status.unavailable")
                     }
 
@@ -344,6 +356,7 @@ export const SettingsExtensions: Component<{
                                 <For each={entry.snapshots}>
                                   {(snapshot) => {
                                     const instance = entry.instances.find((item) => item.id === snapshot.instanceID)
+
                                     const details = () =>
                                       [
                                         entry.instances.length > 1 ? instance?.label : undefined,
@@ -366,6 +379,7 @@ export const SettingsExtensions: Component<{
                                       ]
                                         .filter(Boolean)
                                         .join(" · ")
+
                                     return (
                                       <span
                                         data-execution-source-snapshot={snapshot.instanceID}

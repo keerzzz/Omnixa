@@ -133,12 +133,14 @@ export function createRegion(input: {
         pinned: true,
         fallback: false,
       }
+
       const provider: Panel = {
         id: "web-panel",
         region: "side",
         list: () => [tab],
         render: () => null,
       }
+
       return {
         key: panelKey(panel.id, tab.id),
         extension: panel.id,

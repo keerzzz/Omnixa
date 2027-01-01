@@ -74,6 +74,7 @@ export function createTimelineModel(input: {
 
     // Client clears loading before rejecting. Keep all automatic readers gated through that transition.
     setReading(owner.key)
+
     try {
       await data.session.message.loadMore(id)
     } catch {

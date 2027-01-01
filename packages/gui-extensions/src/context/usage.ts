@@ -35,19 +35,24 @@ export function previousContextUsage(
   current: SessionContextUsageResult | undefined,
 ): SessionContextUsageResult | undefined {
   const active = current?.attempt
+
   if (!current || !active || active.terminal) return undefined
 
   const boundary = (item: SessionMessageInfo) => item.type === "assistant" || item.type === "compaction"
   const latest = messages.findLastIndex(boundary)
+
   if (messages[latest] !== current.message) return undefined
 
   const message =
     active.ordinal > 0 ? current.message : messages.findLast((item, index) => index < latest && boundary(item))
+
   if (message?.type !== "assistant" || message.origin?.kind === "historical") return undefined
 
   const prior = message.attempts?.at(active.ordinal > 0 ? -2 : -1)
+
   if (!prior || (active.ordinal > 0 && prior.ordinal + 1 !== active.ordinal)) return undefined
   const connection = (ref: SessionAttemptInfo["connection"]) => (ref?.type === "credential" ? ref.id : ref?.name)
+
   if (
     prior.model.providerID !== active.model.providerID ||
     prior.model.id !== active.model.id ||
@@ -61,6 +66,7 @@ export function previousContextUsage(
     return undefined
 
   const previous = requestUsage(message, prior)
+
   return previous.total === undefined ? undefined : previous
 }
 

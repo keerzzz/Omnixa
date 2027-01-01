@@ -21,7 +21,9 @@ import { NotebookPromoteAction } from "./notebook-promote"
 import { NotebookResult } from "./notebook-result"
 
 type KnowledgeActions = { onCopied: () => void; onView: (id: string) => void }
+
 type Props = { context: ServerCtx; active: boolean; directory?: string } & KnowledgeActions
+
 const formats = [
   {
     kind: "briefing",
@@ -54,8 +56,11 @@ const formats = [
     save: "home.notebook.saveScript",
   },
 ] as const
+
 type StudioFormat = (typeof formats)[number]["kind"]
+
 const formatFor = (run: NotebookRunSummary) => formats.find((format) => format.kind === run.studioFormat)
+
 type NotebookApi = ServerCtx["sdk"]["api"]["notebook"]
 
 export function NotebookWorkbench(props: Props) {
@@ -83,12 +88,15 @@ function NotebookList(props: { api: NotebookApi; directory?: string } & Knowledg
   const [title, setTitle] = createSignal("")
   const [error, setError] = createSignal("")
   const [busy, setBusy] = createSignal(false)
+
   const refresh = async () => {
     if (busy()) return
     setBusy(true)
     setError("")
+
     try {
       const items = await props.api.list({ signal: lifetime.signal })
+
       if (lifetime.signal.aborted) return
       setBooks(items)
       select((prev) => (items.some((item) => item.id === prev) ? prev : items[0]?.id))
@@ -98,12 +106,15 @@ function NotebookList(props: { api: NotebookApi; directory?: string } & Knowledg
       if (!lifetime.signal.aborted) setBusy(false)
     }
   }
+
   const create = async () => {
     if (!title().trim() || busy()) return
     setBusy(true)
     setError("")
+
     try {
       const book = await props.api.create({ title: title().trim() }, { signal: lifetime.signal })
+
       if (lifetime.signal.aborted) return
       setBooks((items) => [...items, book])
       select(book.id)
@@ -114,7 +125,9 @@ function NotebookList(props: { api: NotebookApi; directory?: string } & Knowledg
       if (!lifetime.signal.aborted) setBusy(false)
     }
   }
+
   onMount(() => void refresh())
+
   return (
     <section
       data-component="notebook-workbench"
@@ -185,6 +198,7 @@ function NotebookEditor(
   const [saving, setSaving] = createSignal(false)
   const [question, setQuestion] = createSignal("")
   const [selected, setSelected] = createSignal<ReadonlyMap<string, string>>(new Map())
+
   const [studio, setStudio] = createStore<{
     focus: Record<StudioFormat, string>
     title: string
@@ -201,59 +215,79 @@ function NotebookEditor(
     shelf: "closed",
     items: [],
   })
+
   const artifact = () => studio.items.find((item) => item.id === studio.active)
+
   const resultTitle = () => {
     const current = run()
+
     if (!current) return artifact()?.title
+
     return studio.items.find((item) => item.id === current.artifactID)?.title ?? historyTitle(current)
   }
+
   const resultCitations = () => {
     const current = artifact() ?? run()
+
     if (!current || current.cards || current.scriptLines || ("status" in current && current.status !== "completed"))
       return []
+
     return current.citations
   }
+
   let shelfRead = 0
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(refreshTimer))
   let sourceRead = 0
   let citationRead = 0
+
   const clearPassage = () => {
     ++citationRead
     setPassage(undefined)
   }
+
   let runRead = 0
+
   const fail = (cause: unknown) => {
     if (!lifetime.signal.aborted) setError(String(cause))
   }
+
   const openSource = async (sourceID: string) => {
     const seq = ++sourceRead
     confirmRemoval(false)
     setDetail(undefined)
+
     try {
       const source = await props.api.getSource({ id: props.id, sourceID }, options)
+
       if (!lifetime.signal.aborted && sourceRead === seq) setDetail(source)
     } catch (cause) {
       if (sourceRead === seq) fail(cause)
     }
   }
+
   onMount(async () => {
     try {
       const list = await props.api.sources({ id: props.id }, options)
+
       if (lifetime.signal.aborted) return
       // A paste may have completed before this initial list read returned.
       setSources((known) => [...list, ...known.filter((s) => !list.some((item) => item.id === s.id))])
+
       if (list[0] && sourceRead === 0) void openSource(list[0].id)
     } catch (cause) {
       fail(cause)
     }
   })
+
   const add = async () => {
     if (saving() || !title().trim() || !content().trim()) return
     setSaving(true)
     setError("")
+
     try {
       const source = await props.api.addTextSource({ id: props.id, title: title().trim(), content: content() }, options)
+
       if (lifetime.signal.aborted) return
       ++sourceRead
       setSources((items) => [...items.filter((s) => s.id !== source.source.id), source.source])
@@ -267,9 +301,11 @@ function NotebookEditor(
       if (!lifetime.signal.aborted) setSaving(false)
     }
   }
+
   onMount(async () => {
     try {
       const runs = await props.api.runs({ id: props.id }, options)
+
       if (!lifetime.signal.aborted)
         setHistory((known) => [...known, ...runs.filter((r) => !known.some((k) => k.id === r.id))])
     } catch (cause) {
@@ -277,30 +313,37 @@ function NotebookEditor(
         setError(isNotFoundError(cause) ? language.t("home.notebook.historyUnavailable") : String(cause))
     }
   })
+
   const openRun = async (runID: string, remaining = 10) => {
     clearTimeout(refreshTimer)
     const seq = ++runRead
     clearPassage()
     setError("")
     setStudio("active", undefined)
+
     if (run()?.id !== runID) {
       setRun(undefined)
       setStudio("title", "")
     }
+
     try {
       const result = await props.api.getRun({ id: props.id, runID }, options)
+
       if (lifetime.signal.aborted || seq !== runRead) return
       setRun(result)
+
       if (result.status === "pending" && remaining > 0)
         refreshTimer = setTimeout(() => void openRun(runID, remaining - 1), 2000)
     } catch (cause) {
       if (seq === runRead) fail(cause)
     }
   }
+
   const submit = async (kind: "ask" | StudioFormat) => {
     const directory = props.directory
     const prompt = (kind === "ask" ? question() : studio.focus[kind]).trim()
     const segmentIDs = [...selected().keys()].sort()
+
     if (!directory || !segmentIDs.length || (kind === "ask" && !prompt) || studio.sending[kind]) return
     const seq = ++runRead
     clearTimeout(refreshTimer)
@@ -310,35 +353,46 @@ function NotebookEditor(
     setRun(undefined)
     setStudio("title", "")
     setError("")
+
     try {
       // Keep only an intent ID and digest across a lost ACK/reload, never the question or source text.
       const digest = await crypto.subtle.digest(
         "SHA-256",
         new TextEncoder().encode(JSON.stringify([directory, prompt, segmentIDs])),
       )
+
       const fingerprint = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
       const key = `omnixa.notebook.${kind}.${props.id}`
       const previous = sessionStorage.getItem(key)?.split(":")
       const intentID = previous?.[0] === fingerprint && previous[1] ? previous[1] : crypto.randomUUID()
+
       if (lifetime.signal.aborted || props.directory !== directory) return
       sessionStorage.setItem(key, `${fingerprint}:${intentID}`)
       const input = { id: props.id, intentID, segmentIDs }
       const local = { ...options, headers: { "x-omnixa-directory": encodeURIComponent(directory) } }
+
       const result =
         kind === "ask"
           ? await props.api.ask({ ...input, prompt }, local)
           : await props.api.generateStudio({ ...input, format: kind, prompt: prompt || undefined }, local)
+
       if (sessionStorage.getItem(key) === `${fingerprint}:${intentID}`) sessionStorage.removeItem(key)
+
       if (lifetime.signal.aborted) return
       setHistory((items) => [
         { id: result.id, kind: result.kind, studioFormat: result.studioFormat, prompt: result.prompt },
         ...items.filter((r) => r.id !== result.id),
       ])
+
       if (props.directory !== directory) return
+
       if (kind === "ask") setQuestion("")
+
       if (kind !== "ask") setStudio("focus", kind, "")
+
       if (seq !== runRead) return
       setRun(result)
+
       if (result.status === "pending") await openRun(result.id)
     } catch (cause) {
       if (!lifetime.signal.aborted && seq === runRead)
@@ -353,24 +407,31 @@ function NotebookEditor(
       if (!lifetime.signal.aborted) setStudio("sending", kind, false)
     }
   }
+
   const loadShelf = async () => {
     const seq = ++shelfRead
     setStudio("shelf", "loading")
+
     try {
       const items = await props.api.artifacts({ id: props.id }, options)
+
       if (!lifetime.signal.aborted && seq === shelfRead) setStudio({ items, shelf: "ready" })
     } catch {
       if (!lifetime.signal.aborted && seq === shelfRead) setStudio("shelf", "error")
     }
   }
+
   const toggleShelf = () => {
     if (studio.shelf === "closed") {
       void loadShelf()
+
       return
     }
+
     ++shelfRead
     setStudio("shelf", "closed")
   }
+
   const openArtifact = (id: string) => {
     ++runRead
     clearPassage()
@@ -379,50 +440,66 @@ function NotebookEditor(
     setRun(undefined)
     setStudio("active", id)
   }
+
   const saveStudio = async () => {
     const current = run()
     const title = studio.title.trim()
+
     if (!current || !title || studio.saving) return
     setStudio("saving", true)
     setError("")
+
     try {
       const saved = await props.api.saveArtifact({ id: props.id, runID: current.id, title }, options)
+
       if (lifetime.signal.aborted) return
       setStudio("items", (items) => [saved, ...items.filter((item) => item.id !== saved.id)])
       setRun((visible) => (visible?.id === current.id ? { ...visible, artifactID: saved.id } : visible))
+
       if (studio.shelf !== "closed") await loadShelf()
     } catch (cause) {
       if (lifetime.signal.aborted || current.id !== run()?.id) return
+
       if (isConflictError(cause)) {
         await openRun(current.id)
+
         return
       }
+
       setError(language.t("home.notebook.retrySave"))
     } finally {
       if (!lifetime.signal.aborted) setStudio("saving", false)
     }
   }
+
   const historyTitle = (item: NotebookRunSummary) => {
     if (item.kind === "ask") return item.prompt
     const format = language.t(formatFor(item)?.name ?? "home.notebook.studio")
+
     return item.prompt ? language.t("home.notebook.studioHistory", { format, focus: item.prompt }) : format
   }
+
   const remove = async (sourceID: string) => {
     if (!removal() || saving()) return
     setSaving(true)
+
     try {
       await props.api.removeSource({ id: props.id, sourceID }, options)
+
       if (lifetime.signal.aborted) return
       ++sourceRead
       clearPassage()
       setDetail(undefined)
       setSelected((items) => new Map([...items].filter(([, id]) => id !== sourceID)))
       setSources((items) => items.filter((s) => s.id !== sourceID))
+
       // An open copy keeps its own text. Drop stale source labels immediately, even if the shelf read fails.
       const markDeleted = (refs: readonly NotebookCitation[]) =>
         refs.map((c) => (c.sourceID === sourceID ? { ...c, deleted: true, excerpt: "", sourceTitle: "" } : c))
+
       setStudio("items", (items) => items.map((item) => ({ ...item, citations: markDeleted(item.citations) })))
       setRun((r) => r && { ...r, citations: markDeleted(r.citations) })
+
       if (studio.shelf === "loading") void loadShelf()
       confirmRemoval(false)
       setError("")
@@ -432,31 +509,40 @@ function NotebookEditor(
       if (!lifetime.signal.aborted) setSaving(false)
     }
   }
+
   const openCitation = async (citation: NotebookCitation) => {
     const seq = ++citationRead
     setPassage(undefined)
     setError("")
+
     if (citation.deleted) {
       setPassage(language.t("home.notebook.deleted"))
+
       return
     }
+
     try {
       const version = await props.api.getVersion({ id: props.id, versionID: citation.versionID }, options)
+
       if (lifetime.signal.aborted || seq !== citationRead) return
+
       const segment =
         version.notebookID === props.id && version.id === citation.versionID && version.sourceID === citation.sourceID
           ? version.segments.find(
               (s) => s.id === citation.segmentID && s.versionID === version.id && s.ordinal === citation.ordinal,
             )
           : undefined
+
       setPassage(segment?.text ?? language.t("home.notebook.unavailable"))
     } catch (cause) {
       if (!lifetime.signal.aborted && seq === citationRead) {
         setPassage(language.t(isNotFoundError(cause) ? "home.notebook.deleted" : "home.notebook.unavailable"))
+
         if (!isNotFoundError(cause)) fail(cause)
       }
     }
   }
+
   return (
     <div class="flex min-w-0 flex-col gap-2">
       <Show when={error()}>{(msg) => <p role="alert">{msg()}</p>}</Show>
@@ -507,6 +593,7 @@ function NotebookEditor(
                       checked={selected().has(seg.id)}
                       onChange={(event) => {
                         const next = new Map(selected())
+
                         if (event.currentTarget.checked) next.set(seg.id, source().source.id)
                         else next.delete(seg.id)
                         setSelected(next)

@@ -16,6 +16,7 @@ export function createSessionTimelineInteraction(session: SessionModel) {
   const language = useLanguage()
   const content = useSessionContent()
   const location = useLocation<{ reveal?: string }>()
+
   const timeline = createTimelineModel({
     session,
     onHistoryError() {
@@ -55,6 +56,7 @@ export function createSessionTimelineInteraction(session: SessionModel) {
   // The single source of truth for "follow the newest content". The virtualizer pins and unpins
   // it from scroll geometry; everything else only expresses explicit intent.
   const pinned = () => state.follow.sessionKey !== session.identity.sessionKey() || state.follow.pinned
+
   const pin = () => {
     // Programmatic geometry can reach the bottom of a short history without revoking the reader's selection.
     if (state.messageID && messageMark === scrollMark) return
