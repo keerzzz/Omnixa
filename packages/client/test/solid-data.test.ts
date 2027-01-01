@@ -1966,6 +1966,70 @@ test.skipIf(isServer).each(["API replaced", "disposed", "model event", "executor
   },
 )
 
+test.each(["saved", "failed", "refreshed", "deleted", "disconnected"] as const)(
+  "orders overlapping renames when the first request is %s",
+  async (first) => {
+    const initial = { ...session(0), title: "Original" }
+    const started = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<Response>()
+    const next = Promise.withResolvers<Response>()
+    const writes: Request[] = []
+    const reads =
+      first === "refreshed" ? [Response.json({ data: { ...initial, time: { created: 0, updated: 1 } } })] : []
+    const setup = taskFixture((request) => {
+      if (request.method === "GET") return reads.shift() ?? new Response("offline", { status: 503 })
+      writes.push(request)
+      if (writes.length > 1) return next.promise
+      started.resolve()
+      return reply.promise
+    })
+    const sessions = setup.data.session
+    try {
+      sessions.remember(structuredClone(initial))
+      const a = sessions.rename(initial, "First")
+      await started.promise
+      const b = sessions.rename(initial, "Second")
+      if (first === "refreshed") {
+        sessions.invalidate(initial.id)
+        await sessions.sync(initial.id)
+        expect(sessions.get(initial.id)?.time.updated).toBe(1)
+      }
+      if (first === "disconnected")
+        setup.owner.api = Omnixa.make({
+          baseUrl: "http://replacement.local",
+          fetch: async () => new Response(null, { status: 503 }),
+        })
+      if (first === "deleted") {
+        setup.emit({ id: "evt_deleted", type: "session.deleted", created: 1, data: { sessionID: initial.id } })
+        sessions.remember({ ...initial, title: "Replacement", time: { created: 2, updated: 2 } })
+      }
+      const finished = Promise.allSettled([a, b])
+      reply.resolve(new Response(null, { status: first === "failed" ? 503 : 204 }))
+      await a.catch(() => undefined)
+      next.resolve(new Response(null, { status: 204 }))
+      const results = await finished
+      expect(results[0].status).toBe(first === "failed" ? "rejected" : "fulfilled")
+      if (first === "deleted" || first === "disconnected") {
+        expect(results[1]).toMatchObject({ status: "rejected", reason: { reason: "Transport" } })
+        expect(writes).toHaveLength(1)
+        expect(sessions.get(initial.id)?.title).toBe(first === "deleted" ? "Replacement" : "Original")
+        return
+      }
+      expect(results[1].status).toBe("fulfilled")
+      await expect(sessions.sync(initial.id)).rejects.toMatchObject({ reason: "UnexpectedStatus" })
+      expect(await Promise.all(writes.map((request) => request.json()))).toEqual([
+        { title: "First" },
+        { title: "Second" },
+      ])
+      expect(sessions.get(initial.id)?.title).toBe("Second")
+    } finally {
+      reply.resolve(new Response(null, { status: 503 }))
+      next.resolve(new Response(null, { status: 503 }))
+      setup.dispose()
+    }
+  },
+)
+
 for (const operation of ["executor", "execution-source"] as const) {
   const cases = [
     ["early", false],

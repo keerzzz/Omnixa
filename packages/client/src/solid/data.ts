@@ -1135,6 +1135,7 @@ export function createData(config: CreateDataInput) {
   // this so a prompt sent to a still-creating session waits for the session
   // to exist server-side instead of failing with "not found".
   const creating = new Map<string, Promise<unknown>>()
+  const renaming = new Map<string, { client: OmnixaClient; pending?: Promise<void> }>()
 
   // Per-session send chain: prompts and compactions must be admitted in
   // submission order. Each waits for the previous POST to settle, so one
@@ -1463,6 +1464,7 @@ export function createData(config: CreateDataInput) {
 
   function removeSession(sessionID: string) {
     creating.delete(sessionID)
+    renaming.delete(sessionID)
     sessionOutbox.delete(sessionID)
     pendingRenames.delete(sessionID)
     activeUpdates?.set(sessionID, undefined)
@@ -3000,27 +3002,41 @@ export function createData(config: CreateDataInput) {
       captureReply(id: string) {
         return captureReply(id, api())
       },
-      async rename(session: SessionInfo, title: string) {
+      rename(session: SessionInfo, title: string) {
         const client = api()
         const id = session.id
-        const original = result.session.get(id) ?? session
-        // Creation and selection can change time.updated without changing the title.
-        const before = { title: original.title, epoch: titleReadCutoff.get(id) }
-        const pending = pendingRenames.get(id)
-        await client.session.update({ sessionID: id, title })
-        if (disposed || api() !== client || store.session.removed[id]) return
+        // Session snapshots can be replaced by reads and events. Only deletion or a client change ends a queue.
+        const previous = renaming.get(id)
+        const queue = previous?.client === client ? previous : { client, pending: undefined }
+        renaming.set(id, queue)
+        const owned = () => !disposed && api() === client && !store.session.removed[id] && renaming.get(id) === queue
+        const save = async () => {
+          if (!owned()) throw new ClientError("Transport", { detail: "Session rename owner changed" })
+          const original = result.session.get(id) ?? session
+          // Creation and selection can change time.updated without changing the title.
+          const before = { title: original.title, epoch: titleReadCutoff.get(id) }
+          const pending = pendingRenames.get(id)
+          await client.session.update({ sessionID: id, title })
+          if (!owned()) return
 
-        // Only an event already seen at submission is superseded by this acknowledgement.
-        if (pending && pendingRenames.get(id) === pending) pendingRenames.delete(id)
-        const expected = pending?.applied ?? before
-        const current = result.session.get(id) ?? session
-        const unchanged = current.title === expected.title && titleReadCutoff.get(id) === expected.epoch
-        if (unchanged) result.session.remember({ ...current, title }, "rename")
-        if (!unchanged) bindTitleRefresh(id)
+          // Only an event already seen at submission is superseded by this acknowledgement.
+          if (pending && pendingRenames.get(id) === pending) pendingRenames.delete(id)
+          const expected = pending?.applied ?? before
+          const current = result.session.get(id) ?? session
+          const unchanged = current.title === expected.title && titleReadCutoff.get(id) === expected.epoch
+          if (unchanged) result.session.remember({ ...current, title }, "rename")
+          if (!unchanged) bindTitleRefresh(id)
 
-        // Recover the canonical Home sort time even if this client's rename event was missed.
-        result.session.invalidate(id)
-        void result.session.sync(id).catch(() => undefined)
+          // Recover the canonical Home sort time even if this client's rename event was missed.
+          result.session.invalidate(id)
+          void result.session.sync(id).catch(() => undefined)
+        }
+        // PATCH returns no revision. Order writes to the same Session even if a refresh fails or an event is lost.
+        const request = queue.pending ? queue.pending.then(save, save) : save()
+        queue.pending = request
+        return request.finally(() => {
+          if (renaming.get(id) === queue && queue.pending === request) renaming.delete(id)
+        })
       },
       async verifyReference(sessionID: string): Promise<SessionInfo | undefined> {
         const client = api()
