@@ -167,6 +167,8 @@ export function PromptWorkspaceSelector(props: {
             <Menu.Content
               ref={workspaceMenuRef}
               class="w-[200px]"
+              // The menu list already owns initial focus. A second focus from the scope can close the submenu.
+              onOpenAutoFocus={(event) => event.preventDefault()}
               onPointerDownOutside={() => workspaceDismiss.preventTriggerRestore()}
               onFocusOutside={() => workspaceDismiss.preventTriggerRestore()}
               onCloseAutoFocus={(event) => workspaceDismiss.onCloseAutoFocus(event)}
