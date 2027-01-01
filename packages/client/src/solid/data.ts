@@ -1858,12 +1858,16 @@ export function createData(config: CreateDataInput) {
             const key = `session:${sessionID}`
             const family = sync.pending(`session.family:${sessionID}`)
             if (sessionOutbox.has(sessionID) && !sync.pending(key)) sync.invalidate(key)
+            let title = event.data.title
             // Only an explicit invalidation warrants a replacement, even if the discarded GET failed.
             for (;;) {
-              const load = sync.wait(key) ?? result.session.sync(sessionID)
+              const load = sync.wait(key) ?? result.session.readback(sessionID)
               const reading = sync.pending(key)
               const [row, children] = await Promise.allSettled([load, family?.promise])
               if (disposed || api() !== client || pendingRenames.get(sessionID) !== rename) return
+              // Only an accepted GET started after this event can settle a timestamp tie.
+              if (row.status === "fulfilled" && row.value?.time.updated === event.created)
+                title = row.value.title ?? title
               // A failed refresh leaves a confirmed row available for the event's own title.
               if (store.session.info[sessionID] && !sessionOutbox.has(sessionID)) break
               if (children.status === "rejected" && !family?.invalidated) throw children.reason
@@ -1872,10 +1876,10 @@ export function createData(config: CreateDataInput) {
             }
             const session = store.session.info[sessionID]
             const updated = Math.max(session.time.updated, event.created)
-            rename.applied = { title: event.data.title, epoch: ++sessionReadEpoch }
+            rename.applied = { title, epoch: ++sessionReadEpoch }
             titleReadCutoff.set(sessionID, rename.applied.epoch)
             setStore("session", "info", sessionID, {
-              title: event.data.title,
+              title,
               time: { ...session.time, updated },
             })
           } finally {

@@ -1032,6 +1032,35 @@ function sessionRenamed(info: SessionInfo & { title: string }, seq: number): Omn
   }
 }
 
+test.each(["before", "after"] as const)("resolves tied titles when the GET starts %s the rename", async (start) => {
+  const earlier = { ...session(0), title: "Earlier title", time: { created: 0, updated: 1 } }
+  const generated = { ...earlier, title: "Generated title" }
+  const manual = { ...earlier, title: "Manual title" }
+  const release = Promise.withResolvers<Response>()
+  const setup = taskFixture(() => release.promise)
+  const sessions = setup.data.session
+  try {
+    sessions.remember(session(0))
+    sessions.invalidate(earlier.id)
+    const reply = sessions.captureReply(earlier.id)
+    const prior = start === "before" ? sessions.sync(earlier.id) : undefined
+    if (prior) await wait(() => setup.requests.length === 1)
+    setup.emit(sessionRenamed(generated, 1))
+    await wait(() => setup.requests.length === 1)
+    const joined = sessions.sync(earlier.id)
+    release.resolve(Response.json({ data: prior ? earlier : manual }))
+    await Promise.all([prior, joined])
+    expect(setup.requests).toHaveLength(1)
+    const expected = prior ? generated.title : manual.title
+    expect(sessions.get(earlier.id)?.title).toBe(expected)
+    reply(earlier)
+    expect(sessions.get(earlier.id)?.title).toBe(expected)
+  } finally {
+    release.resolve(Response.json({ data: earlier }))
+    setup.dispose()
+  }
+})
+
 test.each(["family", "parent", "all children", "later page", "deleted", "same URL"] as const)(
   "protects a confirmed title from a held %s read without losing other rows",
   async (mode) => {
