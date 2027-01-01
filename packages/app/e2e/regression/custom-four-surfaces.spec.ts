@@ -25,7 +25,7 @@ import { CustomCompositionFixture } from "../utils/custom-composition"
 import { CustomProfileFixture } from "../utils/custom-profile"
 import { selectGlobalMode } from "../utils/home-mode"
 import { openSidePanel } from "../utils/side-panel"
-import { mockWorkspace } from "../utils/workspace"
+import { abortNextDraftWrite, mockWorkspace } from "../utils/workspace"
 import { installSseTransport } from "../utils/sse-transport"
 import { expectAppVisible } from "../utils/waits"
 
@@ -997,6 +997,41 @@ test("Custom AI drafts carry the selected location and composition identities wi
   expect(await expectAiDraftContext(page, directory, profile)).toBe(composeDraftText)
   await expect(agent).toContainText("plan")
   expect(mutations).toEqual([])
+})
+
+test("Custom keeps the task and opens no draft when the prefilled write is aborted", async ({ page }) => {
+  const errors: string[] = []
+  const mutations: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+
+    if (request.method() === "POST" && /^\/(?:custom-(?:composition|profile)|api\/session)(?:\/|$)/.test(path))
+      mutations.push(path)
+  })
+  await mockWorkspace(page, { name: "Refused draft", sessions: [], seed: { tabs: [] } })
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Refused draft" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const task = use.getByRole("textbox", { name: "Task instructions", exact: true })
+  const discuss = use.getByRole("button", { name: "Discuss in Chat", exact: true })
+  await task.fill("Keep this task when storage fails")
+  await expect(discuss).toBeEnabled()
+  const url = page.url()
+  const tabs = page.locator("[data-titlebar-tab-slot]")
+  const titles = await tabs.allTextContents()
+  await using write = await abortNextDraftWrite(page)
+  await discuss.click()
+  expect(await write.evaluate((state) => state.aborted)).toMatch(/^omnixa\.draft\..+:draft:prompt$/)
+  await expect(page).toHaveURL(url)
+  await expect(page.getByText("Request failed", { exact: true })).toBeVisible()
+  await expect(task).toHaveValue("Keep this task when storage fails")
+  await expect(discuss).toBeEnabled()
+  await expect(page.locator('[data-component="new-session"]')).toHaveCount(0)
+  expect(await tabs.allTextContents()).toEqual(titles)
+  expect(mutations).toEqual([])
+  expect(errors).toEqual([])
 })
 
 test("Custom AI draft handoff discards held hydration after changing the selected project", async ({
