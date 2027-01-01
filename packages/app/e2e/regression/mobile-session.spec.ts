@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import { seed, sessionHref, type SeedInput } from "../utils/app"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { fileNode } from "../utils/workspace"
-import { openSidePanel } from "../utils/side-panel"
+import { openSidePanel, selectMobileOption } from "../utils/side-panel"
 
 // The source and target sessions; the child session is not a home row.
 const rows = 2
@@ -111,7 +111,7 @@ for (const position of ["top", "bottom"] as const) {
     await expect(more).toBeFocused()
     await expect(picker).toHaveText("Session")
     await more.press("Enter")
-    await views.getByRole("button", { name: "Usage", exact: true }).click()
+    await selectMobileOption(views, "Usage")
     await expect(views).toBeHidden()
     await expect(picker).toHaveText("More...")
     await expect(page.getByRole("tab", { name: "Context Composition", exact: true })).toHaveAttribute(
@@ -130,7 +130,7 @@ for (const position of ["top", "bottom"] as const) {
     await expect(views.getByRole("button", { name: "Usage", exact: true })).toHaveAttribute("aria-pressed", "true")
     await expect(views.getByRole("button", { name: "Status", exact: true })).toHaveCount(0)
     await views.evaluate((element) => element.setAttribute("data-drawer-probe", "single"))
-    await views.getByRole("button", { name: "Session details", exact: true }).click()
+    await selectMobileOption(views, "Session details")
     const details = page.getByRole("dialog", { name: "Session details", exact: true })
     await expect(details).toHaveAttribute("data-drawer-probe", "single")
     await expect(page.getByRole("dialog")).toHaveCount(1)
@@ -145,14 +145,14 @@ for (const position of ["top", "bottom"] as const) {
     await expect(details).toBeHidden()
     await expect(more).toBeFocused()
     await more.click()
-    await views.getByRole("button", { name: "Session details", exact: true }).click()
+    await selectMobileOption(views, "Session details")
     await expect(details.getByRole("button", { name: "No changes", exact: true })).toBeVisible()
     await expect(details).not.toHaveAttribute("data-transitioning")
     await page.keyboard.press("Escape")
     await expect(details).toBeHidden()
     await expect(more).toBeFocused()
     await more.click()
-    await views.getByRole("button", { name: "Session details", exact: true }).click()
+    await selectMobileOption(views, "Session details")
     await details.getByRole("button", { name: "No changes", exact: true }).click()
     await expect(details).toBeHidden()
     await expect(picker).toHaveText("Changes")
@@ -161,14 +161,14 @@ for (const position of ["top", "bottom"] as const) {
     await expect(page.locator('[data-slot="session-review-header"]')).toHaveCSS("padding-left", "8px")
     await expect(composer).toBeHidden()
     await more.click()
-    await views.getByRole("button", { name: "Session details", exact: true }).click()
+    await selectMobileOption(views, "Session details")
     await details.getByRole("button", { name: "No changes", exact: true }).click()
     await expect(details).toBeHidden()
     await expect(picker).toHaveText("Changes")
     await expect(page.getByText("No uncommitted changes yet", { exact: true })).toBeVisible()
 
     await more.click()
-    await views.getByRole("button", { name: "Files", exact: true }).click()
+    await selectMobileOption(views, "Files")
     await expect(views).toBeHidden()
     await expect(picker).toHaveText("More...")
     await expect(page.getByRole("combobox", { name: "Filter files", exact: true })).toBeVisible()
@@ -176,7 +176,7 @@ for (const position of ["top", "bottom"] as const) {
 
     await more.click()
     await expect(views.getByRole("button", { name: "Files", exact: true })).toHaveAttribute("aria-pressed", "true")
-    await views.getByRole("button", { name: "Terminal", exact: true }).click()
+    await selectMobileOption(views, "Terminal")
     await expect(views).toBeHidden()
     const panel = page.locator("#terminal-panel")
     await expect(panel).toHaveAttribute("data-opened", "true")
@@ -226,7 +226,7 @@ for (const position of ["top", "bottom"] as const) {
     }
 
     await more.click()
-    await views.getByRole("button", { name: "Usage", exact: true }).click()
+    await selectMobileOption(views, "Usage")
     await expect(page.getByRole("tab", { name: "Context Composition", exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -236,14 +236,14 @@ for (const position of ["top", "bottom"] as const) {
     await openTab(fixture.expected.sourceTitle, more)
     await expect(picker).toHaveText("Session")
     await more.click()
-    await views.getByRole("button", { name: "Files", exact: true }).click()
+    await selectMobileOption(views, "Files")
     await expect(picker).toHaveText("More...")
     await openTab(fixture.expected.targetTitle)
     await expect(picker).toHaveText("Session")
     await openTab(fixture.expected.sourceTitle)
     await expect(picker).toHaveText("Session")
     await more.click()
-    await views.getByRole("button", { name: "Files", exact: true }).click()
+    await selectMobileOption(views, "Files")
     await expect(picker).toHaveText("More...")
     await openTabs()
     await drawer.getByRole("button", { name: "Home", exact: true }).click()
@@ -285,12 +285,12 @@ test("the summary's changes row switches the view and keeps the side tabs", asyn
   const more = tabs.getByRole("tab", { name: "More...", exact: true })
   const views = page.getByRole("dialog", { name: "More options", exact: true })
   await more.click()
-  await views.getByRole("button", { name: "Session details", exact: true }).click()
+  await selectMobileOption(views, "Session details")
   await details.getByRole("button", { name: "No changes", exact: true }).click()
   await expect(details).toBeHidden()
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Changes")
   await more.click()
-  await views.getByRole("button", { name: "Files", exact: true }).click()
+  await selectMobileOption(views, "Files")
   await expect(
     page.getByRole("tablist", { name: "Open files", exact: true }).getByRole("tab", { name: "README.md", exact: true }),
   ).toHaveAttribute("aria-selected", "true")
@@ -307,7 +307,7 @@ test("the summary's changes row switches the view and keeps the side tabs", asyn
   await expect(launcher).toHaveAttribute("aria-selected", "true")
   await page.setViewportSize({ width: 390, height: 844 })
   await more.click()
-  await views.getByRole("button", { name: "Files", exact: true }).click()
+  await selectMobileOption(views, "Files")
   const files = page.locator('[data-slot="session-mobile-files"]')
   await files
     .locator('[data-slot="session-mobile-files-header"]')
@@ -338,7 +338,7 @@ test("a narrow-screen palette pick keeps the view and dock, and the side region 
   const terminal = page.locator("#terminal-panel")
   const views = page.getByRole("dialog", { name: "More options", exact: true })
   await tabs.getByRole("tab", { name: "More...", exact: true }).click()
-  await views.getByRole("button", { name: "Terminal", exact: true }).click()
+  await selectMobileOption(views, "Terminal")
   await expect(views).toBeHidden()
   await expect(terminal.locator("textarea")).toBeEditable()
   await page.keyboard.press("ControlOrMeta+p")
