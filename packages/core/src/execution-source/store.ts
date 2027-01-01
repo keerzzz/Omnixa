@@ -193,6 +193,23 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
         sql`json_extract(${EventTable.data}, '$.inboxID') = ${message.id}`,
       ),
     )
+  // For deliveries projected before upgrade, only the last matching admission before this
+  // message can identify its generation. A dispatch may already exist by delivery time.
+  const enqueued = SessionEvent.InboxEnqueued
+  const legacyAdmission = db
+    .select({ seq: EventTable.seq })
+    .from(EventTable)
+    .where(
+      and(
+        eq(EventTable.aggregate_id, sessionID),
+        eq(EventTable.type, Event.versionedType(enqueued.type, enqueued.durable.version)),
+        lt(EventTable.seq, message.seq),
+        sql`json_extract(${EventTable.data}, '$.inboxID') = ${message.id}`,
+      ),
+    )
+    .orderBy(desc(EventTable.seq))
+    .limit(1)
+  const admission = sql<number | null>`coalesce(${result.enqueued_seq}, ${legacyAdmission})`
   // A legacy execution can survive both a revert and a projection upgrade. A record before the
   // current enqueue proves it belongs to a different input, even when the input IDs match.
   const update = SessionEvent.ExternalExecutionUpdated
@@ -203,7 +220,7 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
       and(
         eq(EventTable.aggregate_id, sessionID),
         eq(EventTable.type, Event.versionedType(update.type, update.durable.version)),
-        lt(EventTable.seq, result.enqueued_seq),
+        lt(EventTable.seq, admission),
         sql`json_extract(${EventTable.data}, '$.execution.executionID') = ${execution.execution_id}`,
       ),
     )
@@ -246,8 +263,8 @@ export const implicitInputSources = Effect.fn("ExecutionSourceStore.implicitInpu
         eq(execution.session_id, sessionID),
         eq(execution.input_id, message.id),
         or(
-          isNull(result.enqueued_seq),
-          eq(execution.input_enqueued_seq, result.enqueued_seq),
+          isNull(admission),
+          eq(execution.input_enqueued_seq, admission),
           and(isNull(execution.input_enqueued_seq), notExists(earlierExecution)),
         ),
         // Before the assistant exists, the write-ahead dispatch owns the input.

@@ -5870,6 +5870,7 @@ describe("SessionRunnerLLM", () => {
     "retained external input",
     "reused ID followed by a failed local prompt",
     "legacy execution followed by a failed local prompt",
+    "failure before upgrade after input reuse",
   ]) {
     scenario(`resolves automatic title ownership after a pre-receipt crash with a ${next}`, function* (s) {
       yield* prepareTitleGeneration
@@ -6067,7 +6068,8 @@ describe("SessionRunnerLLM", () => {
         return
       }
 
-      if (legacy || next === "reused ID followed by a failed local prompt") {
+      const lateUpgrade = next === "failure before upgrade after input reuse"
+      if (legacy || lateUpgrade || next === "reused ID followed by a failed local prompt") {
         yield* s.llm.push(Stream.fail(invalidRequest()), Stream.fail(invalidRequest()))
         expect((yield* s.resume.pipe(Effect.exit))._tag).toBe("Failure")
         expect(s.requests).toHaveLength(2)
@@ -6078,6 +6080,7 @@ describe("SessionRunnerLLM", () => {
           error: { type: "unknown", message: "Local prompt failed" },
         })
         expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({ status: "failed" })
+        if (lateUpgrade) yield* upgrade
         expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])).get(inputID)).toBe(
           "builtin",
         )
