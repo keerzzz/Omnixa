@@ -40,7 +40,7 @@ export const constructor = <R>(builtins: Builtins, proto: Obj, options: NativeOp
 }
 
 /** The `call` of a constructor that JS requires to be invoked with `new`. */
-export const requiresNew = (name: string) => (): Effect.Effect<never, unknown, never> =>
+export const requiresNew = (name: string) => (): Effect.Effect<never, unknown> =>
   Effect.sync(() => {
     throw typeError(`Constructor ${name} requires 'new'.`)
   })

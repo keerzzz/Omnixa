@@ -319,8 +319,9 @@ reject }` object.
       everything else as its string form (`o[null]` is `o["null"]`), in reads, writes, literals, `in`, and
       destructuring.
 - [x] `Object.keys`, `Object.values`, `Object.entries`, `Object.hasOwn`, `Object.assign`, and `Object.fromEntries`, with
-      synchronous iterator support for `fromEntries`. Sources follow ToObject: strings enumerate by index, other
-      primitives and wrappers contribute nothing, and `null`/`undefined` throw. `Object.assign` accepts array
+      synchronous iterator support for `fromEntries`. Strings enumerate by UTF-16 code unit, including in object
+      spread, object rest and `for...in`. Other primitives and wrappers contribute nothing, and `null`/`undefined`
+      throw when converted to objects. `Object.assign` accepts array
       targets for index keys only; a primitive target is a `TypeError` rather than a boxed object.
 - [x] `Object.keys` over arrays and tool references.
 - [x] Object identity is preserved by in-CodeMode Object helpers.

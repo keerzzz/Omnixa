@@ -805,7 +805,7 @@ describe("Test262-adapted String search and extraction behavior", () => {
       const actual = await value(item.code)
       if (!Array.isArray(actual)) throw new Error(`expected assertion values for ${item.path}`)
       expect(actual.length, "adapted assertion count").toBe(item.expected.length)
-      item.expected.forEach((expected, index) => expect(actual[index], item.labels[index]!).toEqual(expected))
+      item.expected.forEach((expected, index) => expect(actual[index], item.labels[index]).toEqual(expected))
     })
   }
 })

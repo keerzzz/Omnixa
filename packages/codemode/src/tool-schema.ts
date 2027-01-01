@@ -96,8 +96,8 @@ const docTags = (schema: JsonSchema): Array<string> => {
 const docLines = (schema: JsonSchema, width: number): Array<string> => {
   const summary = docTags(schema).join(" ")
   const lines = (schema.description ?? "").split("\n").map((line) => line.replace(/\s+$/, ""))
-  while (lines.length > 0 && lines[0]!.trim() === "") lines.shift()
-  while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop()
+  while (lines.length > 0 && lines[0].trim() === "") lines.shift()
+  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop()
   const inline = lines.length === 1 ? `${lines[0]}${lines[0].endsWith(".") ? "" : "."} ${summary}` : summary
   return summary && lines.length === 1 && !summary.includes("\n") && width + inline.length + 7 <= 120
     ? [inline]

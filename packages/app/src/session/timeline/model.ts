@@ -1,4 +1,4 @@
-import { createMemo, createResource, type Accessor } from "solid-js"
+import { createMemo, createResource, createSignal, type Accessor } from "solid-js"
 import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { useData } from "@/runtime/server/current"
 import { getSessionMessageHandoff } from "@/session/handoff"
@@ -8,8 +8,13 @@ const leadingTurnPageDelay = 200
 
 const leadingTurnPageLimit = 3
 
-export function createTimelineModel(input: { session: Pick<SessionModel, "identity" | "history" | "ownership"> }) {
+export function createTimelineModel(input: {
+  session: Pick<SessionModel, "identity" | "history" | "ownership">
+  onHistoryError: () => void
+}) {
   const data = useData()
+  const [reading, setReading] = createSignal<string>()
+  let failed: { key: string; first: string | undefined } | undefined
 
   const [resource] = createResource(
     () => input.session.identity.sessionID(),
@@ -20,12 +25,12 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
       await enrichLeadingTurn({
         current: owner.current,
         messages: () => data.session.message.list(id),
-        more: () => data.session.message.more(id),
-        loading: () => data.session.message.loading(id),
-        loadMore: () => data.session.message.loadMore(id),
+        more,
+        loading,
+        loadMore: () => loadMore(id),
         pause: () => new Promise((resolve) => setTimeout(resolve, leadingTurnPageDelay)),
         maxPages: leadingTurnPageLimit,
-      }).catch(() => undefined)
+      })
 
       return id
     },
@@ -47,13 +52,37 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
   const more = () => {
     const id = input.session.identity.sessionID()
 
-    return id ? data.session.message.more(id) : false
+    if (!id || !data.session.message.more(id)) return false
+
+    // Older pages prepend. A new message at the tail leaves the failed boundary unchanged.
+    return failed?.key !== input.session.ownership.key() || failed.first !== data.session.message.list(id)[0]?.id
   }
 
   const loading = () => {
     const id = input.session.identity.sessionID()
 
-    return id ? data.session.message.loading(id) : false
+    return !!id && (reading() === input.session.ownership.key() || data.session.message.loading(id))
+  }
+
+  const allowRetry = () => {
+    failed = undefined
+  }
+
+  const loadMore = async (id: string) => {
+    const owner = input.session.ownership.capture()
+    const first = data.session.message.list(id)[0]?.id
+
+    // Client clears loading before rejecting. Keep all automatic readers gated through that transition.
+    setReading(owner.key)
+    try {
+      await data.session.message.loadMore(id)
+    } catch {
+      if (!owner.current()) return
+      failed = { key: owner.key, first }
+      input.onHistoryError()
+    } finally {
+      if (owner.current()) setReading(undefined)
+    }
   }
 
   const loadOlder = async (options?: { before?: () => void; after?: (done: boolean) => void }) => {
@@ -61,14 +90,14 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
       sessionID: input.session.identity.sessionID,
       more,
       loading,
-      loadMore: (id) => data.session.message.loadMore(id),
+      loadMore,
       before: options?.before,
       after: options?.after,
     })
   }
 
   return {
-    history: { loadOlder, loading, more },
+    history: { loadOlder, loading, more, allowRetry },
     lastUserMessage: input.session.history.lastUserMessage,
     messages: input.session.history.messages,
     ready,

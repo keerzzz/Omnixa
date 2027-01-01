@@ -25,6 +25,7 @@ import { createErrorValue, isErrorType } from "../interpreter/intrinsics.js"
 import { describeValue } from "../interpreter/references.js"
 import type { Interpreter } from "../interpreter/interpreter.js"
 import { ToolReference } from "../tool-runtime.js"
+import { sparseItems } from "./array.js"
 
 // WebIDL DOMString conversion: a missing argument is a TypeError, anything else stringifies. Invalid input is a
 // TypeError as well; browsers throw a DOMException named InvalidCharacterError, which CodeMode does not have.
@@ -90,7 +91,7 @@ export const structuredCloneGlobal = <R>(ctx: Interpreter<R>) =>
         throw typeError(`DataCloneError: ${describeValue(value)} could not be cloned.`)
       }
       const copy = remember(
-        value instanceof Arr ? new Arr(builtins.Array, new Array(value.items.length)) : new Obj(builtins.Object),
+        value instanceof Arr ? new Arr(builtins.Array, sparseItems(value.items.length)) : new Obj(builtins.Object),
       )
       for (const [key, item] of entries(value)) define(copy, key, clone(item))
       return copy

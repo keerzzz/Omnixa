@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import { CodeMode, Extension, Tool } from "../src/index.js"
 
+class Handle {
+  constructor(readonly path: string) {}
+}
+
 const held: Array<unknown> = []
 const config = { retries: 3, nested: { deep: true } }
 const requests: Array<unknown> = []
@@ -93,9 +97,9 @@ describe("extension functions", () => {
   })
 
   test("a class global is only a function; calling it throws the host TypeError", async () => {
-    const target = CodeMode.make({ extensions: [Extension.make({ name: "cls", globals: { Bag: class Bag {} } })] })
-    expect((await failure(`Bag()`, target)).message).toContain("without")
-    expect((await failure(`new Bag()`, target)).message).toContain("new Bag(...) is not supported")
+    const target = CodeMode.make({ extensions: [Extension.make({ name: "cls", globals: { Handle } })] })
+    expect((await failure(`Handle("x")`, target)).message).toContain("without")
+    expect((await failure(`new Handle("x")`, target)).message).toContain("new Handle(...) is not supported")
   })
 })
 
@@ -246,11 +250,10 @@ describe("values are converted at the boundary, never shared", () => {
   })
 
   test("a class instance cannot come out", async () => {
-    class Other {}
     const target = CodeMode.make({
-      extensions: [Extension.make({ name: "odd", globals: { detached: () => new Other() } })],
+      extensions: [Extension.make({ name: "odd", globals: { detached: () => new Handle("x") } })],
     })
-    expect((await failure(`detached()`, target)).message).toContain("produced a Other, which the program cannot hold")
+    expect((await failure(`detached()`, target)).message).toContain("produced a Handle, which the program cannot hold")
   })
 })
 
@@ -275,7 +278,6 @@ describe("host errors", () => {
   })
 
   test("a host Error arrives with its cause and own data; what cannot cross is left behind", async () => {
-    class Handle {}
     const target = CodeMode.make({
       extensions: [
         Extension.make({
@@ -287,7 +289,7 @@ describe("host errors", () => {
                 errno: -2,
                 path: "x",
                 detail: { retried: true },
-                handle: new Handle(),
+                handle: new Handle("x"),
                 retry: () => 1,
               })
               throw new Error("open failed", { cause: error })

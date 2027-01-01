@@ -30,7 +30,7 @@ export const invoke = (plan: Plan, input: unknown): Effect.Effect<unknown, unkno
       )
     const text = yield* readResponseBody(response, plan)
     const mediaType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase()
-    const json = mediaType === "application/json" || mediaType?.endsWith("+json") === true
+    const json = mediaType === "application/json" || mediaType?.endsWith("+json")
     const decoded = text === "" ? Option.some(null) : json ? decodeJson(text) : Option.none()
     const parsed = json ? Option.getOrElse(decoded, () => text) : text === "" ? null : text
     if (response.status < 200 || response.status >= 300) {
@@ -57,7 +57,13 @@ const buildRequest = (
 ): Effect.Effect<HttpClientRequest.HttpClientRequest, ToolError> =>
   Effect.gen(function* () {
     // Validate model input before auth resolution can refresh credentials.
-    const url = buildUrl(plan, input)
+    const url = yield* Effect.try({
+      try: () => buildUrl(plan, input),
+      catch: (cause) => {
+        if (!(cause instanceof URIError)) throw cause
+        return toolError(`Invalid path parameter encoding for ${plan.operation.method} ${plan.operation.path}.`, cause)
+      },
+    })
     if (url instanceof ToolError) return yield* Effect.fail(url)
     const missing = plan.fields.find(
       (field) => field.required && field.location !== "path" && own(input, field.inputName) === undefined,
@@ -223,15 +229,18 @@ const buildUrl = (plan: Plan, input: Readonly<Record<string, unknown>>): string 
   return url
 }
 
+const isScalar = (item: unknown) =>
+  item === null || typeof item === "string" || typeof item === "number" || typeof item === "boolean"
+
 const serializeSimple = (
   field: Plan["fields"][number],
   value: unknown,
   encode: (value: string) => string,
 ): string | ToolError => {
   const scalar = (item: unknown): string | ToolError =>
-    item !== null && typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean"
-      ? toolError(`Parameter '${field.inputName}' contains an unsupported nested value.`)
-      : encode(String(item))
+    isScalar(item)
+      ? encode(String(item))
+      : toolError(`Parameter '${field.inputName}' contains an unsupported nested value.`)
   if (Array.isArray(value)) {
     const items = value.map(scalar)
     const invalid = items.find((item): item is ToolError => item instanceof ToolError)
@@ -255,7 +264,7 @@ const serializeQuery = (
     if (!isRecord(value)) return toolError(`Deep-object parameter '${field.inputName}' must be an object.`)
     const parameters: Array<readonly [string, string]> = []
     for (const [name, item] of Object.entries(value)) {
-      if (item === undefined || (item !== null && typeof item === "object")) {
+      if (!isScalar(item)) {
         return toolError(`Deep-object parameter '${field.inputName}' contains an unsupported nested value.`)
       }
       parameters.push([`${field.name}[${name}]`, String(item)])
@@ -269,7 +278,7 @@ const serializeQuery = (
     }
     const parameters: Array<readonly [string, string]> = []
     for (const item of value) {
-      if (item !== null && typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean") {
+      if (!isScalar(item)) {
         return toolError(`Parameter '${field.inputName}' contains an unsupported nested value.`)
       }
       parameters.push([field.name, String(item)])
@@ -279,7 +288,7 @@ const serializeQuery = (
   if (isRecord(value) && field.explode) {
     const parameters: Array<readonly [string, string]> = []
     for (const [name, item] of Object.entries(value)) {
-      if (item === undefined || (item !== null && typeof item === "object")) {
+      if (!isScalar(item)) {
         return toolError(`Query parameter '${field.inputName}' contains an unsupported nested value.`)
       }
       parameters.push([name, String(item)])
