@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { copyFileSync } from "node:fs"
 import { Service, type EnsureReason } from "../src/promise/service"
 import { expectPortAvailable, serviceFixture } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
@@ -346,3 +347,49 @@ test("stop waits for the original process while preserving a newly registered su
     await stopping
   }
 }, 20_000)
+
+test("native automatic replacement preserves the registration until a successor publishes", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  const old = fixture.spawn("old")
+  await fixture.waitForFile()
+  const original = await Bun.file(registration).json()
+  const starting = ensure({ file: registration, version: "test", command: fixture.command("controlled") })
+
+  await fixture.waitForFile(registration + ".signal")
+  await old.exited
+  // The first contender starts only after termination has returned.
+  const [contender] = await fixture.waitForStarts(1)
+  if (contender === undefined) throw new Error("Missing startup contender")
+  const previous = (await Bun.file(registration).exists()) ? await Bun.file(registration).json() : undefined
+  await fixture.release(contender, "ready")
+  const endpoint = await starting
+  const info = await Bun.file(registration).json()
+  fixture.track(info.pid)
+
+  expect(previous).toEqual(original)
+  expect(info.pid).toBe(contender)
+  expect(endpoint.url).toBe(info.url)
+  expect(info.version).toBe("test")
+  expect((await Service.discover({ file: registration, version: "test" }))?.url).toBe(endpoint.url)
+})
+
+test("does not stop a successor published after the version probe", async () => {
+  await using original = await serviceFixture()
+  await using successor = await serviceFixture()
+  original.spawn("old")
+  successor.spawn("graceful")
+  await Promise.all([original.waitForFile(), successor.waitForFile()])
+  const replacement = await Bun.file(successor.registration).json()
+  const options = {
+    file: original.registration,
+    version: "test",
+    command: [],
+    onStart: () => copyFileSync(successor.registration, original.registration),
+  }
+  const endpoint = await ensure(options)
+
+  expect(endpoint.url).toBe(replacement.url)
+  expect(await Bun.file(original.registration).json()).toEqual(replacement)
+  expect(await Bun.file(successor.registration + ".signal").exists()).toBe(false)
+})

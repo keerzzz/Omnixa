@@ -1,5 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { expect, test } from "bun:test"
+import { copyFileSync } from "node:fs"
 import { Effect, FileSystem } from "effect"
 import { writeFile } from "node:fs/promises"
 import { Service, type EnsureReason } from "../src/effect/service"
@@ -448,29 +449,79 @@ test("reports a slow contender that eventually fails", async () => {
   ).rejects.toThrow("Server process exited with code 1")
 })
 
-test("replaces an incompatible owner that appears during startup", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  const starting = run(
-    ensure({
-      file: registration,
-      version: "test",
-      command: fixture.command("controlled"),
-    }),
-  )
-  const [contender] = await fixture.waitForStarts(1)
-  if (contender === undefined) throw new Error("Missing startup contender")
-  const old = fixture.spawn("old")
-  await fixture.waitForFile()
-  await fixture.waitForFile(registration + ".signal")
-  await old.exited
-  await fixture.release(contender, "ready")
-  const endpoint = await starting
-  const info = await Bun.file(registration).json()
-  fixture.track(info.pid)
+for (const mode of ["old", "hanging"]) {
+  test(
+    mode === "old"
+      ? "replaces an incompatible owner that appears during startup"
+      : "recovers an unresponsive owner that appears during startup",
+    async () => {
+      await using fixture = await serviceFixture()
+      const registration = fixture.registration
+      const fs = await run(FileSystem.FileSystem)
+      const state = { contender: 0, published: false }
+      const interleaved = {
+        ...fs,
+        readFileString: (file: string, encoding?: string) =>
+          fs.readFileString(file, encoding).pipe(
+            Effect.flatMap((text) =>
+              Effect.promise(async () => {
+                if (file !== registration || state.published || !(await Bun.file(registration + ".signal").exists()))
+                  return text
+                // Keep this read's old snapshot, then publish the successor before the caller can act on it.
+                state.published = true
+                await fixture.release(state.contender, "ready")
+                await fixture.waitForFile(registration + ".published-" + state.contender)
+                expect((await Bun.file(registration).json()).pid).toBe(state.contender)
+                return text
+              }),
+            ),
+          ),
+      }
+      const starting = run(
+        ensure({
+          file: registration,
+          version: "test",
+          command: fixture.command("controlled"),
+        }).pipe(Effect.provideService(FileSystem.FileSystem, interleaved)),
+      )
+      const [contender] = await fixture.waitForStarts(1)
+      if (contender === undefined) throw new Error("Missing startup contender")
+      state.contender = contender
+      const old = fixture.spawn(mode)
+      await fixture.waitForFile()
+      await fixture.waitForFile(registration + ".signal")
+      await old.exited
+      const endpoint = await starting
+      const info = await Bun.file(registration).json()
+      fixture.track(info.pid)
 
-  expect(endpoint.url).toBe(info.url)
-  expect(info.version).toBe("test")
+      expect(state.published).toBe(true)
+      expect(info.pid).toBe(contender)
+      expect(endpoint.url).toBe(info.url)
+      expect(info.version).toBe("test")
+      expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: contender })
+    },
+  )
+}
+
+test("does not stop a successor published after the version probe", async () => {
+  await using original = await serviceFixture()
+  await using successor = await serviceFixture()
+  original.spawn("old")
+  successor.spawn("graceful")
+  await Promise.all([original.waitForFile(), successor.waitForFile()])
+  const replacement = await Bun.file(successor.registration).json()
+  const options = {
+    file: original.registration,
+    version: "test",
+    command: [],
+    onStart: () => copyFileSync(successor.registration, original.registration),
+  }
+  const endpoint = await run(ensure(options))
+
+  expect(endpoint.url).toBe(replacement.url)
+  expect(await Bun.file(original.registration).json()).toEqual(replacement)
+  expect(await Bun.file(successor.registration + ".signal").exists()).toBe(false)
 })
 
 function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {

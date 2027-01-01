@@ -81,8 +81,9 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           announce("version-mismatch", service.version)
           if (service.state !== "ready")
             console.warn("Background service is not ready; replacement cannot preserve persistent terminals")
-          await stop({ file: options.file, pty: decision.pty }).catch(() => undefined)
+          await stopOwner({ file: options.file, pty: decision.pty }, service.info).catch(() => undefined)
           pool.evict(service.info.pid)
+          pool.recruitNow()
         }
       } else {
         const failed = pool.reap()
@@ -101,14 +102,27 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
 
 /** Stop the registered local service. */
 export async function stop(options: StopOptions = {}) {
+  // Only an explicit stop removes the registration. During automatic replacement the
+  // elected successor can publish between the final ownership check and removal.
+  const info = await stopOwner(options)
+  if (info === undefined) return
+  const latest = await read(options.file)
+  if (latest === undefined || !same(latest, info)) return
+  await rm(options.file ?? fallback(), { force: true })
+}
+
+async function stopOwner(options: StopOptions, replacing?: Info) {
   const info = await read(options.file)
+  if (replacing && (info === undefined || !same(info, replacing))) return undefined
+
   // Terminal handoff is best-effort; it must never keep the old service running.
   await (
     options.pty === "handoff" && info !== undefined
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback())
   ).catch((cause: unknown) => console.warn("Failed to prepare persistent terminals for replacement", cause))
-  if (info !== undefined) await terminate(info, options, ensureTiming(options))
+  if (info === undefined) return undefined
+  return terminate(info, options, ensureTiming(options))
 }
 
 async function read(file?: string) {
@@ -152,7 +166,7 @@ async function waitUntilStopped(pid: number, timing: EnsureTiming) {
 
 async function terminate(info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
   const current = await read(options.file)
-  if (current === undefined || !same(current, info)) return
+  if (current === undefined || !same(current, info)) return undefined
   signal(info.pid, "SIGTERM")
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
@@ -160,9 +174,7 @@ async function terminate(info: Info, options: { readonly file?: string }, timing
     signal(info.pid, "SIGKILL")
     if (!(await waitUntilStopped(info.pid, timing))) throw new Error(`Server process ${info.pid} is still running`)
   }
-  const latest = await read(options.file)
-  if (latest === undefined || !same(latest, info)) return
-  await rm(options.file ?? fallback(), { force: true })
+  return info
 }
 
 function delay(milliseconds: number) {
