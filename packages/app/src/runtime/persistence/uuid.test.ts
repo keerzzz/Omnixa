@@ -10,11 +10,11 @@ const randomDescriptor = Object.getOwnPropertyDescriptor(Math, "random")
 const setCrypto = (value: Partial<Crypto>) => {
   Object.defineProperty(globalThis, "crypto", {
     configurable: true,
-    value: value as Crypto,
+    value,
   })
 }
 
-const setSecure = (value: boolean) => {
+const setSecure = (value: boolean | undefined) => {
   Object.defineProperty(globalThis, "isSecureContext", {
     configurable: true,
     value,
@@ -38,7 +38,8 @@ afterEach(() => {
   }
 
   if (!secureDescriptor) {
-    delete (globalThis as { isSecureContext?: boolean }).isSecureContext
+    const context: { isSecureContext?: boolean } = globalThis
+    delete context.isSecureContext
   }
 
   if (randomDescriptor) {
@@ -47,9 +48,9 @@ afterEach(() => {
 })
 
 describe("uuid", () => {
-  test("uses randomUUID in secure contexts", () => {
+  test.each([true, undefined])("uses randomUUID when isSecureContext is %s", (secure) => {
     setCrypto({ randomUUID: () => "00000000-0000-0000-0000-000000000000" })
-    setSecure(true)
+    setSecure(secure)
     expect(uuid()).toBe("00000000-0000-0000-0000-000000000000")
   })
 
