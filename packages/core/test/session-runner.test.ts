@@ -6094,7 +6094,7 @@ describe("SessionRunnerLLM", () => {
         yield* title.generate(sessionID, "automatic")
         expect((yield* s.session.get(sessionID)).title).toBe("Recovered local title")
         expect(s.requests).toHaveLength(3)
-        expect(userTexts(s.requests[2]!)).toEqual(["New local input after recovery"])
+        expect(userTexts(s.requests[2])).toEqual(["New local input after recovery"])
         return
       }
 
