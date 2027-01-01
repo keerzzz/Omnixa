@@ -121,6 +121,7 @@ await writeFile(
   { mode: 0o600 },
 )
 await rename(registration + ".tmp", registration)
+if (mode === "controlled") await writeFile(registration + ".published-" + process.pid, "")
 
 async function shutdown(signal?: NodeJS.Signals) {
   if (signal !== undefined) await writeFile(registration + ".signal", signal)
@@ -130,6 +131,6 @@ async function shutdown(signal?: NodeJS.Signals) {
     await writeFile(registration + ".unregistered", "")
     await Bun.sleep(Number(delay))
   }
-  server.stop(true)
+  await server.stop(true)
   process.exit()
 }

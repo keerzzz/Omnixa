@@ -955,8 +955,24 @@ test("an inline image draft stays intact when its connection loses vision while 
   await page.goto(sessionHref("ses_vision-b"))
   await expectSessionTitle(page, accountB.id)
   await attach()
+
+  // Navigating while the reply is in flight can abort it and trigger a transport retry.
+  const accepted = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+
+    return (
+      response.request().method() === "POST" &&
+      url.origin === SERVER &&
+      url.pathname === "/api/session/ses_vision-b/prompt"
+    )
+  })
+
   await workspace.editor.press("Enter")
-  await expect.poll(() => prompts.length).toBe(1)
+  const response = await accepted
+
+  expect(response.status()).toBe(200)
+  expect(await response.finished()).toBeNull()
+  expect(prompts).toHaveLength(1)
   expect(prompts[0]).toMatchObject({
     sessionID: "ses_vision-b",
     body: {

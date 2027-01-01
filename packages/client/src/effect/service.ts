@@ -99,8 +99,9 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         yield* announce("version-mismatch", service.version)
         if (service.state !== "ready")
           yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
-        yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
+        yield* stopOwner({ file: options.file, pty: decision.pty }, service.info).pipe(Effect.ignore)
         pool.evict(service.info.pid)
+        pool.recruitNow()
       }
       return Option.none()
     }
@@ -128,14 +129,28 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
 
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
+  // Only an explicit stop removes the registration. During automatic replacement the
+  // elected successor can publish between the final ownership check and removal.
+  const info = yield* stopOwner(options)
+  if (info === undefined) return
+  const latest = yield* read(options.file)
+  if (latest === undefined || !same(latest, info)) return
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.remove(options.file ?? fallback()).pipe(Effect.ignore)
+})
+
+const stopOwner = Effect.fnUntraced(function* (options: StopOptions, replacing?: Info) {
   const info = yield* read(options.file)
+  if (replacing && (info === undefined || !same(info, replacing))) return undefined
+
   // Terminal handoff is best-effort; it must never keep the old service running.
   yield* Effect.tryPromise(() =>
     options.pty === "handoff" && info !== undefined
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback()),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
-  if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
+  if (info === undefined) return undefined
+  return yield* terminate(info, options, ensureTiming(options))
 })
 
 /** Schema for the local service registration file. */
@@ -181,7 +196,7 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
 
 const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
   const current = yield* read(options.file)
-  if (current === undefined || !same(current, info)) return
+  if (current === undefined || !same(current, info)) return undefined
   yield* signal(info.pid, "SIGTERM")
   const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing)), Effect.option)
   // The registration can disappear or change hands before this process exits. Only the PID we
@@ -190,10 +205,7 @@ const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly f
     yield* signal(info.pid, "SIGKILL")
     yield* stopped(info.pid).pipe(Effect.retry(poll(timing)))
   }
-  const latest = yield* read(options.file)
-  if (latest === undefined || !same(latest, info)) return
-  const fs = yield* FileSystem.FileSystem
-  yield* fs.remove(options.file ?? fallback()).pipe(Effect.ignore)
+  return info
 })
 
 /** Effect-based local service lifecycle operations. */
