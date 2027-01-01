@@ -343,7 +343,7 @@ describe("schema-backed persistence", () => {
         { status: "rejected", reason: failure },
       ])
       expect(value.writes).toHaveLength(1)
-      await owner.flush()
+      await flushPersisted()
       expect(value.writes).toHaveLength(2)
     } finally {
       value.release()

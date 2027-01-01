@@ -51,7 +51,7 @@ export function persistStore<T extends object>(input: {
   /** Physical document shared by otherwise independent storage adapters across remounts. */
   target?: { storage: AsyncStorage; key: string }
   /** Replaces `storage.setItem` for stores whose storage can take the value itself. */
-  write?: (value: T, serialized: string) => void | Promise<void>
+  write?: (value: T) => void | Promise<void>
 }) {
   const delay = input.delay ?? persistSaveDelay
   let dirty = false
@@ -125,16 +125,13 @@ export function persistStore<T extends object>(input: {
     }
 
     try {
-      const result = input.write ? input.write(input.store, next) : input.storage.setItem(input.name, next)
+      const result = input.write ? input.write(input.store) : input.storage.setItem(input.name, next)
 
       if (!(result instanceof Promise)) return accepted()
       writing = { value: next, promise: result.then(accepted) }
       await writing.promise
     } catch (error) {
       dirty = true
-
-      if (!disposed) pending.add(save)
-
       throw error
     } finally {
       writing = undefined
