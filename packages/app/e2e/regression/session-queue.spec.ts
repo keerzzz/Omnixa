@@ -1181,6 +1181,9 @@ for (const delivery of ["steer", "queue"] as const) {
     await expect(thinking).toHaveCount(0)
     await expect(view.input).toBeEditable()
     await view.input.fill(followUp)
+    await expect(view.composer.locator('[data-action="composer-alternate-delivery"]')).toContainText(
+      delivery === "queue" ? "Steer" : "Queue",
+    )
     await view.input.press("Enter")
     await expect.poll(() => mock.rows.map((row) => row.delivery)).toEqual([delivery])
     await expect(view.input).toHaveText("")
