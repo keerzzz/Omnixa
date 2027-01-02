@@ -641,6 +641,20 @@ export function composeDraftFromProfile(
   }
 }
 
+/** Keep the recoverable snapshot data without claiming the saved Profile's identity. */
+export function newDraftFromSnapshot(draft: ComposeDraft): ComposeDraft {
+  return {
+    ...draft,
+    kind: "new",
+    profilePath: undefined,
+    baseRevision: undefined,
+    name: "",
+    path: "",
+    dirty: true,
+    editVersion: 1,
+  }
+}
+
 export function composeDraftFromSnapshot(snapshot: CompositionSnapshotV2): ComposeDraft {
   const root: StoredRoot = snapshot.data.root
     ? snapshot.data.root.source === "asset"
