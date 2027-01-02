@@ -22,10 +22,10 @@ describe("client retry", () => {
       hostname: "127.0.0.1",
       port: 0,
       socket: {
-        open(socket) {
+        // Drop the request after it reaches the server, before writing any response.
+        data(socket) {
           socket.terminate()
         },
-        data() {},
       },
     })
     const failures: unknown[] = []
