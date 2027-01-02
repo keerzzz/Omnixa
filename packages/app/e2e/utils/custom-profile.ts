@@ -2,7 +2,10 @@ import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
+import { McpScope } from "@omnixa/schema/mcp-scope"
+import { AbsolutePath } from "@omnixa/schema/schema"
 import { Schema } from "effect"
+import { T0 } from "./app"
 import { CustomCompositionFixture } from "./custom-composition"
 
 export const revision = "a".repeat(64)
@@ -38,6 +41,66 @@ export function info(
       description: input.description ?? "Saved profile description",
     },
   })
+}
+
+export function sessionWithSavedProfile() {
+  const directory = AbsolutePath.make("/custom/snapshot-profile")
+  const sessionID = "ses_custom_snapshot"
+
+  const profile = info("plan", {
+    name: "Docs team",
+    relativePath: "team/review.yaml",
+    revision: CustomCompositionFixture.revision,
+    profile: {
+      requestedCapabilities: ["review"],
+      mcpBindings: [
+        new McpScope.McpServerBinding({
+          serverName: "docs",
+          ref: { relativePath: "docs.yaml", revision: Composition.Revision.make(revision) },
+          transport: "stdio",
+          command: ["node", "docs.mjs"],
+        }),
+      ],
+    },
+  })
+
+  const snapshot = new Composition.SnapshotV2({
+    version: 2,
+    sessionID,
+    digest: Composition.Digest.make(revision),
+    profilePath: profile.relativePath,
+    profileRevision: Composition.Revision.make(profile.revision),
+    createdAt: T0,
+    data: new Composition.SnapshotDataV2({
+      sourceLocation: { directory },
+      root: profile.profile.root,
+      agents: [],
+      instructions: [],
+      prompts: [],
+      skills: [],
+      tools: new Composition.SnapshotToolInfo({
+        fingerprints: [],
+        catalogDigest: Composition.Digest.make(revision),
+        catalog: [],
+      }),
+      mcp: new Composition.SnapshotMcpInfo({
+        bindings: [
+          new Composition.SnapshotMcpBinding({
+            serverName: "docs",
+            ref: new Composition.McpRef({
+              kind: "mcp",
+              relativePath: "docs.yaml",
+              revision: Composition.Revision.make(revision),
+            }),
+            transportFingerprint: CustomCompositionFixture.digest,
+          }),
+        ],
+        tools: [],
+      }),
+    }),
+  })
+
+  return { directory, sessionID, profile, snapshot }
 }
 
 export function infoAnswer(value: CustomProfile.Info) {

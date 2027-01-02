@@ -46,6 +46,7 @@ import {
   findDanglingBindingConsumers,
   initialComposeDraft,
   MAX_COMPOSITION_AGENTS,
+  newDraftFromSnapshot,
   requiresProfileForMcp,
   toTemporaryCompositionInput,
   validateMcpBindingInput,
@@ -250,7 +251,17 @@ export function ComposeWorkspace(props: {
   const pendingProfileRead = () =>
     state.profileProgress.type === "read-failed" || state.profileProgress.type === "checking"
 
-  const editingDisabled = () => planLocked() || (profileBusy() && state.profileProgress.type !== "previewing")
+  // SnapshotV2 keeps MCP fingerprints and omits the Profile's capability declaration, even an empty one.
+  const restoringSnapshot = () =>
+    props.draft.kind === "profile" &&
+    !!props.draft.profilePath &&
+    props.draft.requestedCapabilities === undefined &&
+    !props.draft.dirty &&
+    !props.draft.pendingStart &&
+    !props.draft.saveIntent
+
+  const editingDisabled = () =>
+    planLocked() || restoringSnapshot() || (profileBusy() && state.profileProgress.type !== "previewing")
 
   const previewPlan = () => {
     if (state.planProgress.type === "preview") return state.planProgress.plan
@@ -441,7 +452,7 @@ export function ComposeWorkspace(props: {
       }
 
       if (!props.draft.saveIntent && props.draft.kind === "profile" && props.draft.profilePath && !state.baseProfile) {
-        void loadProfileBaseMetadata(props.draft.profilePath)
+        void restoreProfile(props.draft.profilePath)
       }
     })
   })
@@ -654,25 +665,39 @@ export function ComposeWorkspace(props: {
     }
   }
 
-  async function loadProfileBaseMetadata(path: string) {
+  async function restoreProfile(path: string) {
     const client = props.owner.client
     const directory = props.owner.directory
 
     if (!ready() || !client || !directory) return
+    const rev = ++lifetime.profileRev
 
-    try {
-      const info = decodeProfileInfo(
-        await client["custom-profile"].content({ directory, path }, { signal: lifetime.profileAbort.signal }),
-      )
+    const info = await client["custom-profile"]
+      .content({ directory, path }, { signal: lifetime.profileAbort.signal })
+      .then(decodeProfileInfo)
+      .catch(() => undefined)
 
-      if (!current()) return
-      setState({
-        baseProfile: info,
-        profileProgress: props.draft.dirty ? { type: "idle" } : { type: "saved", info },
+    if (!current() || rev !== lifetime.profileRev) return
+
+    if (restoringSnapshot()) {
+      if (!info || info.relativePath !== path || info.revision !== props.draft.baseRevision) {
+        props.replaceDraft(newDraftFromSnapshot(props.draft))
+
+        return
+      }
+
+      const nameByPath = new Map(memberRoles().map((role) => [role.agent.relativePath, role.name]))
+      props.replaceDraft({
+        ...composeDraftFromProfile(info, nameByPath, props.draft.workflow?.name),
+        selectedConsumer: props.draft.selectedConsumer,
       })
-    } catch {
-      // Keep local unsaved draft intact even if base file was removed or unreadable.
     }
+
+    if (!info) return
+    setState({
+      baseProfile: info,
+      profileProgress: props.draft.dirty ? { type: "idle" } : { type: "saved", info },
+    })
   }
 
   async function loadProfileIntoDraft(path: string, discardConfirmed = false) {
@@ -1493,7 +1518,7 @@ export function ComposeWorkspace(props: {
             type="button"
             size="small"
             variant="ghost"
-            disabled={!props.owner.directory}
+            disabled={!props.owner.directory || restoringSnapshot()}
             title={language.t("home.custom.compose.aiBoundary")}
             onClick={() =>
               props.openChatDraft(
@@ -2407,7 +2432,7 @@ export function ComposeWorkspace(props: {
                   type="button"
                   size="small"
                   variant="outline"
-                  disabled={!ready() || planLocked() || state.planProgress.type === "previewing"}
+                  disabled={!ready() || planLocked() || restoringSnapshot() || state.planProgress.type === "previewing"}
                   onClick={() => void resolvePlan()}
                 >
                   {language.t(
