@@ -1,12 +1,12 @@
 import { chromium, expect, test, type Page } from "@playwright/test"
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
-import { createServer, type ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
+import { createServer, type Server, type ServerResponse } from "node:http"
 import { once } from "node:events"
 import { createHash, randomUUID } from "node:crypto"
 import { join, extname, relative, sep } from "node:path"
 import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
+import { Predicate } from "effect"
 import { build } from "vite"
 import { onDemandAsset, serviceWorker } from "../../vite.pwa"
 import { draftHref, sessionHref } from "../utils/app"
@@ -48,10 +48,45 @@ const networkNavigations = new Map([
   [`/session/${maxParam}/task`, 400],
 ])
 
-const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<string, Buffer>> }>({
+const served = test.extend<{ origin: { server: Server; url: string } }>({
+  // Playwright builds the context from baseURL, so the server outlives the context and its service workers.
+  baseURL: async ({ origin }, use) => use(origin.url),
+  origin: async ({ browserName }, use, testInfo) => {
+    const server = createServer()
+    const traffic = { browserName, connections: 0, requests: 0 }
+    server.on("connection", () => {
+      traffic.connections++
+    })
+    server.on("request", () => {
+      traffic.requests++
+    })
+
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+
+    try {
+      const address = server.address()
+
+      if (!address || Predicate.isString(address)) throw new Error("Expected a loopback TCP address")
+
+      await use({ server, url: `http://127.0.0.1:${address.port}` })
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      })
+
+      // A failed first navigation can precede even the first HTTP request.
+      if (testInfo.status !== testInfo.expectedStatus)
+        await writeFile(testInfo.outputPath("precache-origin.json"), JSON.stringify(traffic))
+    }
+  },
+})
+
+const fixture = served.extend<{ site: Site }, { builds: Record<string, Record<string, Buffer>> }>({
   builds: [
-    async ({}, use) => {
-      const directory = await mkdtemp(join(tmpdir(), "omnixa-precache-"))
+    async ({ browserName }, use) => {
+      const directory = await mkdtemp(join(tmpdir(), `omnixa-precache-${browserName}-`))
       const builds: Record<string, Record<string, Buffer>> = {}
 
       try {
@@ -105,13 +140,13 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
     },
     { scope: "worker" },
   ],
-  site: async ({ builds }, use) => {
+  site: async ({ builds, origin }, use) => {
     const state = { version: "old", fault: "", legacy: false }
     const requests: string[] = []
     const blocked: ServerResponse[] = []
     const release = () => blocked.splice(0).forEach((response) => response.end(builds.new["/large.bin"]))
 
-    const server = createServer((request, response) => {
+    origin.server.on("request", (request, response) => {
       const url = new URL(request.url ?? "/", "http://localhost")
       const path = url.pathname
       requests.push(path)
@@ -181,18 +216,14 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
         return void response.writeHead(404).end("Not found")
 
       response.setHeader("content-type", "text/html")
-      response.end(builds[state.version]["/index.html"])
-    })
 
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening")
-    // SAFETY: a server listening on a host and port reports an AddressInfo; only pipe servers report a string.
-    const address = server.address() as AddressInfo
+      return void response.end(builds[state.version]["/index.html"])
+    })
 
     try {
       await use({
-        url: `http://127.0.0.1:${address.port}`,
-        deploy: (fault = undefined) => {
+        url: origin.url,
+        deploy: (fault) => {
           state.version = "new"
           state.fault = fault ?? ""
         },
@@ -204,14 +235,12 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
       })
     } finally {
       release()
-      server.closeAllConnections()
-      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
     }
   },
 })
 
-async function install(page: Page, url: string) {
-  await page.goto(url)
+async function install(page: Page) {
+  await page.goto("/")
   await expect(page.getByRole("heading")).toHaveText("old")
   await page.evaluate(async () => {
     await navigator.serviceWorker.register("/sw.js")
@@ -261,7 +290,7 @@ async function waiting(page: Page) {
 fixture(
   "opens an uncached route offline and executes never-used nested lazy chunks",
   async ({ page, context, site, builds }) => {
-    await install(page, site.url)
+    await install(page)
     await expect(page.getByRole("status")).toBeEmpty()
     await context.setOffline(true)
 
@@ -315,7 +344,7 @@ fixture(
       expect(Object.keys(output).some((path) => path.startsWith("/_assets/") && path.endsWith(".map"))).toBe(true)
     }
 
-    await install(page, site.url)
+    await install(page)
     const files = ["/nested/data.json", "/nested/font.woff2", "/nested/module.wasm", "/large.bin"]
     await context.setOffline(true)
 
@@ -338,7 +367,7 @@ fixture(
 fixture(
   "keeps drafts and removed old lazy chunks until every controlled tab closes",
   async ({ page, context, site, builds }) => {
-    await install(page, site.url)
+    await install(page)
     const second = await context.newPage()
     await second.goto(site.url)
     await expect(second.getByRole("heading")).toHaveText("old")
@@ -388,7 +417,7 @@ fixture(
 
 for (const fault of ["failed", "html", "corrupt", "mixed-html"] as const) {
   fixture(`retains the old complete build when a precache download is ${fault}`, async ({ page, context, site }) => {
-    await install(page, site.url)
+    await install(page)
     await page.getByLabel("Draft").fill("Still editing")
     site.deploy(fault)
     const worker = await update(page)
@@ -404,7 +433,7 @@ for (const fault of ["failed", "html", "corrupt", "mixed-html"] as const) {
 }
 
 fixture("does not expose new HTML while a precache download is blocked", async ({ page, context, site }) => {
-  await install(page, site.url)
+  await install(page)
   site.requests.length = 0
   site.deploy("blocked")
   const worker = await update(page)
@@ -423,7 +452,7 @@ fixture("upgrades the legacy shared precache only after old tabs close", async (
   site.legacy()
   const observer = await context.newPage()
   await observer.goto(`${site.url}/observer.html`)
-  await install(page, site.url)
+  await install(page)
   await page.getByLabel("Draft").fill("Legacy unsent prompt")
   // A stale runtime-cache HTML response must not contaminate the new generated precache.
   const entry = Object.keys(builds.new).find((path) => path.includes("/index-") && path.endsWith(".js"))
@@ -451,7 +480,7 @@ fixture("upgrades the legacy shared precache only after old tabs close", async (
 })
 
 fixture("does not substitute cached HTML for API or missing asset navigations", async ({ page, site, builds }) => {
-  await install(page, site.url)
+  await install(page)
   const api = await page.goto(`${site.url}/api/info`)
   expect(api?.status()).toBe(200)
   expect(await api?.json()).toEqual({
@@ -480,54 +509,47 @@ fixture("does not substitute cached HTML for API or missing asset navigations", 
     await expectNetworkAsset(page, `${site.url}${path}?v=${randomUUID()}`, builds.old[path])
 })
 
-test("the production build precaches every deployable file except on-demand Office assets", async ({
-  page,
-  context,
-}) => {
-  const directory = new URL("../../dist/", import.meta.url)
+served(
+  "the production build precaches every deployable file except on-demand Office assets",
+  async ({ origin, page, context }) => {
+    const directory = new URL("../../dist/", import.meta.url)
 
-  const deployable = (await readdir(directory, { recursive: true, withFileTypes: true }))
-    .filter((entry) => entry.isFile())
-    .map((entry) => "/" + relative(fileURLToPath(directory), join(entry.parentPath, entry.name)).split(sep).join("/"))
-    .filter((path) => !path.endsWith(".map") && !["/_headers", "/_redirects", "/sw.js"].includes(path))
+    const deployable = (await readdir(directory, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map((entry) => "/" + relative(fileURLToPath(directory), join(entry.parentPath, entry.name)).split(sep).join("/"))
+      .filter((path) => !path.endsWith(".map") && !["/_headers", "/_redirects", "/sw.js"].includes(path))
 
-  const files = deployable.filter((path) => !onDemandAsset(path))
+    const files = deployable.filter((path) => !onDemandAsset(path))
 
-  expect(files.length).toBeGreaterThan(1)
-  // The Office engines ship but load on demand, so a build without them would make this exclusion vacuous.
-  expect(deployable.some((path) => path.endsWith(".wasm") && onDemandAsset(path))).toBe(true)
+    expect(files.length).toBeGreaterThan(1)
+    // The Office engines ship but load on demand, so a build without them would make this exclusion vacuous.
+    expect(deployable.some((path) => path.endsWith(".wasm") && onDemandAsset(path))).toBe(true)
 
-  const server = createServer(async (request, response) => {
-    const path = new URL(request.url ?? "/", "http://localhost").pathname
-    response.setHeader("cache-control", "no-store")
+    origin.server.on("request", async (request, response) => {
+      const path = new URL(request.url ?? "/", "http://localhost").pathname
+      response.setHeader("cache-control", "no-store")
 
-    if (path === "/probe.html")
-      return void response.writeHead(200, { "content-type": "text/html" }).end("<title>Precache probe</title>")
-    const bytes = await readFile(new URL(`.${path}`, directory)).catch(() => undefined)
+      if (path === "/probe.html")
+        return void response.writeHead(200, { "content-type": "text/html" }).end("<title>Precache probe</title>")
+      const bytes = await readFile(new URL(`.${path}`, directory)).catch(() => undefined)
 
-    if (!bytes) return void response.writeHead(404).end("Not found")
+      if (!bytes) return void response.writeHead(404).end("Not found")
 
-    // The manifest and deployment metadata are text documents for these navigation probes.
-    if (path === "/site.webmanifest" || path === "/_headers") response.setHeader("content-type", "text/plain")
+      // The manifest and deployment metadata are text documents for these navigation probes.
+      if (path === "/site.webmanifest" || path === "/_headers") response.setHeader("content-type", "text/plain")
 
-    if (path.endsWith(".js")) response.setHeader("content-type", "text/javascript")
+      if (path.endsWith(".js")) response.setHeader("content-type", "text/javascript")
 
-    if (path.endsWith(".html")) {
-      response.setHeader("content-type", "text/html")
-      // Inspect the real cached HTML without executing the app or contacting a backend.
-      response.setHeader("content-security-policy", "default-src 'none'")
-    }
+      if (path.endsWith(".html")) {
+        response.setHeader("content-type", "text/html")
+        // Inspect the real cached HTML without executing the app or contacting a backend.
+        response.setHeader("content-security-policy", "default-src 'none'")
+      }
 
-    response.end(bytes)
-  })
+      return void response.end(bytes)
+    })
 
-  server.listen(0, "127.0.0.1")
-  await once(server, "listening")
-  // SAFETY: a server listening on a host and port reports an AddressInfo; only pipe servers report a string.
-  const address = server.address() as AddressInfo
-  const url = `http://127.0.0.1:${address.port}`
-
-  try {
+    const url = origin.url
     await page.goto(`${url}/probe.html`)
     await page.evaluate(async () => {
       await navigator.serviceWorker.register("/sw.js")
@@ -570,16 +592,13 @@ test("the production build precaches every deployable file except on-demand Offi
       const bytes = await readFile(new URL(`.${path}`, directory))
       await expectNetworkAsset(page, `${url}${path}?v=${randomUUID()}`, bytes)
     }
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-  }
-})
+  },
+)
 
-test("the production build installs as an app behind an authenticating proxy", async () => {
+served("the production build installs as an app behind an authenticating proxy", async ({ origin }) => {
   const directory = new URL("../../dist/", import.meta.url)
 
-  const server = createServer(async (request, response) => {
+  origin.server.on("request", async (request, response) => {
     // Model a reverse proxy that rejects every request without the signed-in user's cookie.
     if (!request.headers.cookie?.includes("session=signed-in")) return void response.writeHead(401).end()
     const path = new URL(request.url ?? "/", "http://localhost").pathname
@@ -592,27 +611,18 @@ test("the production build installs as an app behind an authenticating proxy", a
     if (file === "/index.html")
       response.writeHead(200, { "content-type": "text/html", "content-security-policy": "script-src 'none'" })
 
-    response.end(bytes)
+    return void response.end(bytes)
   })
 
-  server.listen(0, "127.0.0.1")
-  await once(server, "listening")
-  // SAFETY: a server listening on a host and port reports an AddressInfo; only pipe servers report a string.
-  const address = server.address() as AddressInfo
-  const url = `http://127.0.0.1:${address.port}`
+  const url = origin.url
+
   // Chrome Headless Shell has no install checks and reports no errors for any page, and an incognito context always
   // reports one, so check in a persistent Chrome profile.
-  const context = await chromium.launchPersistentContext("", { channel: "chromium" })
+  await using context = await chromium.launchPersistentContext("", { channel: "chromium" })
 
-  try {
-    await context.addCookies([{ name: "session", value: "signed-in", url }])
-    const page = await context.newPage()
-    await page.goto(url)
-    const session = await context.newCDPSession(page)
-    expect((await session.send("Page.getInstallabilityErrors")).installabilityErrors).toEqual([])
-  } finally {
-    await context.close()
-    server.closeAllConnections()
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-  }
+  await context.addCookies([{ name: "session", value: "signed-in", url }])
+  const page = await context.newPage()
+  await page.goto(url)
+  const session = await context.newCDPSession(page)
+  expect((await session.send("Page.getInstallabilityErrors")).installabilityErrors).toEqual([])
 })
