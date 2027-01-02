@@ -254,6 +254,14 @@ function formRequestOptions(sessionID: string, ref?: LocationRef) {
   }
 }
 
+// Keep arrivals during the read. The snapshot owns all earlier requests.
+function mergeRequests<T extends { id: string }>(before: T[] | undefined, current: T[] | undefined, snapshot: T[]) {
+  if (!current?.length || current === before) return snapshot
+
+  const known = new Set([...(before ?? []), ...snapshot].map((item) => item.id))
+  return [...snapshot, ...current.filter((item) => !known.has(item.id))]
+}
+
 function createSync() {
   // `started` is false while a reload waits for the load it replaces. Invalidations that land in
   // that window are already covered, since the reload has not read anything yet.
@@ -2390,7 +2398,16 @@ export function createData(config: CreateDataInput) {
           const currentAssistant = message.activeAssistant(draft)
           if (currentAssistant) currentAssistant.retry = undefined
         })
-        if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
+        if (event.type === "session.execution.interrupted") {
+          if (event.data.reason === "shutdown") return
+
+          // Interrupted tools withdraw their asks without a reply. Other asks can still be pending.
+          const sessionID = event.data.sessionID
+          if (store.session.permission[sessionID]?.length || sync.reading(`session.permission:${sessionID}`)) {
+            result.session.permission.invalidate(sessionID)
+            refresh(() => result.session.permission.sync(sessionID))
+          }
+        }
         // Mirror the projected idle marker so turn boundaries match before the next message read.
         message.insert(event.data.sessionID, {
           id: messageIDFromEvent(event.id),
@@ -2694,13 +2711,15 @@ export function createData(config: CreateDataInput) {
           },
         }))
         break
-      case "form.created":
-        if (store.session.form[event.data.form.sessionID]?.some((form) => form.id === event.data.form.id)) break
-        setStore("session", "form", event.data.form.sessionID, [
-          ...(store.session.form[event.data.form.sessionID] ?? []),
-          event.data.form.sessionID === "global" ? { ...event.data.form, location } : event.data.form,
+      case "form.created": {
+        const form = event.data.form
+        if (result.session.form.list(form.sessionID, location)?.some((item) => item.id === form.id)) break
+        setStore("session", "form", form.sessionID, [
+          ...(store.session.form[form.sessionID] ?? []),
+          form.sessionID === "global" ? { ...form, location } : form,
         ])
         break
+      }
       case "shell.created":
         setStore("location", locationKey(location), (data) => ({
           shell: {
@@ -4310,6 +4329,8 @@ export function createData(config: CreateDataInput) {
           const client = api()
           const location = locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
           return sync.run(`session.permission:${sessionID}`, async (current) => {
+            const list = () => store.session.permission[sessionID]
+            const before = untrack(list)
             const requests = await client.permission.list({ sessionID })
             if (
               disposed ||
@@ -4318,7 +4339,7 @@ export function createData(config: CreateDataInput) {
               locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) !== location
             )
               return
-            setStore("session", "permission", sessionID, requests)
+            setStore("session", "permission", sessionID, mergeRequests(before, list(), requests))
           })
         },
         invalidate(sessionID: string) {
@@ -4353,6 +4374,9 @@ export function createData(config: CreateDataInput) {
           const client = api()
           const key = `session.form:${sessionID}:${sessionID === "global" ? locationKey(target) : ""}`
           return sync.run(key, async (current) => {
+            const list = () => store.session.form[sessionID]
+            const before = untrack(list)
+
             if (sessionID === "global") {
               const response = await client.form.list({
                 location: locationQuery(target),
@@ -4362,17 +4386,19 @@ export function createData(config: CreateDataInput) {
                 directory: response.location.directory,
               }
               const locationID = locationKey(location)
-              setStore("session", "form", sessionID, [
-                ...(store.session.form[sessionID] ?? []).filter(
-                  (form) => form.location && locationKey(form.location) !== locationID,
-                ),
-                ...response.data.filter((form) => form.sessionID === "global").map((form) => ({ ...form, location })),
-              ])
+              const other = (list() ?? []).filter((form) => form.location && locationKey(form.location) !== locationID)
+              const forms = response.data
+                .filter((form) => form.sessionID === "global")
+                .map((form) => ({ ...form, location }))
+
+              const previous = before?.filter((form) => form.location && locationKey(form.location) === locationID)
+              const pending = mergeRequests(previous, result.session.form.list(sessionID, location), forms)
+              setStore("session", "form", sessionID, [...other, ...pending])
               return
             }
             const forms = await client.session.form.list({ sessionID })
             if (disposed || !current() || api() !== client) return
-            setStore("session", "form", sessionID, forms)
+            setStore("session", "form", sessionID, mergeRequests(before, list(), forms))
           })
         },
         invalidate(sessionID: string, ref?: LocationRef) {
