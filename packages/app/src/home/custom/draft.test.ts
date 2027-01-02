@@ -19,6 +19,7 @@ import {
   initialComposeDraft,
   isScopedAssetKind,
   matchNativeSkillAsset,
+  newDraftFromSnapshot,
   nextInputIDAfterEdit,
   preparePendingBuildStart,
   preparePendingTaskStart,
@@ -52,6 +53,7 @@ describe("custom workspace draft helpers", () => {
     })
 
     expect(draft.root).toMatchObject({ source: "builtin", id: "meta" })
+    expect(draft.requestedCapabilities).toEqual([])
     const candidate = buildProfileCandidate(draft, {
       source: "builtin",
       id: "meta",
@@ -342,6 +344,17 @@ describe("custom workspace draft helpers", () => {
     expect(hydrated.bindings["agents/reviewer"]?.prompts[0]?.target?.scope).toBe("project")
     expect(hydrated.workflow?.relativePath).toBe("review.yaml")
     expect(hydrated.mcpBindings).toEqual([])
+    expect(hydrated.requestedCapabilities).toBeUndefined()
+
+    const recovered = newDraftFromSnapshot(hydrated)
+    expect(recovered.kind).toBe("new")
+    expect(recovered.profilePath).toBeUndefined()
+    expect(recovered.baseRevision).toBeUndefined()
+    expect(recovered.root).toEqual(hydrated.root)
+    expect(recovered.agents).toEqual(hydrated.agents)
+    expect(recovered.bindings).toEqual(hydrated.bindings)
+    expect(recovered.workflow).toEqual(hydrated.workflow)
+    expect(hydrated.profilePath).toBe("team/review.yaml")
   })
 
   test("preserves requestedCapabilities, presentation, bindings, workflow, and mcpBindings across Profile round-trip", () => {
