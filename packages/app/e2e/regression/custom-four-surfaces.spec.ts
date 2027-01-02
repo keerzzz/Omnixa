@@ -10,6 +10,8 @@ import type {
   SkillAssetInfo,
   WorkflowAssetInfo,
 } from "@omnixa/client/promise"
+import { ConflictError } from "@omnixa/protocol/errors"
+import type { CustomProfileApplyPayload } from "@omnixa/protocol/groups/custom-profile"
 import { Agent } from "@omnixa/schema/agent"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
@@ -19,7 +21,7 @@ import { AbsolutePath } from "@omnixa/schema/schema"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { expect, test, type Page } from "@playwright/test"
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import { expectPath, holdRoute, project, provider, session, sessionHref, SERVER } from "../utils/app"
 import { CustomCompositionFixture } from "../utils/custom-composition"
 import { CustomProfileFixture } from "../utils/custom-profile"
@@ -1418,6 +1420,151 @@ test("Surface 3: Asset Library covers 7 kinds, paired scopes, snapshotsComplete=
     assets.getByText("Plugin assets are not mountable directly into compositions.", { exact: true }),
   ).toBeVisible()
 })
+
+test("editing a Session's saved Profile preserves bindings and capabilities absent from the snapshot", async ({
+  page,
+}) => {
+  const { directory, sessionID, profile, snapshot } = CustomProfileFixture.sessionWithSavedProfile()
+  const writes: (typeof CustomProfileApplyPayload.Type)[] = []
+
+  await mockWorkspace(page, {
+    name: "Edit from session",
+    directory,
+    sessions: [{ id: sessionID, title: "Review", mode: "custom", agent: "plan" }],
+    compositions: { [sessionID]: snapshot },
+    profiles: [profile],
+    onProfileApply(input) {
+      writes.push(input.body)
+
+      return {
+        status: 409,
+        body: Schema.encodeSync(Schema.toCodecJson(ConflictError))(
+          new ConflictError({ resource: profile.relativePath, message: "Changed" }),
+        ),
+      }
+    },
+  })
+  // A persisted Compose tab can already own an editor while the discard dialog is open.
+  await page.goto("/mode/custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Edit from session" }).click()
+  await page.getByRole("tab", { name: "Compose", exact: true }).click()
+  const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  const description = compose.getByRole("textbox", { name: "Profile description", exact: true })
+  await description.fill("Discard this draft")
+  await expect(page.getByRole("tab", { name: "Compose Unsaved edits", exact: true, selected: true })).toBeVisible()
+  await expect(description).toHaveValue("Discard this draft")
+
+  await page.goto(sessionHref(sessionID))
+  await page.locator('summary[aria-label="Adopted composition"]').click()
+  const preview = compose.getByRole("button", { name: "Preview composition", exact: true })
+  const chat = compose.getByRole("button", { name: "Draft with AI in Chat", exact: true })
+
+  const content = await holdRoute(
+    page,
+    (url) =>
+      url.origin === SERVER &&
+      url.pathname === "/custom-profile/content" &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("path") === profile.relativePath,
+    { method: "GET" },
+  )
+
+  try {
+    await page.getByRole("button", { name: "Edit in Compose workspace", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Unsaved composition draft", exact: true })
+    await dialog.getByRole("button", { name: "Discard and continue", exact: true }).click()
+    await content.arrived
+    await expect(description).toBeDisabled()
+    await expect(preview).toBeDisabled()
+    await expect(chat).toBeDisabled()
+  } finally {
+    content.release()
+  }
+
+  await expect(description).toHaveValue(profile.description)
+  expect(content.requests).toHaveLength(1)
+  await expect(chat).toBeEnabled()
+  await preview.click()
+  await expect(
+    compose.getByText("Save profile before previewing or starting with MCP bindings.", { exact: true }),
+  ).toBeVisible()
+  const nextDescription = "Only change the description"
+  await description.fill(nextDescription)
+  await compose.getByRole("button", { name: "Overwrite profile", exact: true }).click()
+  await expect(compose.getByRole("button", { name: "Reload profile", exact: true })).toBeVisible()
+  expect(writes).toEqual([
+    {
+      baseRevision: profile.revision,
+      overwrite: true,
+      candidate: {
+        name: profile.name,
+        relativePath: profile.relativePath,
+        description: nextDescription,
+        profile: Struct.assign(profile.profile, { description: nextDescription }),
+      },
+    },
+  ])
+})
+
+for (const original of ["changed", "missing"] as const) {
+  test(`a Session snapshot opens as a new draft when its saved Profile is ${original}`, async ({ page }) => {
+    const { directory, sessionID, profile, snapshot } = CustomProfileFixture.sessionWithSavedProfile()
+
+    const profiles =
+      original === "changed"
+        ? [CustomProfileFixture.info("build", { relativePath: profile.relativePath, revision: revC })]
+        : []
+
+    const plans: Composition.CompositionInput[] = []
+    const writes: (typeof CustomProfileApplyPayload.Type)[] = []
+
+    await mockWorkspace(page, {
+      name: "Recover from session",
+      directory,
+      sessions: [{ id: sessionID, title: "Review", mode: "custom", agent: "plan" }],
+      compositions: { [sessionID]: snapshot },
+      profiles: () => profiles,
+      onCompositionPlan(input) {
+        plans.push(input.body)
+
+        return CustomCompositionFixture.planAnswer(CustomCompositionFixture.plan("plan"))
+      },
+      onProfileApply(input) {
+        writes.push(input.body)
+        const saved = CustomProfileFixture.info("plan", Struct.assign(input.body.candidate, { revision: revD }))
+        profiles.push(saved)
+
+        return CustomProfileFixture.infoAnswer(saved)
+      },
+    })
+
+    await page.goto(sessionHref(sessionID))
+    await page.locator('summary[aria-label="Adopted composition"]').click()
+    await page.getByRole("button", { name: "Edit in Compose workspace", exact: true }).click()
+    const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+    const name = compose.getByRole("textbox", { name: "Profile name", exact: true })
+    const path = compose.getByRole("textbox", { name: "Profile path", exact: true })
+    await expect(page.getByRole("tab", { name: "Compose Unsaved edits", exact: true, selected: true })).toBeVisible()
+    await expect(name).toHaveValue("")
+    await expect(path).toHaveValue("")
+    await expect(compose.getByRole("button", { name: "Delete profile", exact: true })).toHaveCount(0)
+    await compose.getByRole("button", { name: "Preview composition", exact: true }).click()
+    await expect(compose.getByRole("button", { name: "Create session", exact: true })).toBeEnabled()
+    expect(plans).toMatchObject([{ source: "temporary", root: profile.profile.root }])
+
+    await name.fill("Recovered team")
+    await path.fill(profile.relativePath)
+    await expect(compose.getByRole("button", { name: "Overwrite profile", exact: true })).toHaveCount(0)
+    await expect(compose.getByRole("button", { name: "Save profile", exact: true })).toBeEnabled()
+    await path.fill("team/recovered.yaml")
+    await compose.getByRole("button", { name: "Save profile", exact: true }).click()
+    await expect(compose.getByText("Saved profile ready.", { exact: true })).toBeVisible()
+    expect(writes).toMatchObject([
+      { overwrite: false, candidate: { relativePath: "team/recovered.yaml", profile: { root: profile.profile.root } } },
+    ])
+    expect(writes[0]?.baseRevision).toBeUndefined()
+  })
+}
 
 test("Surface 4: Session Detail separates adopted Snapshot from actual participants and opens Compose draft without mutating history", async ({
   page,

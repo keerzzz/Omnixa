@@ -216,13 +216,18 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
     })
   })
 
-  // Consume any staged SnapshotV2 handoff from Session Detail once persisted storage has hydrated.
-  createEffect(() => {
+  const stagedCompose = createMemo(() => {
     const context = props.owner.context
     const directory = props.owner.directory
 
-    if (!context || !directory || !storageReady()) return
-    const staged = peekStagedComposeDraft(context.sdk.scope, directory)
+    return context && directory && storageReady() ? peekStagedComposeDraft(context.sdk.scope, directory) : undefined
+  })
+
+  // The persisted tab can already be Compose. Mount the editor once the user has chosen which draft to keep.
+  const composeActive = () => workspace.activeTab === "compose" && !stagedCompose()
+
+  createEffect(() => {
+    const staged = stagedCompose()
 
     if (!staged || lifetime.handoffNonce === staged.nonce) return
     untrack(() => {
@@ -413,7 +418,7 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
           />
         </Show>
 
-        <Show when={workspace.activeTab === "compose"}>
+        <Show when={composeActive()}>
           <Suspense
             fallback={
               <p role="status" class="text-[12px] text-v2-text-text-muted">
@@ -424,7 +429,7 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
             <ComposeWorkspace
               home={props.home}
               owner={props.owner}
-              active={() => workspace.activeTab === "compose"}
+              active={composeActive}
               current={current}
               storageReady={storageReady}
               flush={() => {

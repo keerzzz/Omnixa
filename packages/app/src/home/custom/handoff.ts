@@ -2,7 +2,7 @@ import { createSignal } from "solid-js"
 import type { CompositionSnapshotV2 } from "@omnixa/client/promise"
 import type { CustomProfile } from "@omnixa/schema/custom-profile"
 import type { ServerScope } from "@/runtime/server/scope"
-import { composeDraftFromProfile, composeDraftFromSnapshot, type ComposeDraft } from "./draft"
+import { composeDraftFromProfile, composeDraftFromSnapshot, newDraftFromSnapshot, type ComposeDraft } from "./draft"
 
 type StagedEdit = {
   scope: ServerScope
@@ -36,14 +36,7 @@ function handoffKey(scope: ServerScope, directory: string) {
  * server + Location without mutating the historical Session.
  */
 export function stageComposeDraftFromSnapshot(scope: ServerScope, directory: string, snapshot: CompositionSnapshotV2) {
-  sequence += 1
-  setStaged({
-    scope,
-    directory,
-    key: handoffKey(scope, directory),
-    draft: composeDraftFromSnapshot(snapshot),
-    nonce: sequence,
-  })
+  stageComposeDraft(scope, directory, composeDraftFromSnapshot(snapshot))
 }
 
 /**
@@ -55,24 +48,7 @@ export function stageNewComposeDraftFromSnapshot(
   directory: string,
   snapshot: CompositionSnapshotV2,
 ) {
-  const base = composeDraftFromSnapshot(snapshot)
-  sequence += 1
-  setStaged({
-    scope,
-    directory,
-    key: handoffKey(scope, directory),
-    draft: {
-      ...base,
-      kind: "new",
-      profilePath: undefined,
-      baseRevision: undefined,
-      name: "",
-      path: "",
-      dirty: true,
-      editVersion: 1,
-    },
-    nonce: sequence,
-  })
+  stageComposeDraft(scope, directory, newDraftFromSnapshot(composeDraftFromSnapshot(snapshot)))
 }
 
 /**
