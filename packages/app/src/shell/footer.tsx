@@ -252,9 +252,14 @@ export function ShellFooter() {
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
+              data-prevent-autofocus
               data-component="popover-content"
               class="shell-footer-environment-popover z-50 outline-none"
               aria-label={positionLabel()}
+              onOpenAutoFocus={(event) => {
+                // Move focus inside immediately, before the default autofocus picks the first control.
+                if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+              }}
             >
               <div data-slot="popover-header">
                 <Popover.Title data-slot="popover-title">{positionLabel()}</Popover.Title>
