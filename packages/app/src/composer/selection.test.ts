@@ -1351,10 +1351,30 @@ async function browserKeepers() {
   })
 
   test.each([
-    { agent: "build", modelID: "c", variant: "high" },
-    { agent: "plan", modelID: "b", variant: "low" },
-    { agent: "meta", modelID: "a", variant: "high" },
-  ])("NewSession adapter creates the captured $agent through the real SDK", async (row) => {
+    { agent: "build", modelID: "c", variant: "high", order: "normal" },
+    { agent: "plan", modelID: "b", variant: "low", order: "normal" },
+    { agent: "meta", modelID: "a", variant: "high", order: "normal" },
+    { agent: "meta", modelID: "a", variant: "high", order: "early" },
+    { agent: "meta", modelID: "a", variant: "high", order: "late" },
+    { agent: "meta", modelID: "a", variant: "high", order: "late without event" },
+    { agent: "plan", modelID: "b", variant: "low", order: "deleted" },
+  ])("NewSession adapter creates the captured $agent through the real SDK ($order)", async (row) => {
+    const wire: string[] = []
+    let reads = 0
+    const reading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const refreshing = Promise.withResolvers<void>()
+    const refresh = Promise.withResolvers<Response>()
+    const selectedReply = async (info: SessionInfo) => {
+      const response = Response.json({ data: info })
+      reading.resolve()
+      if (row.order === "late" || row.order === "late without event") await release.promise
+      return response
+    }
+    cleanups.push(() => {
+      release.resolve()
+      refresh.resolve(new Response(null, { status: 503 }))
+    })
     const requested: unknown[] = []
     const created = new Map<string, SessionInfo>()
     const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
@@ -1367,6 +1387,11 @@ async function browserKeepers() {
         const request = input instanceof Request ? input : new Request(input, init)
         const path = new URL(request.url).pathname
 
+        wire.push(request.method + " " + path)
+        if (request.method === "PATCH") {
+          expect(await request.json()).toEqual({ title: "Saved" })
+          return new Response(null, { status: 204 })
+        }
         if (path === "/api/session") {
           const body: unknown = await request.json()
           requested.push(body)
@@ -1388,20 +1413,46 @@ async function browserKeepers() {
                   },
             ),
             id: body.id,
+            ...(row.order === "normal" ? {} : { title: "Original" }),
+            ...(row.order === "late without event" ? { selectionRevision: 0 } : {}),
             location: { directory: f.directory },
           }
 
           created.set(info.id, info)
+          const response = Response.json({ data: info })
+          if (row.order === "deleted") {
+            const event: OmnixaEvent = {
+              id: "evt_deleted_before_create_reply",
+              type: "session.deleted",
+              created: 3,
+              durable: { aggregateID: info.id, seq: 2, version: 2 },
+              data: { sessionID: info.id },
+            }
+            listeners.forEach((listener) => listener({ name: event.type, details: event }))
+          }
 
-          return Response.json({ data: info })
+          return response
         }
 
+        if (row.order === "deleted" && path.endsWith("/agent")) {
+          const sessionID = path.split("/")[3]
+          return Response.json(
+            { _tag: "SessionNotFoundError", sessionID, message: "Session not found: " + sessionID },
+            { status: 404 },
+          )
+        }
         if (path.endsWith("/model")) return new Response(null, { status: 204 })
 
         if (request.method === "GET" && path.startsWith("/api/session/")) {
           const info = created.get(path.split("/").at(-1) ?? "")
 
           if (!info?.model) throw new Error("Created Session was not found")
+          if (row.order !== "normal" && ++reads === 2) {
+            refreshing.resolve()
+            return refresh.promise
+          }
+          // The server can deduplicate a switch to the same model without emitting a selection event.
+          if (row.order === "late without event") return selectedReply(info)
           const selected: SessionInfo = { ...info, time: { ...info.time, updated: 2 } }
 
           const event: OmnixaEvent = {
@@ -1414,7 +1465,7 @@ async function browserKeepers() {
 
           listeners.forEach((listener) => listener({ name: event.type, details: event }))
 
-          return Response.json({ data: selected })
+          return selectedReply(selected)
         }
 
         if (path.endsWith("/prompt")) {
@@ -1484,10 +1535,17 @@ async function browserKeepers() {
     expect(mounted.local.agent.current()?.name).toBe(row.agent)
     expect(mounted.controls().agents.visible).toBe(true)
     f.prompt.set([{ type: "text", content: "ordinary root", start: 0, end: 13 }], 13)
-    await submitActive(mounted.newSession.adapter, "steer", (_kind, error) => failed.reject(error))
-    const prompt = await Promise.race([admitted.promise, failed.promise])
-
-    if (!Predicate.hasProperty(prompt, "metadata")) throw new Error("Prompt payload was not captured")
+    const sessions = setup.data.session
+    const errors: unknown[] = []
+    await submitActive(mounted.newSession.adapter, "steer", (_kind, error) => {
+      if (row.order === "deleted") {
+        errors.push(error)
+        return
+      }
+      failed.reject(error)
+    })
+    const id = created.keys().next().value
+    if (!id) throw new Error("Missing creation request")
     expect(requested).toHaveLength(1)
     expect(requested[0]).toMatchObject({
       agent: row.agent,
@@ -1498,6 +1556,43 @@ async function browserKeepers() {
     expect(requested[0]).not.toHaveProperty("control")
 
     expect(requested[0]).not.toHaveProperty("executorPreference")
+    if (row.order === "deleted") {
+      expect(sessions.deleted(id)).toBe(true)
+      expect(sessions.get(id)).toBeUndefined()
+      expect(sessions.creating(id)).toBe(false)
+      expect(wire).toEqual(["POST /api/session"])
+      expect(f.state.route.id).toBeUndefined()
+      expect(f.prompt.current()).toEqual([{ type: "text", content: "ordinary root", start: 0, end: 13 }])
+      expect(errors).toEqual([])
+      return
+    }
+
+    const admission = () => Promise.race([admitted.promise, failed.promise])
+    if (row.order !== "normal") {
+      await Promise.race([reading.promise, failed.promise])
+      if (row.order === "early") await admission()
+      await sessions.rename(sessions.get(id)!, "Saved")
+      await refreshing.promise
+      const joined = sessions.sync(id)
+      refresh.resolve(new Response(null, { status: 503 }))
+      await expect(joined).rejects.toMatchObject({ reason: "UnexpectedStatus" })
+      expect(sessions.get(id)?.title).toBe("Saved")
+      release.resolve()
+    }
+    const prompt = await admission()
+    if (row.order !== "normal") {
+      const path = "/api/session/" + id
+      const send = "POST " + path + "/prompt"
+      const rename = ["PATCH " + path, "GET " + path]
+      expect(wire).toEqual([
+        "POST /api/session",
+        "POST " + path + "/model",
+        "GET " + path,
+        ...(row.order === "early" ? [send, ...rename] : [...rename, send]),
+      ])
+      expect(sessions.get(id)?.title).toBe("Saved")
+    }
+    if (!Predicate.hasProperty(prompt, "metadata")) throw new Error("Prompt payload was not captured")
     expect(prompt.metadata).toMatchObject({
       agent: row.agent,
       model: { modelID: row.modelID, providerID: "provider", variant: row.variant },

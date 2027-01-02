@@ -343,7 +343,8 @@ export function createNewSessionComposerAdapter(props: {
       const cleanupReady = recovery
         ? Promise.resolve(transferred.resolve(true))
         : startTransition(() => {
-            if (!current()) {
+            // A successful create response can arrive after another client deleted the Session.
+            if (!current() || data.session.deleted(created.id)) {
               transferred.resolve(false)
 
               return
@@ -372,7 +373,11 @@ export function createNewSessionComposerAdapter(props: {
       // Admission needs the transfer callback; full transition cleanup still follows the first send.
       void cleanupReady.catch(transferred.reject)
 
-      if (!(await transferred.promise) || !owned()) return
+      if (!(await transferred.promise)) {
+        if (current()) await rollback()
+        return
+      }
+      if (!owned()) return
 
       return {
         cleanupReady,
@@ -407,12 +412,13 @@ export function createNewSessionComposerAdapter(props: {
               readback: (sessionID, options) =>
                 afterCreation(async () => {
                   if (options?.children) return data.session.readback(sessionID, options)
+                  const publish = data.session.captureReply(sessionID)
                   const info = await owner.session.get({ sessionID })
                   requireOwner()
 
                   if (!data.session.get(sessionID)) return
-                  // Keep the response independent of cache publication after the Draft transfers ownership.
-                  data.session.remember(structuredClone(info))
+                  // Selection needs the original ACK even when a later rename owns the cached title.
+                  publish(info)
 
                   return info
                 }),

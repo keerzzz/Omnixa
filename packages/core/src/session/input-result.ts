@@ -333,6 +333,7 @@ export const automaticState = Effect.fn("SessionInputResult.automaticState")(fun
 export const projectMembership = Effect.fn("SessionInputResult.projectMembership")(function* (
   db: Database.Interface["db"],
   event: typeof SessionEvent.InboxDelivered.Type,
+  enqueuedSeq: number,
 ) {
   if (!event.data.membership) return
   yield* db
@@ -344,6 +345,7 @@ export const projectMembership = Effect.fn("SessionInputResult.projectMembership
       operation_ref: event.data.membership.operationRef,
       joined_event_id: event.id,
       joined_event_seq: event.durable.seq,
+      enqueued_seq: enqueuedSeq,
       status: "processing",
     })
     .onConflictDoNothing({ target: SessionInputResultTable.input_id })

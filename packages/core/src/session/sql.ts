@@ -221,6 +221,7 @@ export const SessionInputResultTable = sqliteTable(
     operation_ref: text({ mode: "json" }).$type<SessionTask.OperationReadonlyRef>(),
     joined_event_id: text().$type<Event.ID>().notNull(),
     joined_event_seq: integer().notNull(),
+    enqueued_seq: integer(),
     status: text().$type<"processing" | "completed" | "failed" | "interrupted" | "unverified">().notNull(),
     assistant_message_id: text().$type<SessionMessage.ID>(),
     terminal_event_id: text().$type<Event.ID>(),
@@ -513,6 +514,7 @@ export const SessionExternalExecutionTable = sqliteTable(
   "session_external_execution",
   {
     execution_id: text().primaryKey(),
+    input_enqueued_seq: integer(),
     session_id: text()
       .$type<SessionSchema.ID>()
       .notNull()

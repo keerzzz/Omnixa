@@ -873,9 +873,850 @@ test("preserves a live session rename across concurrent session and family reads
     await Bun.sleep(0)
 
     expect(setup.data.session.get(stale.id)?.title).toBe("Generated title")
+    setup.data.session.remember(stale)
+    expect(setup.data.session.get(stale.id)?.title).toBe("Generated title")
+    setup.data.session.remember({ ...stale, title: "Manual title", time: { ...stale.time, updated: 2 } })
+    expect(setup.data.session.get(stale.id)?.title).toBe("Manual title")
   } finally {
     family.resolve()
     renamed.resolve()
+    setup.dispose()
+  }
+})
+
+test.each(["old GET", "old family", "old list", "new list"] as const)(
+  "keeps the latest title and selected source across two pending renames with %s",
+  async (mode) => {
+    const cached = { ...session(0), title: "New session - 1970-01-01T00:00:00.000Z", time: { created: 0, updated: 0 } }
+    const generated = { ...cached, title: "Generated title", time: { ...cached.time, updated: 1 } }
+    const executionSource = { source: "codex" }
+    const restored = { ...cached, executionSource, time: { ...cached.time, updated: 4 } }
+    const fresh = { ...restored, title: "Newer title", time: { ...cached.time, updated: 5 } }
+    const release = Promise.withResolvers<void>()
+    let reads = 0
+    let snapshot = generated
+    const setup = taskFixture(async (request) => {
+      const url = new URL(request.url)
+      if (url.pathname === "/api/session" && url.searchParams.get("parentID") === cached.id)
+        return Response.json({ data: [], cursor: {} })
+      if (url.pathname !== "/api/session/" + cached.id) throw new Error(request.url)
+      reads++
+      const data = mode === "old family" && reads === 1 ? cached : snapshot
+      await release.promise
+      return Response.json({ data })
+    })
+    try {
+      const sessions = setup.data.session
+      sessions.remember(cached)
+      sessions.invalidate(cached.id)
+      const family = mode === "old family" ? sessions.sync(cached.id, { children: true }) : undefined
+      if (family) await wait(() => reads === 1)
+      setup.emit({
+        id: "evt_auto_title",
+        type: "session.renamed",
+        created: 1,
+        durable: { aggregateID: cached.id, seq: 1, version: 1 },
+        data: { sessionID: cached.id, title: generated.title },
+      })
+      await wait(() => reads === (family ? 2 : 1))
+      setup.emit({
+        id: "evt_manual_title",
+        type: "session.renamed",
+        created: 2,
+        durable: { aggregateID: cached.id, seq: 2, version: 1 },
+        data: { sessionID: cached.id, title: "Manual title" },
+      })
+      const joined = Promise.all([sessions.sync(cached.id), family && sessions.sync(cached.id, { children: true })])
+      if (mode === "old list") sessions.remember(generated)
+      setup.emit({
+        id: "evt_select_source",
+        type: "session.execution_source.selected",
+        created: 3,
+        durable: { aggregateID: cached.id, seq: 3, version: 1 },
+        data: { sessionID: cached.id, executionSource },
+      })
+      if (mode === "new list") sessions.remember(restored)
+      release.resolve()
+      await joined
+      await family
+
+      const expected = mode === "new list" ? restored : { title: "Manual title", executionSource, time: { updated: 3 } }
+      expect(sessions.get(cached.id)).toMatchObject(expected)
+      sessions.remember(generated)
+      expect(sessions.get(cached.id)).toMatchObject(expected)
+      expect(reads).toBe(family ? 2 : 1)
+      snapshot = fresh
+      expect(await sessions.readback(cached.id)).toEqual(fresh)
+      expect(sessions.get(cached.id)).toEqual(fresh)
+      expect(reads).toBe(family ? 3 : 2)
+    } finally {
+      release.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["remember", "readback", "API replaced", "disposed", "agent", "rename"] as const)(
+  "a pending rename respects the current session owner and title after %s",
+  async (mode) => {
+    const stale = session(0)
+    const manual = { ...stale, title: "Manual title", time: { ...stale.time, updated: 2 } }
+    const release = Promise.withResolvers<Response>()
+    const setup = taskFixture(() => release.promise)
+    try {
+      setup.data.session.remember(stale)
+      setup.data.session.invalidate(stale.id)
+      setup.emit({
+        id: "evt_auto_title",
+        created: 1,
+        type: "session.renamed",
+        durable: { aggregateID: stale.id, seq: 1, version: 1 },
+        data: { sessionID: stale.id, title: "Generated title" },
+      })
+      await wait(() => setup.requests.length === 1)
+      const joined = setup.data.session.sync(stale.id)
+      if (mode === "remember") setup.data.session.remember(manual)
+      if (mode === "agent")
+        setup.emit({
+          id: "evt_new_agent",
+          created: 2,
+          type: "session.agent.selected",
+          data: { sessionID: stale.id, agent: "plan" },
+        })
+      if (mode === "rename")
+        setup.emit({
+          id: "evt_manual_title",
+          created: 2,
+          type: "session.renamed",
+          durable: { aggregateID: stale.id, seq: 2, version: 1 },
+          data: { sessionID: stale.id, title: manual.title },
+        })
+      if (mode === "API replaced") setup.owner.api = Omnixa.make({ baseUrl: "http://replacement.local" })
+      if (mode === "disposed") setup.dispose()
+      release.resolve(Response.json({ data: mode === "readback" ? manual : stale }))
+      await joined
+      await Bun.sleep(0)
+      expect(setup.requests).toHaveLength(1)
+      const current = setup.data.session.get(stale.id)
+      if (mode === "agent") {
+        expect(current?.title).toBe("Generated title")
+        expect(current?.time.updated).toBe(2)
+        expect(current?.agent).toBe("plan")
+        return
+      }
+      expect(current).toEqual(mode === "API replaced" || mode === "disposed" ? stale : manual)
+    } finally {
+      release.resolve(Response.json({ data: stale }))
+      setup.dispose()
+    }
+  },
+)
+
+function sessionCreated(info: SessionInfo): OmnixaEvent {
+  return {
+    id: "evt_created",
+    type: "session.created",
+    created: info.time.created,
+    durable: { aggregateID: info.id, seq: 0, version: 1 },
+    data: { sessionID: info.id, projectID: info.projectID, location: info.location, slug: info.id, version: "test" },
+  }
+}
+
+function sessionRenamed(info: SessionInfo & { title: string }, seq: number): OmnixaEvent {
+  return {
+    id: `evt_rename_${seq}`,
+    type: "session.renamed",
+    created: info.time.updated,
+    durable: { aggregateID: info.id, seq, version: 1 },
+    data: { sessionID: info.id, title: info.title },
+  }
+}
+
+test.each(["before", "after"] as const)("resolves tied titles when the GET starts %s the rename", async (start) => {
+  const earlier = { ...session(0), title: "Earlier title", time: { created: 0, updated: 1 } }
+  const generated = { ...earlier, title: "Generated title" }
+  const manual = { ...earlier, title: "Manual title" }
+  const release = Promise.withResolvers<Response>()
+  const setup = taskFixture(() => release.promise)
+  const sessions = setup.data.session
+  try {
+    sessions.remember(session(0))
+    sessions.invalidate(earlier.id)
+    const reply = sessions.captureReply(earlier.id)
+    const prior = start === "before" ? sessions.sync(earlier.id) : undefined
+    if (prior) await wait(() => setup.requests.length === 1)
+    setup.emit(sessionRenamed(generated, 1))
+    await wait(() => setup.requests.length === 1)
+    const joined = sessions.sync(earlier.id)
+    release.resolve(Response.json({ data: prior ? earlier : manual }))
+    await Promise.all([prior, joined])
+    expect(setup.requests).toHaveLength(1)
+    const expected = prior ? generated.title : manual.title
+    expect(sessions.get(earlier.id)?.title).toBe(expected)
+    reply(earlier)
+    expect(sessions.get(earlier.id)?.title).toBe(expected)
+  } finally {
+    release.resolve(Response.json({ data: earlier }))
+    setup.dispose()
+  }
+})
+
+test.each(["family", "parent", "all children", "later page", "deleted", "same URL"] as const)(
+  "protects a confirmed title from a held %s read without losing other rows",
+  async (mode) => {
+    const parent = { ...session(0), parentID: "ses_grandparent", title: "Parent" }
+    const child = { ...session(0), id: "ses_child", parentID: parent.id, title: "Child" }
+    const sibling = { ...child, id: "ses_sibling", title: "Sibling" }
+    const live = { ...sibling, title: "Sibling renamed" }
+    const previous = mode === "family" ? parent : child
+    const confirmed = { ...previous, title: "Saved" }
+    const later = { ...previous, title: "Later server title" }
+    const paged = mode === "all children" || mode === "later page"
+    const held = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let phase = "opening"
+    const setup = taskFixture(async (request) => {
+      const url = new URL(request.url)
+      if (url.pathname === "/api/session") {
+        expect(url.searchParams.get("parentID")).toBe(parent.id)
+        const next = url.searchParams.get("cursor")
+        if (mode === "all children" && !next) return Response.json({ data: [child], cursor: { next: "next" } })
+        if (mode === "later page" && next) return Response.json({ data: [later], cursor: {} })
+        const data = paged ? [sibling] : [child, sibling]
+        const cursor = mode === "later page" ? { next: "next" } : {}
+        const response = Response.json({ data, cursor })
+        if (mode === "family") return response
+        held.resolve()
+        await release.promise
+        return response
+      }
+      if (phase !== "opening") {
+        expect(url.pathname).toBe("/api/session/" + previous.id)
+        return phase === "refresh" ? new Response("offline", { status: 503 }) : Response.json({ data: later })
+      }
+      expect(url.pathname).toBe("/api/session/" + parent.id)
+      const response = Response.json({ data: parent })
+      if (mode !== "family") return response
+      held.resolve()
+      await release.promise
+      return response
+    })
+    const sessions = setup.data.session
+    try {
+      sessions.remember(structuredClone(previous))
+      const opening = paged ? sessions.syncChildrenAll(parent.id) : sessions.readback(parent.id, { children: true })
+      await held.promise
+      sessions.remember(confirmed, "rename")
+      expect(sessions.get(previous.id)).toMatchObject({ title: confirmed.title, time: previous.time })
+      sessions.invalidate(previous.id)
+      phase = "refresh"
+      const refresh = Promise.allSettled([sessions.sync(previous.id)])
+      if (mode === "parent") {
+        sessions.remember(structuredClone(sibling))
+        setup.emit(sessionRenamed(live, 1))
+        await wait(() => sessions.get(sibling.id)?.title === live.title)
+      }
+      if (mode === "deleted")
+        setup.emit({ id: "evt_deleted", type: "session.deleted", created: 1, data: { sessionID: previous.id } })
+      if (mode === "same URL")
+        setup.owner.api = Omnixa.make({
+          baseUrl: "http://omnixa.local",
+          fetch: async (input) => {
+            const url = new URL(input instanceof Request ? input.url : String(input))
+            if (url.pathname === "/api/session") return Response.json({ data: [later], cursor: {} })
+            return Response.json({ data: parent })
+          },
+        })
+      release.resolve()
+      const result = await opening
+      expect(await refresh).toMatchObject([{ status: "rejected", reason: { reason: "UnexpectedStatus" } }])
+      if (mode === "same URL") {
+        expect(sessions.get(previous.id)?.title).toBe(confirmed.title)
+        expect(sessions.get(sibling.id)).toBeUndefined()
+        expect(await sessions.readback(parent.id, { children: true })).toEqual(parent)
+        expect(sessions.get(previous.id)).toEqual(later)
+        return
+      }
+      expect(sessions.get(sibling.id)).toEqual(mode === "parent" ? live : sibling)
+      expect(sessions.family(parent.id)).toContain(sibling.id)
+      if (mode === "deleted") {
+        expect(sessions.deleted(previous.id)).toBe(true)
+        expect(sessions.get(previous.id)).toBeUndefined()
+        return
+      }
+      if (mode === "parent") expect(result).toEqual(parent)
+      if (mode === "family") expect(result).toBeUndefined()
+      if (mode === "later page") {
+        expect(sessions.get(previous.id)).toEqual(later)
+        return
+      }
+      expect(sessions.get(previous.id)).toMatchObject({ title: confirmed.title, time: previous.time })
+
+      // A discarded row must not mark the failed refresh complete. Later reads and events can tie its clock.
+      phase = "later"
+      const options = mode === "family" ? { children: true } : undefined
+      expect(await sessions.readback(previous.id, options)).toEqual(later)
+      setup.emit(sessionRenamed({ ...later, title: "Live title" }, 2))
+      await wait(() => sessions.get(previous.id)?.title === "Live title")
+      expect(sessions.get(previous.id)?.time.updated).toBe(previous.time.updated)
+    } finally {
+      release.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["deleted", "same URL", "same URL refresh", "live rename"] as const)(
+  "a queued title refresh respects %s while the initial GET is held",
+  async (mode) => {
+    const info = { ...session(0), title: "Original" }
+    const later = { ...info, title: "Later" }
+    const release = Promise.withResolvers<void>()
+    const setup = taskFixture(async () => {
+      const response = Response.json({ data: info })
+      if (setup.requests.length > 1) return new Response("offline", { status: 503 })
+      await release.promise
+      return response
+    })
+    const sessions = setup.data.session
+    let replacementReads = 0
+    try {
+      sessions.remember(structuredClone(info))
+      sessions.invalidate(info.id)
+      const old = sessions.readback(info.id)
+      await wait(() => setup.requests.length === 1)
+      sessions.remember({ ...info, title: "Saved" }, "rename")
+      sessions.invalidate(info.id)
+      const queued = Promise.allSettled([sessions.sync(info.id)])
+      if (mode === "deleted")
+        setup.emit({ id: "evt_deleted", type: "session.deleted", created: 1, data: { sessionID: info.id } })
+      if (mode === "same URL" || mode === "same URL refresh")
+        setup.owner.api = Omnixa.make({
+          baseUrl: "http://omnixa.local",
+          fetch: async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init)
+            expect(request.method).toBe("GET")
+            expect(new URL(request.url).pathname).toBe("/api/session/" + info.id)
+            replacementReads++
+            return Response.json({ data: later })
+          },
+        })
+      if (mode === "live rename") setup.emit(sessionRenamed(later, 2))
+      if (mode === "same URL refresh") sessions.invalidate(info.id)
+      const renewed = mode === "same URL refresh" ? sessions.sync(info.id) : undefined
+      release.resolve()
+      if (renewed) await renewed
+      expect(await old).toBeUndefined()
+      if (mode === "live rename") {
+        expect(await queued).toMatchObject([{ status: "rejected", reason: { reason: "UnexpectedStatus" } }])
+        expect(sessions.get(info.id)).toEqual(later)
+        expect(setup.requests.map((request) => request.method)).toEqual(["GET", "GET"])
+        return
+      }
+      expect(await queued).toEqual([{ status: "fulfilled", value: undefined }])
+      expect(setup.requests.map((request) => request.method)).toEqual(["GET"])
+      if (mode === "deleted") {
+        expect(sessions.deleted(info.id)).toBe(true)
+        expect(sessions.get(info.id)).toBeUndefined()
+        return
+      }
+      if (mode === "same URL") {
+        expect(replacementReads).toBe(0)
+        expect(sessions.get(info.id)?.title).toBe("Saved")
+        expect(await sessions.readback(info.id)).toEqual(later)
+      }
+      expect(replacementReads).toBe(1)
+      expect(sessions.get(info.id)).toEqual(later)
+    } finally {
+      release.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["generated", "manual", "settled", "deleted", "API replaced"] as const)(
+  "recovers an uncached title after external start invalidates the creation read with %s",
+  async (mode) => {
+    const initial = { ...session(0), outcome: undefined, time: { created: 0, updated: 0 } }
+    const sessionID = initial.id
+    const generated = { ...initial, title: "Generated title", time: { created: 0, updated: 1 } }
+    const manual = { ...initial, title: "Manual title", time: { created: 0, updated: 3 } }
+    const external = {
+      sessionID,
+      messageID: "msg_external",
+      executionID: "exec_codex",
+      agent: "build",
+      model: { providerID: "codex", id: "default" },
+      executionMeta: { sourceID: "codex", contributionID: "builtin:codex", executionID: "exec_codex" },
+    }
+    const first = Promise.withResolvers<Response>()
+    const next = Promise.withResolvers<Response>()
+    let reads = 0
+    const setup = taskFixture(() => {
+      reads++
+      if (reads === 1) return first.promise
+      if (reads === 2) return next.promise
+      return Response.json({ data: { ...generated, time: { created: 0, updated: reads } } })
+    })
+    const sessions = setup.data.session
+    try {
+      setup.emit(sessionCreated(initial))
+      setup.emit(sessionRenamed(generated, 1))
+      const joined = Promise.all([sessions.sync(sessionID)])
+      expect(reads).toBe(1)
+      setup.emit({
+        id: "evt_external_start",
+        type: "session.external_message.started",
+        created: 2,
+        durable: { aggregateID: sessionID, seq: 2, version: 1 },
+        data: external,
+      })
+      if (mode === "deleted")
+        setup.emit({
+          id: "evt_deleted",
+          type: "session.deleted",
+          created: 3,
+          durable: { aggregateID: sessionID, seq: 3, version: 2 },
+          data: { sessionID },
+        })
+      if (mode === "API replaced")
+        setup.owner.api = Omnixa.make({
+          baseUrl: "http://replacement.local",
+          fetch: async () => {
+            reads++
+            return Response.json({ data: manual })
+          },
+        })
+      first.resolve(Response.json({ data: initial }))
+      await joined
+      expect(sessions.get(sessionID)).toBeUndefined()
+      if (mode === "deleted" || mode === "API replaced") {
+        expect(reads).toBe(1)
+        return
+      }
+      // The event must have started the replacement before the test joins it.
+      expect(reads).toBe(2)
+      if (mode === "manual") setup.emit(sessionRenamed(manual, 3))
+      const replacement = Promise.all([sessions.sync(sessionID)])
+      if (mode === "settled")
+        setup.emit({
+          id: "evt_recorded",
+          type: "session.external_message.recorded",
+          created: 3,
+          durable: { aggregateID: sessionID, seq: 3, version: 1 },
+          data: { ...external, content: [], completed: 3 },
+        })
+      next.resolve(Response.json({ data: generated }))
+      await replacement
+      if (mode === "settled") {
+        expect(reads).toBe(3)
+        await sessions.sync(sessionID)
+        expect(sessions.get(sessionID)?.title).toBe(generated.title)
+        setup.emit({
+          id: "evt_succeeded",
+          type: "session.execution.succeeded",
+          created: 4,
+          durable: { aggregateID: sessionID, seq: 4, version: 1 },
+          data: { sessionID },
+        })
+        expect(reads).toBe(4)
+        await sessions.sync(sessionID)
+      }
+      expect(sessions.get(sessionID)?.title).toBe(mode === "manual" ? manual.title : generated.title)
+      expect(reads).toBe(mode === "settled" ? 4 : 2)
+    } finally {
+      first.resolve(Response.json({ data: initial }))
+      next.resolve(Response.json({ data: generated }))
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["before rename", "after rename", "valid", "second 503", "deleted", "API replaced", "root", "list"] as const)(
+  "reads an uncached title after a 503 only for an invalidated request with %s",
+  async (mode) => {
+    const initial = { ...session(0), outcome: undefined, time: { created: 0, updated: 0 } }
+    const sessionID = initial.id
+    const executionSource = { source: "codex" }
+    const latest = { ...initial, executionSource, title: "Manual", time: { created: 0, updated: 2 } }
+    const first = Promise.withResolvers<Response>()
+    const errors: unknown[] = []
+    const family = mode === "root" || mode === "list"
+    const offline = () => new Response("offline", { status: 503 })
+    let reads = 0
+    const read = async (request?: Request) => {
+      const url = request && new URL(request.url)
+      if (url?.pathname === "/api/session") {
+        expect(url.searchParams.get("parentID")).toBe(sessionID)
+        await first.promise
+        return mode === "list" ? offline() : Response.json({ data: [], cursor: {} })
+      }
+      if (url) expect(url.pathname).toBe("/api/session/" + sessionID)
+      reads++
+      if (reads === 1) return first.promise
+      if (family && reads === 2) {
+        await first.promise
+        return mode === "root" ? offline() : Response.json({ data: initial })
+      }
+      if (reads === 2 && mode === "second 503") return offline()
+      return Response.json({ data: latest })
+    }
+    const setup = taskFixture(read, undefined, (error) => errors.push(error))
+    const sessions = setup.data.session
+    try {
+      setup.emit(sessionCreated(initial))
+      const joined = Promise.allSettled([
+        sessions.sync(sessionID),
+        family && sessions.sync(sessionID, { children: true }),
+      ])
+      const initialReads = family ? 2 : 1
+      expect(reads).toBe(initialReads)
+      if (family) expect(setup.requests).toHaveLength(3)
+      const after = mode === "after rename"
+      if (after) setup.emit(sessionRenamed({ ...latest, time: { created: 0, updated: 1 } }, 1))
+      if (mode !== "valid")
+        setup.emit({
+          id: "evt_select_source",
+          type: "session.execution_source.selected",
+          created: after ? 2 : 1,
+          durable: { aggregateID: sessionID, seq: after ? 2 : 1, version: 1 },
+          data: { sessionID, executionSource },
+        })
+      if (!after) setup.emit(sessionRenamed(latest, 2))
+      if (mode === "deleted")
+        setup.emit({
+          id: "evt_deleted",
+          type: "session.deleted",
+          created: 3,
+          durable: { aggregateID: sessionID, seq: 3, version: 2 },
+          data: { sessionID },
+        })
+      if (mode === "API replaced")
+        setup.owner.api = Omnixa.make({ baseUrl: "http://replacement.local", fetch: async () => read() })
+
+      first.resolve(family ? Response.json({ data: initial }) : offline())
+      const [single, group] = await joined
+      expect(family ? group : single).toMatchObject({ status: "rejected", reason: { reason: "UnexpectedStatus" } })
+      const recover = mode === "before rename" || after || family
+      if (recover) await wait(() => !!sessions.get(sessionID) || (family && errors.length > 0))
+      if (family) {
+        expect(single.status).toBe("fulfilled")
+        expect(errors).toEqual([])
+        expect(setup.requests.map((request) => request.method)).toEqual(["GET", "GET", "GET", "GET"])
+      }
+      if (mode === "second 503") {
+        await wait(() => errors.length >= 2)
+        expect(errors).toHaveLength(2)
+      }
+      // Only the rename can start a replacement. A further request would succeed and expose an unbounded retry.
+      expect(reads - initialReads).toBe(recover || mode === "second 503" ? 1 : 0)
+      if (!recover) {
+        expect(sessions.get(sessionID)).toBeUndefined()
+        return
+      }
+      expect(sessions.get(sessionID)).toMatchObject({ title: latest.title, executionSource, time: latest.time })
+    } finally {
+      first.resolve(Response.json({ data: initial }))
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["after POST", "during GET", "newer GET", "manual before echo"] as const)(
+  "orders titles on the server clock when creation is echoed before the POST settles with %s",
+  async (mode) => {
+    const created = Date.now() - 100
+    const server = { ...session(0), outcome: undefined, time: { created, updated: created } }
+    const generated = { ...server, title: "Generated title", time: { created, updated: created + 1 } }
+    const manual = { ...server, title: "Manual title", time: { created, updated: created + 2 } }
+    const post = Promise.withResolvers<void>()
+    const get = Promise.withResolvers<void>()
+    const setup = taskFixture(async (request) => {
+      await (request.method === "POST" ? post.promise : get.promise)
+      return Response.json({ data: request.method === "GET" && mode === "newer GET" ? manual : server })
+    })
+    const sessions = setup.data.session
+    const creation = sessions.create({ id: server.id })
+    try {
+      await wait(() => setup.requests.length === 1)
+      expect(sessions.get(server.id)?.time.created).toBeGreaterThan(manual.time.updated)
+      if (mode === "manual before echo") sessions.remember(manual)
+      setup.emit(sessionCreated(server))
+      expect(setup.requests.map((request) => request.method)).toEqual(["POST", "GET"])
+      if (mode === "after POST") {
+        get.resolve()
+        await sessions.sync(server.id)
+        post.resolve()
+        await creation.request
+      }
+      setup.emit(sessionRenamed(generated, 1))
+      const joined = Promise.all([sessions.sync(server.id)])
+      get.resolve()
+      await joined
+      post.resolve()
+      await creation.request
+      const expected = mode === "newer GET" || mode === "manual before echo" ? manual : generated
+      expect(sessions.get(server.id)).toMatchObject({ title: expected.title, time: expected.time })
+      expect(setup.requests).toHaveLength(2)
+    } finally {
+      post.resolve()
+      get.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["POST first", "GET first", "newer list", "different server", "same API", "live rename"] as const)(
+  "adopts server titles without a creation echo with %s",
+  async (mode) => {
+    const created = Date.now() - 10_000
+    const saved = { ...session(0), title: "Old response", outcome: undefined, time: { created, updated: created } }
+    const server = { ...saved, title: "Canonical", time: { created, updated: created + 1 } }
+    const manual = { ...server, title: "Manual", time: { created, updated: created + 2 } }
+    const post = Promise.withResolvers<void>()
+    const get = Promise.withResolvers<void>()
+    const requests: string[] = []
+    const read = async (request: Request) => {
+      requests.push(request.method)
+      await get.promise
+      return Response.json({ data: server })
+    }
+    const setup = taskFixture(async (request) => {
+      if (request.method === "GET") return read(request)
+      expect(request.method).toBe("POST")
+      await post.promise
+      return Response.json({ data: saved })
+    })
+    const sessions = setup.data.session
+    const creation = sessions.create({ id: server.id, title: "Local draft" })
+    try {
+      await wait(() => setup.requests.length === 1)
+      expect(sessions.get(server.id)?.time.created).toBeGreaterThan(manual.time.updated)
+      if (mode === "same API") {
+        sessions.remember(manual)
+        post.resolve()
+        await creation.request
+        expect(sessions.get(server.id)).toMatchObject({ title: manual.title, time: manual.time })
+        return
+      }
+      if (mode !== "live rename")
+        setup.owner.api = Omnixa.make({
+          baseUrl: mode === "different server" ? "http://replacement.local" : "http://omnixa.local",
+          fetch: (input, init) => read(input instanceof Request ? input : new Request(input, init)),
+        })
+      if (mode === "different server") {
+        expect(sessions.get(server.id)).toBeUndefined()
+        expect(sessions.list()).toEqual([])
+      }
+      if (mode === "POST first") {
+        post.resolve()
+        await creation.request
+        expect(sessions.get(server.id)?.title).not.toBe(saved.title)
+      }
+      expect(requests).toEqual([])
+      sessions.invalidate(server.id)
+      const reading = sessions.sync(server.id)
+      if (mode === "different server") {
+        post.resolve()
+        await creation.request
+        expect(sessions.get(server.id)).toBeUndefined()
+        expect(sessions.deleted(server.id)).toBe(false)
+      }
+      if (mode === "live rename") setup.emit(sessionRenamed(manual, 2))
+      if (mode === "newer list") sessions.remember(manual)
+      get.resolve()
+      await reading
+      const expected = mode === "newer list" || mode === "live rename" ? manual : server
+      expect(sessions.get(server.id)).toMatchObject({ title: expected.title, time: expected.time })
+      if (mode !== "live rename") setup.emit(sessionRenamed(manual, 2))
+      await sessions.sync(server.id)
+      post.resolve()
+      await creation.request
+      sessions.remember(server)
+      expect(sessions.get(server.id)).toMatchObject({ title: manual.title, time: manual.time })
+      expect(requests).toEqual(["GET"])
+    } finally {
+      post.resolve()
+      get.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test.each([
+  ["fresh", true],
+  ["adopted", true],
+  ["adopted", false],
+] as const)("a %s create reply respects deletion=%s", async (origin, deleted) => {
+  const info = { ...session(1), title: "Original" }
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const setup = taskFixture(async () => {
+    const response = Response.json({ data: info })
+    started.resolve()
+    await release.promise
+    return response
+  })
+  const sessions = setup.data.session
+  if (origin === "adopted") sessions.remember({ ...session(0), title: "Cached" })
+  const creation = sessions.create({ id: info.id })
+  try {
+    await started.promise
+    expect(sessions.get(info.id)).toBeDefined()
+    expect(sessions.creating(info.id)).toBe(origin === "fresh")
+    if (deleted) {
+      setup.emit({ id: "evt_deleted", type: "session.deleted", created: 1, data: { sessionID: info.id } })
+      expect(sessions.deleted(info.id)).toBe(true)
+      expect(sessions.get(info.id)).toBeUndefined()
+    }
+    release.resolve()
+    expect(await creation.request).toEqual(info)
+    expect(setup.requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual([
+      ["POST", "/api/session"],
+    ])
+    expect(await setup.requests[0].json()).toMatchObject({ id: info.id })
+    expect(sessions.creating(info.id)).toBe(false)
+    expect(sessions.deleted(info.id)).toBe(deleted)
+    expect(sessions.get(info.id)).toEqual(deleted ? undefined : info)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([creation.request])
+    setup.dispose()
+  }
+})
+
+test.each([
+  ["fresh", "success", "success"],
+  ["fresh", "failure", "success"],
+  ["adopted", "success", "success"],
+  ["adopted", "success", "failure"],
+  ["adopted", "failure", "success"],
+] as const)("an old %s create %s cannot change a same-ID replacement before its %s", async (origin, outcome, next) => {
+  const original: SessionInfo = {
+    ...session(0),
+    id: "ses_recreated",
+    title: "Old session",
+    outcome: undefined,
+    location: { directory: "/project/old" },
+    time: { created: 1, updated: 1 },
+  }
+  const replacement: SessionInfo = {
+    ...original,
+    title: "Replacement session",
+    location: { directory: "/project/new" },
+    time: { created: 3, updated: 3 },
+  }
+  const accepted = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const previous = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const failure = new TypeError("Old create response was lost after acceptance")
+  const setup = taskFixture(async (request) => {
+    expect(request.method).toBe("POST")
+    expect(request.url).toBe("http://omnixa.local/api/session")
+    if (setup.requests.length === 1) {
+      // The server has created the first Session before its response is held.
+      const response = Response.json({ data: original })
+      accepted.resolve()
+      await previous.promise
+      if (outcome === "failure") throw failure
+      return response
+    }
+    expect(setup.requests).toHaveLength(2)
+    const response = Response.json({ data: replacement })
+    started.resolve()
+    await release.promise
+    if (next === "failure") throw new TypeError("Replacement failed")
+    return response
+  })
+  const sessions = setup.data.session
+  const api = setup.owner.api
+  if (origin === "adopted") sessions.remember(original)
+  const creation = sessions.create({
+    id: original.id,
+    title: original.title,
+    location: original.location,
+    projectID: original.projectID,
+  })
+  const settled = Promise.allSettled([creation.request])
+  const pending = [creation.request]
+  try {
+    await Promise.race([accepted.promise, creation.request])
+    expect(sessions.get(original.id)).toMatchObject({
+      id: original.id,
+      title: original.title,
+      location: original.location,
+    })
+    expect(sessions.creating(original.id)).toBe(origin === "fresh")
+    setup.emit({
+      id: "evt_recreated_deleted",
+      type: "session.deleted",
+      created: 2,
+      durable: { aggregateID: original.id, seq: 1, version: 2 },
+      location: original.location,
+      data: { sessionID: original.id },
+    })
+    expect(sessions.deleted(original.id)).toBe(true)
+    expect(sessions.get(original.id)).toBeUndefined()
+    const recreated = sessions.create({
+      id: replacement.id,
+      title: replacement.title,
+      location: replacement.location,
+      projectID: replacement.projectID,
+    })
+    pending.push(recreated.request)
+    await Promise.race([started.promise, recreated.request])
+    expect(recreated.id).toBe(creation.id)
+    expect(setup.owner.api).toBe(api)
+    expect(sessions.deleted(recreated.id)).toBe(false)
+    expect(sessions.creating(recreated.id)).toBe(true)
+    expect(sessions.get(recreated.id)).toMatchObject({
+      id: replacement.id,
+      title: replacement.title,
+      location: replacement.location,
+    })
+    const placeholder = structuredClone(unwrap(sessions.get(recreated.id)!))
+    expect(setup.requests.map((request) => [request.method, request.url])).toEqual([
+      ["POST", "http://omnixa.local/api/session"],
+      ["POST", "http://omnixa.local/api/session"],
+    ])
+    expect(await Promise.all(setup.requests.map((request) => request.json()))).toEqual([
+      { id: original.id, title: original.title, location: original.location },
+      { id: replacement.id, title: replacement.title, location: replacement.location },
+    ])
+    previous.resolve()
+    const [result] = await settled
+    expect(result.status).toBe(outcome === "success" ? "fulfilled" : "rejected")
+    if (result.status === "fulfilled") expect(result.value).toEqual(original)
+    if (result.status === "rejected") {
+      expect(result.reason).toBeInstanceOf(ClientError)
+      expect(result.reason).toMatchObject({ reason: "Transport", cause: failure })
+      expect(result.reason.cause).toBe(failure)
+    }
+    expect(sessions.get(recreated.id)).toEqual(placeholder)
+    expect(sessions.deleted(recreated.id)).toBe(false)
+    expect(sessions.creating(recreated.id)).toBe(true)
+    expect(setup.owner.api).toBe(api)
+    expect(setup.requests).toHaveLength(2)
+    release.resolve()
+    if (next === "failure") {
+      await expect(recreated.request).rejects.toMatchObject({ reason: "Transport" })
+      expect(sessions.get(recreated.id)).toBeUndefined()
+      expect(sessions.creating(recreated.id)).toBe(false)
+      expect(setup.requests).toHaveLength(2)
+      return
+    }
+    expect(await recreated.request).toEqual(replacement)
+    expect(sessions.get(recreated.id)).toEqual(replacement)
+    if (!isServer) expect(sessions.list()).toEqual([replacement])
+    expect(sessions.deleted(recreated.id)).toBe(false)
+    expect(sessions.creating(recreated.id)).toBe(false)
+    expect(setup.owner.api).toBe(api)
+    expect(setup.requests).toHaveLength(2)
+  } finally {
+    previous.resolve()
+    release.resolve()
+    await Promise.allSettled(pending)
     setup.dispose()
   }
 })
@@ -1153,6 +1994,165 @@ test.skipIf(isServer).each(["API replaced", "disposed", "model event", "executor
     }
   },
 )
+
+test.each(["saved", "failed", "refreshed", "deleted", "disconnected"] as const)(
+  "orders overlapping renames when the first request is %s",
+  async (first) => {
+    const initial = { ...session(0), title: "Original" }
+    const started = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<Response>()
+    const next = Promise.withResolvers<Response>()
+    const writes: Request[] = []
+    const reads =
+      first === "refreshed" ? [Response.json({ data: { ...initial, time: { created: 0, updated: 1 } } })] : []
+    const setup = taskFixture((request) => {
+      if (request.method === "GET") return reads.shift() ?? new Response("offline", { status: 503 })
+      writes.push(request)
+      if (writes.length > 1) return next.promise
+      started.resolve()
+      return reply.promise
+    })
+    const sessions = setup.data.session
+    try {
+      sessions.remember(structuredClone(initial))
+      const a = sessions.rename(initial, "First")
+      await started.promise
+      const b = sessions.rename(initial, "Second")
+      if (first === "refreshed") {
+        sessions.invalidate(initial.id)
+        await sessions.sync(initial.id)
+        expect(sessions.get(initial.id)?.time.updated).toBe(1)
+      }
+      if (first === "disconnected")
+        setup.owner.api = Omnixa.make({
+          baseUrl: "http://replacement.local",
+          fetch: async () => new Response(null, { status: 503 }),
+        })
+      if (first === "deleted") {
+        setup.emit({ id: "evt_deleted", type: "session.deleted", created: 1, data: { sessionID: initial.id } })
+        sessions.remember({ ...initial, title: "Replacement", time: { created: 2, updated: 2 } })
+      }
+      const finished = Promise.allSettled([a, b])
+      reply.resolve(new Response(null, { status: first === "failed" ? 503 : 204 }))
+      await a.catch(() => undefined)
+      next.resolve(new Response(null, { status: 204 }))
+      const results = await finished
+      expect(results[0].status).toBe(first === "failed" ? "rejected" : "fulfilled")
+      if (first === "deleted" || first === "disconnected") {
+        expect(results[1]).toMatchObject({ status: "rejected", reason: { reason: "Transport" } })
+        expect(writes).toHaveLength(1)
+        expect(sessions.get(initial.id)?.title).toBe(first === "deleted" ? "Replacement" : "Original")
+        return
+      }
+      expect(results[1].status).toBe("fulfilled")
+      await expect(sessions.sync(initial.id)).rejects.toMatchObject({ reason: "UnexpectedStatus" })
+      expect(await Promise.all(writes.map((request) => request.json()))).toEqual([
+        { title: "First" },
+        { title: "Second" },
+      ])
+      expect(sessions.get(initial.id)?.title).toBe("Second")
+    } finally {
+      reply.resolve(new Response(null, { status: 503 }))
+      next.resolve(new Response(null, { status: 503 }))
+      setup.dispose()
+    }
+  },
+)
+
+for (const operation of ["executor", "execution-source"] as const) {
+  const cases = [
+    ["early", false],
+    ["late", false],
+    ["early", true],
+    ["late", true],
+  ] as const
+  test.each(cases)(`keeps a saved title when the ${operation} reply is %s, moved=%s`, async (order, moved) => {
+    const initial: SessionInfo = {
+      ...session(0),
+      title: "Original",
+      ...(moved ? { selectionRevision: 0 } : {}),
+      agent: "meta",
+      controller: { kind: "root", metaAgentID: "meta_root", rootSessionID: "ses_refresh" },
+      model: { providerID: "cpu", id: "cpu", variant: "high" },
+    }
+    const executorPreference = { agent: "build", model: { providerID: "worker", id: "worker", variant: "default" } }
+    const executionSource = { source: "codex" }
+    const canonical: SessionInfo = {
+      ...initial,
+      ...(operation === "executor" ? { executorPreference } : { executionSource }),
+      selectionRevision: 1,
+      time: { ...session(1).time, updated: 1 },
+    }
+    const destination = { location: { directory: "/destination" }, projectID: "target", subpath: "destination" }
+    let reads = 0
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const refreshing = Promise.withResolvers<void>()
+    const refresh = Promise.withResolvers<Response>()
+    const setup = taskFixture(async (request) => {
+      if (request.method === "PATCH") return new Response(null, { status: 204 })
+      if (request.method === "GET") {
+        if (++reads > 1) return new Response("offline", { status: 503 })
+        refreshing.resolve()
+        return refresh.promise
+      }
+      const response = Response.json({ data: canonical })
+      started.resolve()
+      await release.promise
+      return response
+    })
+    const sessions = setup.data.session
+    const sessionID = initial.id
+    sessions.remember(structuredClone(initial))
+    const selection =
+      operation === "executor"
+        ? sessions.selectExecutor({ sessionID, executorPreference })
+        : sessions.switchExecutionSource({ sessionID, executionSource })
+    try {
+      await started.promise
+      if (order === "early") {
+        release.resolve()
+        await selection
+      }
+      await sessions.rename(sessions.get(sessionID)!, "Saved")
+      await refreshing.promise
+      const joined = sessions.sync(sessionID)
+      refresh.resolve(new Response("offline", { status: 503 }))
+      await expect(joined).rejects.toMatchObject({ reason: "UnexpectedStatus" })
+      expect(sessions.get(sessionID)?.title).toBe("Saved")
+      if (moved) {
+        setup.emit({
+          id: "evt_moved",
+          type: "session.moved",
+          created: 3,
+          durable: { aggregateID: sessionID, seq: 3, version: 1 },
+          data: { sessionID, ...destination },
+        })
+        expect(sessions.get(sessionID)).toMatchObject(destination)
+        await expect(sessions.sync(sessionID)).rejects.toMatchObject({ reason: "UnexpectedStatus" })
+      }
+      release.resolve()
+      expect(await selection).toEqual(canonical)
+      const path = "/api/session/" + sessionID
+      expect(setup.requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual([
+        ["POST", path + "/" + operation],
+        ["PATCH", path],
+        ["GET", path],
+        ...(moved ? [["GET", path]] : []),
+      ])
+      expect(await setup.requests[0].json()).toEqual(
+        operation === "executor" ? executorPreference : { executionSource },
+      )
+      expect(await setup.requests[1].json()).toEqual({ title: "Saved" })
+      expect(sessions.get(sessionID)).toMatchObject({ ...canonical, title: "Saved", ...(moved ? destination : {}) })
+    } finally {
+      release.resolve()
+      refresh.resolve(new Response(null, { status: 503 }))
+      await Promise.allSettled([selection])
+      setup.dispose()
+    }
+  })
+}
 
 test.skipIf(isServer).each(["publication", "followup"] as const)(
   "executor selection preserves its canonical response during %s cache reconciliation",
@@ -2266,6 +3266,46 @@ test("reports optimistic sessions as creating until the request settles", async 
     setup.dispose()
   }
 })
+
+test.skipIf(isServer).each(["Home", "sidebar", "server"] as const)(
+  "rolls back only an unconfirmed create after remembering a %s row",
+  async (source) => {
+    const created = Date.now() - 10_000
+    const server = { ...session(0), outcome: undefined, selectionRevision: 0, time: { created, updated: created } }
+    const post = Promise.withResolvers<void>()
+    const setup = taskFixture(async (request) => {
+      if (request.method === "GET") return Response.json({ data: server })
+      await post.promise
+      return new Response("offline", { status: 503 })
+    })
+    const sessions = setup.data.session
+    const creation = sessions.create({ id: server.id, projectID: server.projectID })
+    try {
+      await wait(() => setup.requests.length === 1)
+      const local = sessions.list().find((row) => row.id === server.id)!
+      expect(local.time.created).toBeGreaterThan(created)
+      if (source === "Home") sessions.remember(local, "list")
+      if (source === "sidebar")
+        sessions.remember({ ...local, time: { ...local.time, message: local.time.created } }, "list")
+      if (source === "server") sessions.remember(await setup.owner.api.session.get({ sessionID: server.id }))
+      expect(sessions.creating(server.id)).toBe(true)
+      post.resolve()
+      await expect(creation.request).rejects.toMatchObject({ reason: "UnexpectedStatus" })
+      expect(sessions.creating(server.id)).toBe(false)
+      expect(setup.requests.map((request) => request.method)).toEqual(source === "server" ? ["POST", "GET"] : ["POST"])
+      if (source === "server") {
+        expect(sessions.get(server.id)).toMatchObject({ time: server.time, selectionRevision: 0 })
+        return
+      }
+      expect(sessions.get(server.id)).toBeUndefined()
+      expect(sessions.list()).toEqual([])
+      expect(sessions.family(server.id)).toEqual([])
+    } finally {
+      post.resolve()
+      setup.dispose()
+    }
+  },
+)
 
 test("loads bounded message pages", async () => {
   const requests: URL[] = []
@@ -3976,16 +5016,27 @@ test("Schedule mutation captures the full saved Location and keeps rule and occu
 })
 
 test("Session reference deletion is a canonical Data fact and an authoritative read can restore it", async () => {
-  const setup = taskFixture(() => Response.json({ data: session(0) }))
+  const canonical = { ...session(0), title: "Server" }
+  const preview = { ...canonical, title: "List preview" }
+  const setup = taskFixture(() => Response.json({ data: canonical }))
   try {
-    await setup.data.session.readback("ses_refresh")
-    expect(setup.data.session.deleted("ses_refresh")).toBe(false)
+    const sessions = setup.data.session
+    sessions.remember(preview, "list")
+    expect(sessions.get(preview.id)?.title).toBe(preview.title)
+    sessions.invalidate(preview.id)
+    expect(await sessions.readback(preview.id)).toEqual(canonical)
+    sessions.remember({ ...preview, title: "Stale list" }, "list")
+    expect(sessions.get(preview.id)?.title).toBe(canonical.title)
+    expect(sessions.deleted(preview.id)).toBe(false)
     setup.emit({ id: "evt_reference_deleted", type: "session.deleted", created: 3, data: { sessionID: "ses_refresh" } })
-    expect(setup.data.session.deleted("ses_refresh")).toBe(true)
-    expect(setup.data.session.get("ses_refresh")).toBeUndefined()
-    await setup.data.session.readback("ses_refresh")
-    expect(setup.data.session.deleted("ses_refresh")).toBe(false)
-    expect(setup.data.session.get("ses_refresh")?.id).toBe("ses_refresh")
+    expect(sessions.deleted(preview.id)).toBe(true)
+    expect(sessions.get(preview.id)).toBeUndefined()
+    sessions.remember(preview, "list")
+    expect(sessions.deleted(preview.id)).toBe(true)
+    expect(sessions.get(preview.id)).toBeUndefined()
+    expect(await sessions.readback(preview.id)).toEqual(canonical)
+    expect(sessions.deleted(preview.id)).toBe(false)
+    expect(sessions.get(preview.id)).toEqual(canonical)
   } finally {
     setup.dispose()
   }
@@ -4540,6 +5591,7 @@ function operationInfo(input: Partial<SessionTaskOperationInfo> = {}): SessionTa
 function taskFixture(
   read: (request: Request) => Response | Promise<Response>,
   connection?: CreateDataInput["connection"],
+  onError?: CreateDataInput["onError"],
 ) {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const requests: Request[] = []
@@ -4557,6 +5609,7 @@ function taskFixture(
       api: () => owner.api,
       directory: "/project",
       connection,
+      onError,
       event: {
         on: () => () => {},
         listen(handler) {
