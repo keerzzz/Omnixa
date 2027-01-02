@@ -6474,6 +6474,132 @@ test("revert unlocks session time.message", async () => {
   }
 })
 
+test.each(["permission", "form", "global"] as const)(
+  "a live %s request survives an older list response without retaining stale or duplicate requests",
+  async (kind) => {
+    const location = { directory: "/project" }
+    const sessionID = kind === "global" ? "global" : "ses_pending_hydration"
+    const path = kind === "global" ? "/api/form" : `/api/session/${sessionID}/${kind}`
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<Response>()
+    const setup = taskFixture((request) => {
+      if (new URL(request.url).pathname !== path) throw new Error(`Unexpected request: ${request.url}`)
+
+      started.resolve()
+      return release.promise
+    })
+    const permission = (id: string): PermissionRequest => ({ id, sessionID, action: "read", resources: [id] })
+    const form = (id: string) =>
+      ({ id, sessionID, title: id, fields: [{ key: "answer", type: "string" }] }) satisfies FormInfo
+    const emit = (id: string, ref = location) =>
+      setup.emit(
+        kind === "permission"
+          ? { id: `evt_${id}`, created: 1, type: "permission.asked", location: ref, data: permission(id) }
+          : {
+              id: `evt_${ref.directory}_${id}`,
+              created: 1,
+              type: "form.created",
+              location: ref,
+              data: { form: form(id) },
+            },
+      )
+    const requests = kind === "permission" ? setup.data.session.permission : setup.data.session.form
+    const ids = () => requests.list(sessionID, location)?.map((value) => value.id)
+
+    const other = { directory: "/other" }
+    const prefix = kind === "permission" ? "per_" : "frm_"
+
+    if (kind === "global") emit("frm_live", other)
+    emit(`${prefix}stale`)
+    const reading = requests.sync(sessionID, location)
+
+    try {
+      await started.promise
+      if (kind === "global") {
+        setup.emit({
+          id: "evt_cancel",
+          created: 2,
+          type: "form.cancelled",
+          location: other,
+          data: { sessionID, id: "frm_live" },
+        })
+        emit("frm_other", other)
+      }
+      emit(`${prefix}overlap`)
+      emit(`${prefix}live`)
+      emit(`${prefix}live`)
+      if (kind === "global") emit("frm_overlap", other)
+      expect(ids()).toEqual([`${prefix}stale`, `${prefix}overlap`, `${prefix}live`])
+      const data =
+        kind === "permission"
+          ? [permission("per_old"), permission("per_overlap")]
+          : [form("frm_old"), form("frm_overlap")]
+      release.resolve(Response.json(kind === "global" ? { location, data } : { data }))
+      await reading
+      expect(ids()).toEqual([`${prefix}old`, `${prefix}overlap`, `${prefix}live`])
+      expect(setup.requests).toHaveLength(1)
+
+      if (kind === "global") {
+        expect(requests.list(sessionID, other)?.map((value) => value.id)).toEqual(["frm_other", "frm_overlap"])
+      }
+    } finally {
+      release.resolve(Response.json({ location, data: [] }))
+      await Promise.allSettled([reading])
+      setup.dispose()
+    }
+  },
+)
+
+test.each(["live", "snapshot"])("interruption reconciles %s permission requests", async (source) => {
+  const sessionID = "ses_parked"
+  const parked: PermissionRequest = {
+    id: "per_parked",
+    sessionID,
+    action: "shell",
+    resources: ["echo hi"],
+    source: { type: "tool", messageID: "msg_parked", id: "call_parked" },
+  }
+  const independent = { ...parked, id: "per_independent" }
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<Response>()
+  const setup = taskFixture((request) => {
+    if (new URL(request.url).pathname !== `/api/session/${sessionID}/permission`)
+      throw new Error(`Unexpected request: ${request.url}`)
+    if (setup.requests.length > 1) return Response.json({ data: [independent] })
+    started.resolve()
+    return release.promise
+  })
+  const permissions = setup.data.session.permission
+  const reading = permissions.sync(sessionID)
+  try {
+    await started.promise
+    if (source === "live") {
+      release.resolve(Response.json({ data: [] }))
+      await reading
+      const location = { directory: "/project" }
+      setup.emit({ id: "evt_parked", created: 1, type: "permission.asked", location, data: parked })
+      setup.emit({ id: "evt_independent", created: 2, type: "permission.asked", location, data: independent })
+      expect(permissions.list(sessionID)).toEqual([parked, independent])
+    }
+    setup.emit({
+      id: "evt_stop",
+      created: 3,
+      type: "session.execution.interrupted",
+      durable: { aggregateID: sessionID, seq: 1, version: 1 },
+      data: { sessionID, reason: "user" },
+    })
+    release.resolve(Response.json({ data: [parked, independent] }))
+    await reading
+    await wait(() => permissions.list(sessionID)?.length === 1)
+    expect(permissions.list(sessionID)).toEqual([independent])
+    expect(setup.requests).toHaveLength(2)
+  } finally {
+    release.resolve(Response.json({ data: [] }))
+    await Promise.allSettled([reading])
+    setup.dispose()
+  }
+})
+
 test.each(["permission", "form"] as const)(
   "reply during initial %s hydration retains the other pending request",
   async (resource) => {
