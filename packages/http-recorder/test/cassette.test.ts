@@ -10,6 +10,7 @@ import { failureText, post, readCassette, runFileCassette, seedCassetteDirectory
 describe("cassette", () => {
   test("UnsafeCassetteError fails the request when a recording would write a known secret", async () => {
     using server = Bun.serve({
+      hostname: "127.0.0.1",
       port: 0,
       fetch: () => new Response("Bearer abcdefghijklmnopqrstuvwxyz1234"),
     })

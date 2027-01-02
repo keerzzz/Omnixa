@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
 import { createTwoFilesPatch } from "diff"
+import { holdRoute } from "../utils/app"
 import { assistantMessage, setupTimeline, textPart, toolPart, userMessage } from "../utils/timeline"
 
 const before = Array.from({ length: 80 }, (_, index) => `export const value${index} = ${index}\n`).join("")
@@ -14,6 +15,59 @@ const files = ["src/a.ts", "src/b.ts"].map((file) => ({
   deletions: 80,
   patch: createTwoFilesPatch(file, file, before, after),
 }))
+
+test.describe("pending patch files", () => {
+  test.use({ serviceWorkers: "block" })
+
+  test("closing the first diff keeps the second diff and draft usable", async ({ page }) => {
+    await setupTimeline(page, {
+      reducedMotion: true,
+      settings: {
+        timelineDetail: { ...timelinePresets[2].value, edit: { placement: "separate", details: "collapsed" } },
+      },
+      messages: [
+        userMessage(),
+        assistantMessage([toolPart("prt_pending_patch", "patch", "completed", {}, { metadata: { files } })]),
+      ],
+    })
+
+    const patch = page.locator('[data-scope="apply-patch"]')
+    const first = patch.getByRole("button", { name: /a\.ts/ })
+    const second = patch.getByRole("button", { name: /b\.ts/ })
+    const remaining = patch.getByRole("region", { name: /b\.ts/ })
+    const editor = page.getByRole("textbox", { name: "Prompt", exact: true })
+    await expect(first).toHaveAttribute("aria-expanded", "false")
+    await expect(second).toHaveAttribute("aria-expanded", "false")
+    await expect(editor).toBeEditable()
+
+    // Hold scripts requested after the collapsed patch is ready, independent of the viewer's bundle name.
+    const scripts = await holdRoute(page, (url) => /\.[jt]sx?$/.test(url.pathname))
+    page.once("close", scripts.release)
+
+    const diff = '[data-component="apply-patch-file-diff"]'
+    await first.click()
+    await expect(patch.getByRole("region", { name: /a\.ts/ }).locator(diff)).toBeAttached()
+    await expect.poll(() => scripts.requests.length).toBeGreaterThan(0)
+    await second.click()
+    await expect(remaining.locator(diff)).toBeAttached()
+    await first.click()
+    await expect(patch.getByRole("region", { name: /a\.ts/ })).toHaveCount(0)
+    await editor.fill("Explain the second change")
+    await expect(editor).toBeFocused()
+    await expect(remaining.locator(diff)).toBeAttached()
+    await expect(remaining.locator('[data-component="file"][data-mode="diff"]')).toHaveCount(0)
+    scripts.release()
+
+    const addition = remaining.locator('[data-line][data-line-type="change-addition"]', {
+      hasText: "export const value79 = 1 + 79",
+    })
+
+    await expect(addition).toHaveText("export const value79 = 1 + 79")
+    await expect(first).toHaveAttribute("aria-expanded", "false")
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveText("Explain the second change")
+  })
+})
 
 // Five separated hunks, so the sticky header must stay put across hunk separators.
 const long = Array.from({ length: 1_000 }, (_, index) => `export const value${index} = ${index}\n`)

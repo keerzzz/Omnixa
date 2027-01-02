@@ -1,9 +1,9 @@
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { showToast } from "@omnixa/ui/toast"
 import { createContext, createEffect, createSignal, For, onCleanup, Show, untrack, useContext } from "solid-js"
-import type { ParentProps } from "solid-js"
-import { HomeProjectsView, type HomeProjectsViewProps } from "@/home/projects/view"
-import { ExtensionHostProvider, useExtensionHost, type HostApiFactories } from "@/runtime/extension/host"
+import type { ComponentProps, ParentProps } from "solid-js"
+import { HomeProjectsView } from "@/home/projects/view"
+import { ExtensionHostProvider, useExtensionHost } from "@/runtime/extension/host"
 import { Contribution, ExtensionStyles } from "@/runtime/extension/render"
 import { ExtensionServersProvider, useExtensionServers, useServerAddItems } from "@/runtime/extension/servers"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -85,6 +85,9 @@ export function SshProvider(props: ParentProps) {
   const platform = useContext(SshPlatformContext)
   const ipc = platform && createSshMain(platform)
   const apis = createStoryHostApis(usePlatform().platform)
+  const unavailable = () => {
+    throw new Error("This host API is unavailable in SSH stories")
+  }
   const layout = new Proxy({} as Layout, {
     get: () => () => {
       throw new Error("The host layout is unavailable in SSH stories")
@@ -94,8 +97,16 @@ export function SshProvider(props: ParentProps) {
     <ExtensionHostProvider
       definitions={[extension]}
       disabled={() => none}
-      // The SSH extension's renderer reads no other HostApi in these stories.
-      apis={{ ...apis, layout: () => layout } as HostApiFactories}
+      apis={{
+        ...apis,
+        layout: () => layout,
+        desktop: () => undefined,
+        embeds: unavailable,
+        screen: unavailable,
+        sessions: unavailable,
+        storage: unavailable,
+        system: unavailable,
+      }}
       // The stories have no app interface to wait for: a dialog shows at once.
       whenMounted={(run) => {
         run()
@@ -154,7 +165,7 @@ function AddDialogSsh() {
     state.opened = true
     untrack(() => {
       dialog.close()
-      item.run("")
+      item.run()
     })
   })
   return null
@@ -195,7 +206,7 @@ namespace StoryServerConnection {
 
 // The home list shows the server the SSH extension contributes for each story server.
 function StoryHomeProjectsView(
-  props: Omit<HomeProjectsViewProps, "servers"> & { servers: StoryServerConnection.Ssh[] },
+  props: Omit<ComponentProps<typeof HomeProjectsView>, "servers"> & { servers: StoryServerConnection.Ssh[] },
 ) {
   const servers = useExtensionServers()
   return (

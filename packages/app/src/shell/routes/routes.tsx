@@ -1,6 +1,7 @@
 import { Navigate, Route, useParams } from "@solidjs/router"
 import { ProductMode } from "@omnixa/schema/product-mode"
-import { createMemo, lazy, Show, Suspense, type ParentProps } from "solid-js"
+import type { FileProps } from "@omnixa/session-ui/file"
+import { createMemo, lazy, Show, Suspense, type JSX, type ParentProps } from "solid-js"
 import { Home } from "@/home/route"
 import { ServerProvider } from "@/runtime/server/current"
 import { useGlobal } from "@/runtime/server/runtime"
@@ -12,9 +13,25 @@ import Shell from "@/shell/shell"
 import { requireServerKey } from "./session"
 import { ExtensionAttachment } from "@/runtime/extension/root"
 
-export const File = lazy(() => import("@omnixa/session-ui/file").then((module) => ({ default: module.File })))
+let loadedFile: typeof File | undefined
 
-const loadSessionRoute = () => Promise.all([import("@/session/route"), File.preload()]).then(([module]) => module)
+async function preloadFile() {
+  const module = await import("@omnixa/session-ui/file")
+  loadedFile = module.File
+
+  return { default: module.File }
+}
+
+export function File<T>(props: FileProps<T>): JSX.Element {
+  // A pending lazy resource belongs to its first mount. Closing one diff must not strand a sibling.
+  const Viewer = loadedFile ?? lazy(preloadFile)
+
+  return (
+    <Suspense>
+      <Viewer<T> {...props} />
+    </Suspense>
+  )
+}
 
 const DraftRoute = lazy(() => import("@/new-session/route").then((module) => ({ default: module.DraftRoute })))
 
@@ -25,7 +42,7 @@ const ConnectServerScreen = lazy(() =>
 )
 
 const TargetSessionRouteContent = lazy(() =>
-  loadSessionRoute().then((module) => ({ default: module.TargetSessionRouteContent })),
+  import("@/session/route").then((module) => ({ default: module.TargetSessionRouteContent })),
 )
 
 export function preloadRoute(url: string) {
@@ -35,8 +52,9 @@ export function preloadRoute(url: string) {
 
   if (pathname === "/settings") return SettingsScreen.preload().then(() => undefined)
 
+  // Desktop startup explicitly waits for both. Normal navigation only loads the viewer on first use.
   if (/^\/server\/[^/]+\/session\/[^/]+$/.test(pathname))
-    return TargetSessionRouteContent.preload().then(() => undefined)
+    return Promise.all([TargetSessionRouteContent.preload(), preloadFile()]).then(() => undefined)
 
   return Promise.resolve()
 }
