@@ -45,11 +45,27 @@
       "outputs": [],
       "cache": false
     },
+    "@omnixa/http-recorder#test": {
+      "outputs": []
+    },
     "@omnixa/httpapi-codegen#test": {
+      "outputs": []
+    },
+    "@omnixa/latex#test": {
+      "outputs": []
+    },
+    "@omnixa/merman#test": {
+      "outputs": []
+    },
+    "@omnixa/plugin-browser#test": {
+      "dependsOn": ["^build"],
       "outputs": []
     },
     "@omnixa/protocol#test": {
       "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@omnixa/schema#test": {
       "outputs": []
     },
     "@omnixa/script#test": {
@@ -60,12 +76,23 @@
       "dependsOn": ["^build"],
       "outputs": []
     },
+    "@omnixa/simulation#test": {
+      "dependsOn": ["^build", "@omnixa/codemode#build", "@omnixa/plugin-browser#build", "@omnixa/schema#build"],
+      "outputs": []
+    },
     "@omnixa/app#test": {
       "dependsOn": ["^build"],
       "outputs": []
     },
+    "@omnixa/theme#test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/tui/src/theme/assets/omnixa.json"],
+      "outputs": []
+    },
     "@omnixa/ui#test": {
       "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@omnixa/util#test": {
       "outputs": []
     },
     "@omnixa/session-ui#test": {

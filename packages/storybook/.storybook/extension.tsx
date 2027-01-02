@@ -16,27 +16,32 @@ import {
   type Servers,
   type Workspaces,
 } from "../../gui-extensions/src/sdk"
-import { definitions, styles } from "./extension-assets"
+import type { loadExtensionStory } from "./extension-assets"
 
 /**
  * Renders a story from `gui-extensions/src/<id>/` the way the host renders that extension's contributions: inside its
  * extension context and with its stylesheets. The extension's setup does not run; stories render its components.
  */
-export function ExtensionStory(props: { file: unknown; children: JSX.Element }) {
-  const id = typeof props.file === "string" ? props.file.match(/gui-extensions\/src\/([^/]+)\//)?.[1] : undefined
-  const definition = id ? definitions[`../../gui-extensions/src/${id}/index.ts`] : undefined
-  if (!definition) return props.children
-  Object.entries(styles)
-    .filter(([file]) => file.startsWith(`../../gui-extensions/src/${definition.id}/`))
-    .forEach(([, css]) => {
-      const sheet = document.createElement("style")
-      sheet.textContent = css
-      document.head.append(sheet)
-      onCleanup(() => sheet.remove())
-    })
+export function ExtensionStory(props: {
+  extension: Awaited<ReturnType<typeof loadExtensionStory>>
+  children: JSX.Element
+}) {
+  const extension = props.extension
+
+  if (!extension) return props.children
+  extension.sheets.forEach((css) => {
+    const sheet = document.createElement("style")
+    sheet.textContent = css
+    document.head.append(sheet)
+    onCleanup(() => sheet.remove())
+  })
   // Storybook renders a story only during the first synchronous render, so the context cannot wait for the async
   // extension host. It follows the host's rules: the extension's catalog first, then the app's shared keys.
-  return <ExtensionContext.Provider value={createStoryContext(definition)}>{props.children}</ExtensionContext.Provider>
+  return (
+    <ExtensionContext.Provider value={createStoryContext(extension.definition)}>
+      {props.children}
+    </ExtensionContext.Provider>
+  )
 }
 
 function createStoryContext(definition: Definition) {
@@ -62,7 +67,7 @@ function createStoryContext(definition: Definition) {
     t: (key: string, params?: Params) => {
       const template = catalog.latest[key]
       if (template !== undefined) return resolveTemplate(template, params)
-      return language.t(key as Parameters<typeof language.t>[0], params)
+      return language.t(key, params)
     },
     plural: (key: string, count: number, params?: Params) => {
       const current = catalog.latest

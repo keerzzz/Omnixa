@@ -6,12 +6,17 @@
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
     "target": "ESNext",
-    "lib": ["es2023", "dom", "dom.iterable"],
+    "lib": ["ESNext", "dom", "dom.iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@/*": ["../app/src/*"],
+      "react": ["./node_modules/@types/react/index.d.ts"]
+    },
     "noEmit": true,
     "strict": true,
-    "types": ["vite/client", "node"]
+    "types": ["vite/client", "node", "bun"]
   },
   "include": [".storybook/**/*.ts", ".storybook/**/*.tsx", "playwright/**/*.ts"]
 }

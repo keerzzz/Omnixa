@@ -121,6 +121,7 @@ type TimelineServerInput = Partial<
     | "onPrompt"
     | "onInboxChange"
     | "beforeMessagesResponse"
+    | "beforeSessionReadResponse"
     | "onMessages"
     | "onMessage"
     | "message"

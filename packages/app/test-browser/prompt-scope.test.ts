@@ -6,6 +6,8 @@ import { tabKey, type Tab } from "@/shell/tabs/tabs"
 import { createTabMemory } from "@/shell/tabs/memory"
 import { ServerScope } from "@/runtime/server/scope"
 import { createDraftStore } from "@/runtime/persistence/drafts"
+import { flushPersisted } from "@/runtime/persistence/persist"
+import { Persist } from "@/runtime/persistence/storage"
 import type { Platform } from "@/runtime/platform/platform"
 
 test("selects the explicitly scoped session tab instead of the active tab", () => {
@@ -44,6 +46,14 @@ test("selects a draft only from its requested server", () => {
 })
 
 test("isolates a child Composer by server and Location while reusing the same target", async () => {
+  const server = ServerConnection.Key.make("first")
+  const otherServer = ServerConnection.Key.make("second")
+  const tab: Tab = { type: "session", server, sessionId: "B" }
+  const scope = { dir: "cmVwby1h", id: "B" }
+  const target = Persist.serverSession(ServerScope.fromServerKey(server), scope.dir, scope.id, "prompt")
+  const original = `${target.storage}:${target.key}`
+  const destination = Persist.serverSession(ServerScope.fromServerKey(server), "cmVwby1i", scope.id, "prompt")
+  const loading = Promise.withResolvers<string>()
   const documents = new Map<string, string>()
 
   const platform: Platform = {
@@ -52,7 +62,11 @@ test("isolates a child Composer by server and Location while reusing the same ta
     restart: async () => undefined,
     notify: async () => undefined,
     draftStore: createDraftStore({
-      get: async (key) => documents.get(key) ?? null,
+      get: async (key) => {
+        if (key === original) return loading.promise
+
+        return documents.get(key) ?? null
+      },
       set: async (key, value) => {
         documents.set(key, value)
 
@@ -78,10 +92,6 @@ test("isolates a child Composer by server and Location while reusing the same ta
     }
   })
 
-  const server = ServerConnection.Key.make("first")
-  const otherServer = ServerConnection.Key.make("second")
-  const tab: Tab = { type: "session", server, sessionId: "B" }
-  const scope = { dir: "cmVwby1h", id: "B" }
   const first = createTabComposerState(root.tabs, tab, ServerScope.fromServerKey(server), scope, undefined, platform)
 
   const moved = createTabComposerState(
@@ -102,7 +112,7 @@ test("isolates a child Composer by server and Location while reusing the same ta
     platform,
   )
 
-  await Promise.all([first.ready.promise, moved.ready.promise, other.ready.promise])
+  await Promise.all([moved.ready.promise, other.ready.promise])
   expect(moved).not.toBe(first)
   expect(other).not.toBe(first)
 
@@ -110,6 +120,12 @@ test("isolates a child Composer by server and Location while reusing the same ta
   moved.set([{ type: "text", content: "moved", start: 0, end: 5 }], 2)
   moved.model.set({ providerID: "provider", modelID: "moved-model" })
   moved.context.add({ type: "file", path: "src/moved.ts" })
+  await flushPersisted()
+  // A snapshot from the original Location still needs normalization when it finally arrives.
+  loading.resolve(JSON.stringify({ prompt: [{ type: "text", content: "old", start: 0, end: 3 }], legacy: true }))
+  await first.ready.promise
+  expect(documents.get(original)).toContain('"content":"first"')
+  expect(documents.get(`${destination.storage}:${destination.key}`)).toContain('"content":"moved"')
   expect(first.current()[0]).toMatchObject({ type: "text", content: "first" })
   expect(first.cursor()).toBe(3)
   expect(first.model.current()).toBeUndefined()

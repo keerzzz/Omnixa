@@ -1,9 +1,9 @@
 import { Effect } from "effect"
 
-export function availableEndpoint() {
+export async function availableEndpoint() {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
   const endpoint = `ws://127.0.0.1:${server.port}`
-  server.stop(true)
+  await server.stop(true)
   return endpoint
 }
 

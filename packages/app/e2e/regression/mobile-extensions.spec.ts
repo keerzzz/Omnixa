@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Request } from "@playwright/test"
 import { sessionHref } from "../utils/app"
 import { openCommandPalette } from "../utils/command-palette"
+import { selectMobileOption } from "../utils/side-panel"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { fileNode, openSession } from "../utils/workspace"
 
@@ -23,10 +24,7 @@ async function openMobilePanel(page: Page, title = "Files") {
     .click()
   const menu = page.getByRole("dialog", { name: "More options", exact: true })
 
-  // Corvu exposes the drawer before motion starts. Options can move between pointerdown and pointerup.
-  await expect(menu).toBeInViewport({ ratio: 1 })
-  await expect(menu).not.toHaveAttribute("data-transitioning")
-  await menu.getByRole("button", { name: title, exact: true }).click()
+  await selectMobileOption(menu, title)
   await expect(menu).toBeHidden()
 }
 
@@ -336,10 +334,7 @@ test("summary drawer dismisses by backdrop, Escape, and drag", async ({ page }) 
 
   for (const dismissal of ["backdrop", "escape", "drag"] as const) {
     await more.click()
-    await page
-      .getByRole("dialog", { name: "More options", exact: true })
-      .getByRole("button", { name: "Session details", exact: true })
-      .click()
+    await selectMobileOption(page.getByRole("dialog", { name: "More options", exact: true }), "Session details")
     await expect(drawer.getByRole("button", { name: "MCP", exact: true })).toBeVisible()
     // Corvu starts opening after paint; the transition flag is also absent
     // before that callback. Wait for the open position before dismissing.

@@ -75,6 +75,7 @@ import m72 from "./migration/20261208030533_execution-source-bindings.js"
 import m73 from "./migration/20261222164311_provider-connections.js"
 import m74 from "./migration/20261222184058_credential-generation.js"
 import m75 from "./migration/20261222191254_credential-instance.js"
+import m76 from "./migration/20270101100024_session-input-ownership.js"
 
 export const migrations = [
   m00,
@@ -153,4 +154,5 @@ export const migrations = [
   m73,
   m74,
   m75,
+  m76,
 ] satisfies DatabaseMigration.Migration[]

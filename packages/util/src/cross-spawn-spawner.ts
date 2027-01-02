@@ -351,14 +351,20 @@ export const reapEscapedPosixDescendants = (
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const runTerminateRoot = Effect.ignore(options.terminateRoot())
-    if (globalThis.process.platform === "win32" || !Number.isInteger(rootPid) || rootPid <= 1) {
+    const ops = options.ops
+    // A complete backend supplies its own process table and signals. Only native POSIX operations need a POSIX host.
+    const native = !ops?.readProcessTable || !ops.readTrackedMap || !ops.signalTarget
+
+    if ((native && globalThis.process.platform === "win32") || !Number.isInteger(rootPid) || rootPid <= 1) {
       yield* runTerminateRoot
+
       return
     }
-    const readTable = options.ops?.readProcessTable ?? readPosixProcessTable
-    const readTracked = options.ops?.readTrackedMap ?? readTrackedProcessMap
-    const signalTarget = options.ops?.signalTarget ?? signalPosixTarget
-    const ownPid = options.ops?.ownPid ?? globalThis.process.pid
+
+    const readTable = ops?.readProcessTable ?? readPosixProcessTable
+    const readTracked = ops?.readTrackedMap ?? readTrackedProcessMap
+    const signalTarget = ops?.signalTarget ?? signalPosixTarget
+    const ownPid = ops?.ownPid ?? globalThis.process.pid
     const killSignal = options.killSignal ?? "SIGTERM"
     const trackedEscaped = new Map<number, TrackedEscaped>()
     const hasExplicitRootStartTime = options.rootStartTime !== undefined

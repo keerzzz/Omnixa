@@ -193,54 +193,47 @@ export function Titlebar() {
               return route.type === "session" && !!tabs.pendingSession(route.server, route.sessionId)
             })
 
-            const [resolvedSession] = createResource(
-              () => {
-                const route = layout.route()
-
-                if (route.type !== "session") return undefined
-
-                if (preparing()) return undefined
-                const ctx = global.serverCtx(route.server)
-
-                return ctx ? { route, ctx } : undefined
-              },
-              async ({ route, ctx }) => {
-                const info = await ctx.sdk.api.session
-                  .get({ sessionID: route.sessionId })
-                  .catch(() => ctx.data.session.get(route.sessionId))
-
-                if (!info) return
-                ctx.data.session.remember(info)
-
-                const rootID = await rootSession(info, async (id) => {
-                  const cached = ctx.data.session.get(id)
-
-                  if (cached) return cached
-                  const ancestor = await ctx.sdk.api.session.get({ sessionID: id })
-                  ctx.data.session.remember(ancestor)
-
-                  return ancestor
-                })
-                  .then((root) => root.id)
-                  .catch(() => ctx.data.session.root(info.id))
-
-                return { info, rootID }
-              },
-            )
-
-            const session = createMemo(() => {
+            const sessionTarget = createMemo(() => {
               const route = layout.route()
 
-              if (route.type !== "session") return
+              if (route.type !== "session" || preparing()) return undefined
+              const ctx = global.serverCtx(route.server)
 
-              if (preparing()) return
-              const cached = global.serverCtx(route.server)?.data.session.get(route.sessionId)
+              if (!ctx || ctx.data.session.deleted(route.sessionId)) return undefined
 
-              if (cached) return cached
-              const resolved = resolvedSession()
-
-              return resolved?.info.id === route.sessionId ? resolved.info : undefined
+              return { id: route.sessionId, ctx, api: ctx.sdk.api }
             })
+
+            const [loaded] = createResource(sessionTarget, async (target) => {
+              const sessions = target.ctx.data.session
+              const current = () => sessionTarget() === target && target.ctx.sdk.api === target.api
+              const read = async (id: string) => {
+                if (current() && !sessions.deleted(id)) await sessions.sync(id).catch(() => undefined)
+                const info = current() ? sessions.get(id) : undefined
+
+                return { id, parentID: info?.id === id ? info.parentID : undefined }
+              }
+
+              // Warm the parent chain through Data. A failed read can still have a usable cached row.
+              await rootSession(await read(target.id), read).catch(() => undefined)
+
+              return target
+            })
+
+            const session = createMemo(() => {
+              const target = sessionTarget()
+
+              return target?.ctx.data.session.get(target.id)
+            })
+
+            const resolvedSession = () => {
+              const target = sessionTarget()
+              const info = session()
+
+              if (!target || !info || loaded() !== target) return undefined
+
+              return { info, rootID: target.ctx.data.session.root(info.id) }
+            }
 
             const matchRoute = (route: LayoutRoute) => {
               if (route.type === "home") return

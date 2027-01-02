@@ -15,6 +15,10 @@ export function Sidebar(props: { sessionID: string }) {
   const theme = useTheme()
   const config = useConfig().data
   const session = createMemo(() => data.session.get(props.sessionID))
+  const title = createMemo(() => {
+    const info = session()
+    return info ? withTimestampedFallback(info) : ""
+  })
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
 
   return (
@@ -34,7 +38,7 @@ export function Sidebar(props: { sessionID: string }) {
             fg={theme.text.base}
             rename={{
               pending: data.session.title.pending(props.sessionID),
-              title: withTimestampedFallback(session()),
+              title: title(),
             }}
             enabled={config.animations ?? true}
             backdrop={theme.background.raised.base}
@@ -44,7 +48,7 @@ export function Sidebar(props: { sessionID: string }) {
                 : TextAttributes.BOLD
             }
           >
-            {withTimestampedFallback(session())}
+            {title()}
           </title_shimmer>
         </box>
         <scrollbox
