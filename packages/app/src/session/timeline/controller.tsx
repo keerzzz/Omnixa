@@ -15,7 +15,7 @@ import type { SessionModel } from "@/session/model"
 import { sessionTreeIDs } from "@/session/requests/session-request-tree"
 import { useServerSDK } from "@/runtime/server/client"
 import { sessionHref } from "@/shell/routes/session"
-import { sessionTitle } from "@/session/title"
+import { renameSession, sessionTitle } from "@/session/title"
 import { fetchSessionExport, saveSessionExport, sessionExportFilename } from "@/session/commands/export"
 import { showToast } from "@/shell/notifications/toast"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -178,16 +178,15 @@ export function createTimelineController(input: { session: TimelineSessionSource
     })
 
   const rename = async (title: string) => {
-    const id = input.session.identity.sessionID()
+    const session = input.session.data.info()
 
-    if (!id || pending.rename) return false
+    if (!session || pending.rename) return false
     const next = title.trim()
 
     if (!next || next === (titleLabel() ?? "")) return true
     setPending("rename", true)
 
-    const success = await serverSDK.api.session
-      .update({ sessionID: id, title: next })
+    const success = await renameSession(server.ctx, session, next)
       .then(() => true)
       .catch((error) => {
         showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
@@ -197,12 +196,7 @@ export function createTimelineController(input: { session: TimelineSessionSource
 
     setPending("rename", false)
 
-    if (!success) return false
-    const current = data.session.get(id)
-
-    if (current) data.session.remember({ ...current, title: next })
-
-    return true
+    return success
   }
 
   const href = (id: string) => sessionHref(server.key, id)

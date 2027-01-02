@@ -1056,14 +1056,19 @@ const layer = Layer.effectDiscard(
     )
     yield* bus.project(SessionEvent.ExternalExecutionUpdated, (event) =>
       Effect.gen(function* () {
-        const exists = yield* db
-          .select({ id: SessionTable.id })
+        const exec = event.data.execution
+        // A revert can free the input ID. Bind only on insert, while the original admission is still pending.
+        const session = yield* db
+          .select({ enqueuedSeq: SessionInboxTable.enqueued_seq })
           .from(SessionTable)
+          .leftJoin(
+            SessionInboxTable,
+            and(eq(SessionInboxTable.session_id, SessionTable.id), eq(SessionInboxTable.id, exec.inputID)),
+          )
           .where(eq(SessionTable.id, event.data.sessionID))
           .get()
           .pipe(Effect.orDie)
-        if (!exists) return
-        const exec = event.data.execution
+        if (!session) return
         const encoded = Schema.encodeSync(ExecutionSource.ExternalExecutionRecord)(exec)
         yield* db
           .insert(SessionExternalExecutionTable)
@@ -1073,6 +1078,7 @@ const layer = Layer.effectDiscard(
             binding_id: exec.bindingID ?? null,
             generation: exec.generation ?? null,
             input_id: exec.inputID,
+            input_enqueued_seq: session.enqueuedSeq,
             source_id: exec.sourceID,
             contribution_id: exec.contributionID,
             producer: encoded.producer ?? null,
@@ -1183,10 +1189,11 @@ const layer = Layer.effectDiscard(
     )
     yield* bus.project(SessionEvent.InboxDelivered, (event) =>
       Effect.gen(function* () {
-        const input = yield* SessionInbox.projectDelivered(db, {
+        const delivery = yield* SessionInbox.projectDelivered(db, {
           id: event.data.inboxID,
           sessionID: event.data.sessionID,
         })
+        const input = delivery.item
         if (input.type === "compaction" || input.type === "move") return
         yield* insertMessage(
           db,
@@ -1246,7 +1253,7 @@ const layer = Layer.effectDiscard(
             .run()
             .pipe(Effect.orDie)
         }
-        yield* SessionInputResult.projectMembership(db, event)
+        yield* SessionInputResult.projectMembership(db, event, delivery.enqueuedSeq)
         if (input.type === "user") yield* Consultation.projectDelivered(db, input).pipe(Effect.orDie)
         yield* metas.materialize(event)
       }),

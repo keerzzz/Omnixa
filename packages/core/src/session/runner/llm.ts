@@ -4,6 +4,7 @@ import { Message } from "@omnixa/ai"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { Cause, Effect, Exit, FiberMap, Layer, Schema, Struct } from "effect"
 import { Database } from "../../database/database.js"
+import { Agent } from "../../agent.js"
 import { Bus } from "../../bus.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
 import { InstructionState } from "../instruction-state.js"
@@ -80,6 +81,7 @@ const layer = Layer.effect(
     const compaction = yield* SessionCompaction.Service
     const plugins = yield* Plugin.Service
     const title = yield* SessionTitle.Service
+    const agents = yield* Agent.Service
     const location = yield* Location.Service
     const executionSources = yield* ExecutionSourceRegistry.Service
     const permission = yield* Permission.Service
@@ -309,6 +311,7 @@ const layer = Layer.effect(
                       bus,
                       store,
                       location,
+                      agents,
                       registry: executionSources,
                       permission,
                       credentials,
@@ -407,7 +410,7 @@ const layer = Layer.effect(
                   if (intent) yield* ModelResolver.validateSource(intent).pipe(Effect.provideContext(modelServices))
                   const loaded = yield* context.load(effective, turn.binding)
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
-                    yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
+                    yield* FiberMap.run(titles, sessionID, title.generate(sessionID, "automatic"), {
                       onlyIfMissing: true,
                     })
                   turn.binding = loaded.model.binding
@@ -796,6 +799,7 @@ export const node = makeLocationNode({
     SessionCompaction.node,
     Plugin.node,
     SessionTitle.node,
+    Agent.node,
     SessionGoal.node,
     SessionTask.node,
     WorkArtifact.node,

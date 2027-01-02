@@ -473,7 +473,7 @@ export const projectDelivered = Effect.fn("SessionInbox.projectDelivered")(funct
     .get()
     .pipe(Effect.orDie)
   if (!deleted) return yield* Effect.die(new LifecycleConflict({ id: input.id }))
-  return fromRow(deleted)
+  return { item: fromRow(deleted), enqueuedSeq: deleted.enqueued_seq }
 })
 
 export const projectCancelled = Effect.fn("SessionInbox.projectCancelled")(function* (

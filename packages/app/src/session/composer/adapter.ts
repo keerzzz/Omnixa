@@ -77,12 +77,13 @@ export function createActiveComposerAdapter(input: {
             readback: (sessionID, options) =>
               afterOwner(async () => {
                 if (options?.children) return data.session.readback(sessionID, options)
+                const publish = data.session.captureReply(sessionID)
                 const info = await owner.session.get({ sessionID })
                 requireOwner()
 
                 if (!data.session.get(sessionID)) return
                 // Selection ACKs use this owner's response even when an event invalidates the cache read.
-                data.session.remember(structuredClone(info))
+                publish(info)
 
                 return info
               }),
