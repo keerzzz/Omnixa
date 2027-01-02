@@ -7,7 +7,7 @@ import { SessionID } from "@omnixa/schema/session-id"
 import { SessionTaskEvent } from "@omnixa/schema/session-task-event"
 import { SessionStatusEvent } from "@omnixa/schema/session-status-event"
 import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
-import { project, provider, REMOTE_SERVER, SERVER, seed, session, sessionHref } from "../utils/app"
+import { holdRoute, project, provider, REMOTE_SERVER, SERVER, seed, session, sessionHref } from "../utils/app"
 import { mockServers, type MockGoalMutation } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
 import { expectSessionTitle } from "../utils/waits"
@@ -246,7 +246,7 @@ test("SC03 responds only in the visible target owner and keeps late cross-server
   expect(executions).toEqual([])
 })
 
-test("shows a pending question dock", async ({ page }) => {
+async function openQuestionUnderLocation(page: Page, pause = false) {
   await mockServer(page, {
     forms: [
       {
@@ -271,16 +271,8 @@ test("shows a pending question dock", async ({ page }) => {
     ],
   })
 
-  await page.goto(sessionHref(sessionID))
-  await expectSessionTitle(page, title)
-
+  const forms = await holdRoute(page, `${SERVER}/api/session/${sessionID}/form`, { method: "GET" })
   const question = page.locator('[data-component="dock-prompt"][data-kind="question"]')
-  await expect(question).toBeVisible()
-  await expect(question.getByText("Which implementation should be used?")).toBeVisible()
-  await expect(question.getByRole("radio", { name: /Minimal/ })).toBeVisible()
-  await expect(question.getByRole("radio", { name: /Extended/ })).toBeVisible()
-  await expect(page.locator('[data-component="composer"]')).toHaveCount(0)
-
   const rejectRequests: string[] = []
   page.on("request", (request) => {
     if (
@@ -290,6 +282,48 @@ test("shows a pending question dock", async ({ page }) => {
       rejectRequests.push(request.url())
   })
 
+  const location = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+  const panel = page.getByRole("dialog", { name: "Main session location", exact: true })
+  try {
+    await page.goto(sessionHref(sessionID))
+    await expectSessionTitle(page, title)
+    await forms.arrived
+    await location.click()
+    await expect(panel.locator("code")).toHaveText(directory)
+    if (pause) {
+      await expect(panel.getByRole("button", { name: "Copy full path" })).toBeFocused()
+      await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000))
+    }
+  } finally {
+    forms.release()
+  }
+  await expect(question).toBeVisible()
+  await expect(question.getByText("Which implementation should be used?")).toBeVisible()
+  await expect(question.getByRole("radio", { name: /Minimal/ })).toBeVisible()
+  await expect(question.getByRole("radio", { name: /Extended/ })).toBeVisible()
+  await expect(page.locator('[data-component="composer"]')).toHaveCount(0)
+
+  await page.keyboard.press("Escape")
+  if (pause) {
+    // Run the pending question's first animation frame after the popover has closed.
+    await page.clock.runFor(32)
+    await page.clock.resume()
+  }
+  await expect(panel).toBeHidden()
+  await expect(location).toBeFocused()
+  await expect(question.getByRole("radio", { name: /Minimal/ })).not.toBeChecked()
+  expect(rejectRequests).toEqual([])
+
+  return { question, location, panel, rejectRequests }
+}
+
+test("closes the location popover before the first question frame", async ({ page }) => {
+  await page.clock.install()
+  await openQuestionUnderLocation(page, true)
+})
+
+test("shows a pending question dock", async ({ page }) => {
+  const { question, location, panel, rejectRequests } = await openQuestionUnderLocation(page)
   await question.getByRole("button", { name: "Minimize question" }).click()
   await expect(question).toBeVisible()
   await expect(question.getByText("Which implementation should be used?")).toBeVisible()
@@ -308,6 +342,13 @@ test("shows a pending question dock", async ({ page }) => {
   expect(rejectRequests).toEqual([])
 
   await question.getByRole("radio", { name: /Minimal/ }).click()
+  await location.click()
+  await expect(panel).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(panel).toBeHidden()
+  await expect(location).toBeFocused()
+  await expect(question.getByRole("radio", { name: /Minimal/ })).toBeChecked()
+  expect(rejectRequests).toEqual([])
 
   const reply = page.waitForRequest(
     (request) =>

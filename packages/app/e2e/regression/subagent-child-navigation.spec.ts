@@ -47,6 +47,18 @@ test("navigates to a subagent child session missing from the session list", asyn
 
   await expect(page.getByRole("button", { name: "Toggle review", exact: true })).toBeVisible()
 
+  const location = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+  const panel = page.getByRole("dialog", { name: "Main session location", exact: true })
+  await location.click()
+  await expect(panel.getByRole("button", { name: "Copy full path" })).toBeFocused()
+  await panel.locator("code").click()
+  await expect(panel).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(panel).toBeHidden()
+  await expect(page).toHaveURL(sessionHref(childID))
+  await expect(location).toBeFocused()
+
+  await page.getByRole("heading", { name: taskDescription }).click()
   // Escape returns to the parent session.
   await page.keyboard.press("Escape")
   await Promise.all([expect(page).toHaveURL(sessionHref(parentID)), expectSessionTitle(page, parentTitle)])

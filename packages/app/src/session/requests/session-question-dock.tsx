@@ -15,6 +15,7 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useServerSDK } from "@/runtime/server/client"
 import { ScopedKey } from "@/runtime/server/scope"
 import { useCommand } from "@/shell/commands/command"
+import { useShellFooter } from "@/shell/footer"
 
 const cache = new Map<string, { tab: number; answers: string[][]; custom: string[]; customOn: boolean[] }>()
 
@@ -75,6 +76,7 @@ export const SessionQuestionDock: Component<{ request: FormInfo; onSubmit: () =>
   const serverSDK = useServerSDK()
   const language = useLanguage()
   const command = useCommand()
+  const footer = useShellFooter()
   const cacheKey = ScopedKey.from(serverSDK.scope, props.request.id)
 
   const questions = createMemo(() =>
@@ -198,11 +200,13 @@ export const SessionQuestionDock: Component<{ request: FormInfo; onSubmit: () =>
     const next = clamp(i)
     setStore("focus", next)
 
-    if (store.editing) return
+    if (store.editing || footer?.environmentOpen()) return
 
     if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     focusFrame = requestAnimationFrame(() => {
       focusFrame = undefined
+      // The location popover can open after this focus was scheduled.
+      if (footer?.environmentOpen()) return
       const el = next === options().length ? customRef : optsRef[next]
       el?.focus()
     })
@@ -483,8 +487,10 @@ export const SessionQuestionDock: Component<{ request: FormInfo; onSubmit: () =>
   }
 
   const focusCustom = (el: HTMLTextAreaElement) => {
+    const autofocus = !footer?.environmentOpen()
+
     setTimeout(() => {
-      el.focus()
+      if (autofocus && !footer?.environmentOpen()) el.focus()
       resizeInput(el)
     }, 0)
   }
