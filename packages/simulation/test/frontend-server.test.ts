@@ -6,7 +6,7 @@ import { SimulationServer } from "../src/frontend/server"
 import { availableEndpoint, connect } from "./fixture/websocket"
 
 test("scopes the frontend control server and reports malformed JSON", async () => {
-  const endpoint = availableEndpoint()
+  const endpoint = await availableEndpoint()
 
   await Effect.runPromise(
     Effect.scoped(

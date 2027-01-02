@@ -45,6 +45,9 @@
       "outputs": [],
       "cache": false
     },
+    "@omnixa/http-recorder#test": {
+      "outputs": []
+    },
     "@omnixa/httpapi-codegen#test": {
       "outputs": []
     },
@@ -71,6 +74,10 @@
     },
     "@omnixa/server#test": {
       "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@omnixa/simulation#test": {
+      "dependsOn": ["^build", "@omnixa/codemode#build", "@omnixa/plugin-browser#build", "@omnixa/schema#build"],
       "outputs": []
     },
     "@omnixa/app#test": {
