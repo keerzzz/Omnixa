@@ -1,12 +1,12 @@
 export * as SessionExternalRunner from "./external-runner.js"
 
 import { Cause, DateTime, Effect, Exit, Redacted, Schema } from "effect"
-import { Agent } from "@omnixa/schema/agent"
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Model } from "@omnixa/schema/model"
 import { Money } from "@omnixa/schema/money"
 import { Provider } from "@omnixa/schema/provider"
 import { SessionMessage } from "@omnixa/schema/session-message"
+import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Credential } from "../credential.js"
 import type { Database } from "../database/database.js"
@@ -19,6 +19,7 @@ import { SessionInbox } from "../session/inbox.js"
 import { SessionInputResult } from "../session/input-result.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionStore } from "../session/store.js"
+import { SessionTitle } from "../session/title.js"
 import { ExecutionSourceAdoption } from "./adoption.js"
 import { ExecutionSourceHandoff } from "./handoff.js"
 import { ExecutionSourceRegistry } from "./registry.js"
@@ -65,7 +66,7 @@ export const recover = Effect.fn("SessionExternalRunner.recover")(function* (inp
   const execution =
     executions.findLast(
       (entry) =>
-        ["admitted", "starting", "sent", "running", "waiting_approval"].includes(entry.phase) &&
+        ExecutionSourceStore.activePhases.includes(entry.phase) &&
         // A pre-promotion record still has its input in the inbox and is safe to admit later.
         (entry.phase !== "admitted" || entry.inputID === current?.anchorInputID),
     ) ?? executions.findLast((entry) => entry.inputID === current?.anchorInputID)
@@ -79,7 +80,7 @@ export const recover = Effect.fn("SessionExternalRunner.recover")(function* (inp
     }))[0]
     return latest?.type === "assistant" && latest.executionMeta !== undefined
   }
-  const active = ["admitted", "starting", "sent", "running", "waiting_approval"].includes(execution.phase)
+  const active = ExecutionSourceStore.activePhases.includes(execution.phase)
   if (!active) return execution.inputID === current?.anchorInputID
   const messages = yield* input.store.messages({ sessionID: input.sessionID, order: "asc" })
   const assistant = messages.find(
@@ -212,6 +213,7 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
   readonly bus: Bus.Interface
   readonly store: SessionStore.Interface
   readonly location: Location.Interface
+  readonly agents?: Agent.Interface
   readonly registry: ExecutionSourceRegistry.Interface
   readonly permission: Permission.Interface
   readonly credentials: Credential.Interface
@@ -357,6 +359,12 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
       if (!(yield* SessionInbox.promoteBoundUser(db, bus, session.id, pending.id, input.promotable))) {
         return { handled: true }
       }
+
+      if (!session.parentID && SessionTitle.isUntitled(session))
+        yield* SessionTitle.saveSourceTitle(
+          { db, bus, store: input.store, session, agents: input.agents },
+          acquired.sourceID,
+        )
 
       // Detect CLI upgrades before choosing native resume versus a fresh history handoff.
       const existingBinding = yield* ExecutionSourceStore.activeBindingForSource(db, session.id, acquired.sourceID)

@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "e808fc18-09b8-4dab-af49-2455faa0adbe",
-  "prevIds": ["ab0e8bbc-09c9-41bb-a915-4d08bf870570"],
+  "id": "c38bace1-90c2-4124-a5b2-ad747460dbe5",
+  "prevIds": ["e808fc18-09b8-4dab-af49-2455faa0adbe"],
   "ddl": [
     {
       "name": "assistant_source_read",
@@ -3943,6 +3943,16 @@
       "table": "session_external_execution"
     },
     {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "input_enqueued_seq",
+      "entityType": "columns",
+      "table": "session_external_execution"
+    },
+    {
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -4479,6 +4489,16 @@
       "default": null,
       "generated": null,
       "name": "joined_event_seq",
+      "entityType": "columns",
+      "table": "session_input_result"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "enqueued_seq",
       "entityType": "columns",
       "table": "session_input_result"
     },

@@ -46,6 +46,7 @@ import { Snapshot } from "@omnixa/core/snapshot"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionCompaction } from "@omnixa/core/session/compaction"
 import { SessionTitle } from "@omnixa/core/session/title"
+import { SessionTransfer } from "@omnixa/core/session/transfer"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionGoal } from "@omnixa/core/session/goal"
@@ -62,6 +63,7 @@ import { SessionRunner } from "@omnixa/core/session/runner/index"
 import { SessionRunnerLLM } from "@omnixa/core/session/runner/llm"
 import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
 import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
+import { ExecutionSourceStore } from "@omnixa/core/execution-source/store"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { SessionStep } from "@omnixa/core/session/runner/step"
 import { SessionUsage } from "@omnixa/core/session/usage"
@@ -100,6 +102,7 @@ import { Tool } from "@omnixa/core/tool"
 import type { Info as ToolInfo } from "@omnixa/schema/tool"
 import {
   InstructionStateTable,
+  SessionExternalExecutionTable,
   SessionInboxTable,
   SessionInputResultTable,
   SessionMessageTable,
@@ -119,6 +122,7 @@ import { ID, Model } from "@omnixa/core/model"
 import { Location } from "@omnixa/core/location"
 import { Provider } from "@omnixa/core/provider"
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream } from "effect"
+import { Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { and, asc, desc, eq, sql } from "drizzle-orm"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
@@ -626,6 +630,7 @@ const layerFor = <Memory extends boolean>(
           SessionMemoryAdmission.node,
           SessionExecution.node,
           Session.node,
+          SessionTransfer.node,
         ]),
         [
           ...replacements,
@@ -5539,6 +5544,39 @@ const prepareTitleGeneration = Effect.gen(function* () {
   )
 })
 
+const registerTitleCodex = Effect.gen(function* () {
+  const registry = yield* ExecutionSourceRegistry.Service
+  const prompts: string[] = []
+  yield* registry.register({
+    pluginID: "builtin",
+    contribution: {
+      ...ExecutionSourceBuiltins.codexContribution(),
+      inspect: () => Effect.succeed({ availability: { status: "ready" }, instances: [], models: [] }),
+      startRun: (input) =>
+        Effect.sync(() => {
+          prompts.push(input.prompt)
+          return { status: "completed", phase: "settled", text: "Private external reply" }
+        }),
+    },
+  })
+  return prompts
+})
+
+const deliverWithSwitchedSource = Effect.fnUntraced(function* (s: Scenario) {
+  const prompts = yield* registerTitleCodex
+  const text = "Private external input"
+  const selection = { model: Model.Ref.parse("fake/fake-model") }
+  const input = yield* s.session.prompt({ sessionID, text, selection, resume: false })
+  yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+  yield* s.resume
+  expect(prompts).toEqual([text])
+  const user = (yield* s.messages).find((message) => message.id === input.id)
+  expect(user).toMatchObject({ type: "user", text, selection })
+  expect(user?.type === "user" && user.executionSource).toBeUndefined()
+  yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "builtin" } })
+  return input.id
+})
+
 const watchRename = Effect.fnUntraced(function* (sessionID: Session.ID) {
   const bus = yield* Bus.Service
   return yield* bus.subscribe(SessionEvent.Renamed).pipe(
@@ -5649,6 +5687,635 @@ describe("SessionRunnerLLM", () => {
     expect(s.closedTransports).toEqual([])
   })
 
+  for (const disabled of [true, false]) {
+    scenario(`uses only the external source for naming with the title Agent disabled=${disabled}`, function* (s) {
+      yield* prepareTitleGeneration
+      const agents = yield* Agent.Service
+      const removed = disabled ? yield* agents.transform((editor) => editor.remove(Agent.ID.make("title"))) : undefined
+      const prompts = yield* registerTitleCodex
+      const text = "Private first line\nPrivate second line"
+      yield* s.session.prompt({ sessionID, text, executionSource: { source: "codex" }, resume: false })
+      yield* s.resume
+      expect(prompts).toEqual([text])
+      expect(s.requests).toHaveLength(0)
+      const renames = (yield* recordedEventTypes(sessionID)).filter((type) => type === "session.renamed.1")
+      expect(renames).toHaveLength(disabled ? 0 : 1)
+      const named = yield* s.session.get(sessionID)
+      const created = DateTime.toDateUtc(named.time.created)
+      const stamp = created.toUTCString().slice(17, 25) + " UTC · " + created.toISOString().slice(0, 10)
+      expect(named.title).toBe(disabled ? undefined : `Codex · ${stamp}`)
+
+      const title = yield* SessionTitle.Service
+      if (!removed) {
+        yield* s.session.rename({ sessionID, title: "Manual title" })
+        yield* title.generate(sessionID)
+        expect((yield* s.session.get(sessionID)).title).toBe(`Codex · ${stamp}`)
+        expect(s.requests).toHaveLength(0)
+        return
+      }
+      yield* removed.dispose
+      yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "builtin" } })
+      yield* s.runPrompt("Continue in built-in")
+      expect(s.requests).toHaveLength(1)
+      expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+      yield* title.generate(sessionID)
+      expect((yield* s.session.get(sessionID)).title).toBe(`Omnixa · ${stamp}`)
+      expect(s.requests).toHaveLength(1)
+    })
+  }
+
+  for (const path of ["regeneration", "replay", "fork"] as const) {
+    scenario(`keeps a first input routed to Codex after admission out of title requests on ${path}`, function* (s) {
+      yield* prepareTitleGeneration
+      const inputID = yield* deliverWithSwitchedSource(s)
+      if (path === "replay") {
+        yield* s.db
+          .delete(SessionExternalExecutionTable)
+          .where(eq(SessionExternalExecutionTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* replaySessionProjection(sessionID)
+        expect((yield* s.session.bindings(sessionID)).executions[0]).toMatchObject({ inputID, sourceID: "codex" })
+      }
+      const target = path === "fork" ? (yield* s.session.fork({ sessionID, through: inputID })).id : sessionID
+      const title = yield* SessionTitle.Service
+      yield* title.generate(target)
+      expect(s.requests).toHaveLength(0)
+      expect((yield* s.session.get(target)).title).toMatch(/^Omnixa · /)
+      if (path !== "fork") return
+
+      // A fork that excludes the copied input can still title its own built-in delivery.
+      const local = yield* s.session.fork({ sessionID, before: inputID })
+      yield* s.session.prompt({ sessionID: local.id, text: "First local input", resume: false })
+      yield* s.session.resume(local.id)
+      yield* s.llm.push(TestLLM.text("Local title", "text-title"))
+      yield* title.generate(local.id)
+      expect((yield* s.session.get(local.id)).title).toBe("Local title")
+      expect(s.requests).toHaveLength(2)
+      expect(userTexts(s.requests[1]).join("\n")).toContain("First local input")
+    })
+  }
+
+  for (const position of ["first", "recent"] as const) {
+    scenario(`excludes an imported implicit Codex input from the ${position} title context`, function* (s) {
+      yield* prepareTitleGeneration
+      if (position === "recent") {
+        yield* s.session.rename({ sessionID, title: "Existing title" })
+        yield* s.session.prompt({
+          sessionID,
+          text: "Keep this original",
+          selection: { model: Model.Ref.parse("fake/fake-model") },
+          executionSource: { source: "builtin" },
+          resume: false,
+        })
+        yield* s.resume
+      }
+      yield* deliverWithSwitchedSource(s)
+      const transfer = yield* SessionTransfer.Service
+      const data = yield* transfer.export({ sessionID })
+      const imported = yield* transfer.import({
+        location: data.info.location,
+        data: {
+          info: { ...data.info, id: Session.ID.create() },
+          messages: data.messages.map((message) => ({ ...message, id: SessionMessage.ID.create() })),
+        },
+      })
+      const messages = yield* s.session.messages({ sessionID: imported.id, order: "asc" })
+      const external = messages.find((message) => message.type === "user" && message.text === "Private external input")
+      expect(external).toMatchObject({ origin: { kind: "historical" } })
+      expect((yield* s.session.bindings(imported.id)).executions).toHaveLength(0)
+
+      yield* s.llm.push(TestLLM.text("Imported title", "text-title"))
+      const title = yield* SessionTitle.Service
+      yield* title.generate(imported.id)
+      if (position === "first") {
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(imported.id)).title).toMatch(/^Omnixa · /)
+        return
+      }
+      expect(s.requests).toHaveLength(2)
+      const context = userTexts(s.requests[1]).join("\n")
+      expect(context).toContain("Keep this original")
+      expect(context).not.toContain("Private external")
+      expect((yield* s.session.get(imported.id)).title).toBe("Imported title")
+    })
+  }
+
+  for (const next of ["fresh ID", "reused ID", "reused ID on Codex"]) {
+    scenario(`resolves automatic title ownership after reverting Codex with a ${next}`, function* (s) {
+      yield* prepareTitleGeneration
+      const agents = yield* Agent.Service
+      const removed = yield* agents.transform((editor) => editor.remove(Agent.ID.make("title")))
+      const previous = yield* deliverWithSwitchedSource(s)
+      yield* removed.dispose
+      yield* s.session.revert.stage({ sessionID, messageID: previous, files: false })
+      yield* s.session.revert.commit(sessionID)
+      expect(yield* s.messages).toHaveLength(0)
+      expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+      const prior = yield* s.session.bindings(sessionID)
+      expect(prior.executions).toMatchObject([{ inputID: previous, sourceID: "codex", phase: "completed" }])
+      expect(prior.receipts).toMatchObject([{ executionID: prior.executions[0].executionID, status: "accepted" }])
+      expect(prior.receipts[0].includedMessageIDs.at(-1)).toBe(previous)
+
+      const inputID = next === "fresh ID" ? SessionMessage.ID.create() : previous
+      yield* s.session.prompt({
+        sessionID,
+        id: inputID,
+        text: next === "reused ID on Codex" ? "Another private input" : "New local input",
+        selection: { model: Model.Ref.parse("fake/fake-model") },
+        resume: false,
+      })
+      if (next === "reused ID on Codex") {
+        yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+        // Observe the new dispatch before its assistant exists and again before the adapter replies.
+        const sources: (string | undefined)[] = []
+        const observe = Effect.gen(function* () {
+          const inputs = yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])
+          sources.push(inputs.get(inputID))
+        })
+        yield* s.bus.project(SessionEvent.InboxDelivered, () => observe)
+        yield* s.bus.project(SessionEvent.HandoffReceiptRecorded, (event) =>
+          event.data.receipt.status === "sent" ? observe : Effect.void,
+        )
+        yield* s.resume
+        expect(sources).toEqual(["codex", "codex"])
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toMatch(/^Codex · /)
+        return
+      }
+
+      const renamed = yield* watchRename(sessionID)
+      yield* s.llm.always(TestLLM.textWithUsage("Local result", "local", 7))
+      const run = yield* s.resumePaused
+      yield* TestClock.withLive(awaitWithTimeout(s.llm.wait(2), "Expected both requests before settlement"))
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({ status: "processing" })
+      yield* run.finish
+      yield* TestClock.withLive(awaitWithTimeout(Fiber.join(renamed), "Automatic title was not saved"))
+
+      expect(s.requests).toHaveLength(2)
+      const titles = s.requests.filter((request) => request.system.some((part) => part.text === "Generate a title."))
+      expect(titles.map(userTexts)).toEqual([["New local input"]])
+      expect(yield* s.session.get(sessionID)).toMatchObject({ title: "Local result", tokens: { input: 14 } })
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+        status: "completed",
+        assistant: { content: [Expected.text("Local result")], attempts: [{ resultAnchorInputID: inputID }] },
+      })
+    })
+  }
+
+  for (const next of [
+    "fresh ID",
+    "reused ID",
+    "reused ID on Codex",
+    "retained external input",
+    "reused ID followed by a failed local prompt",
+    "legacy execution followed by a failed local prompt",
+    "failure before upgrade after input reuse",
+  ]) {
+    scenario(`resolves automatic title ownership after a pre-receipt crash with a ${next}`, function* (s) {
+      yield* prepareTitleGeneration
+      const agents = yield* Agent.Service
+      const removed = yield* agents.transform((editor) => editor.remove(Agent.ID.make("title")))
+      const prompts = yield* registerTitleCodex
+      const previous = yield* s.session.prompt({
+        sessionID,
+        text: "Private input before the crash",
+        selection: { model: Model.Ref.parse("fake/fake-model") },
+        resume: false,
+      })
+      expect(previous.payload.executionSource).toBeUndefined()
+      yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+      const stopped = yield* Deferred.make<string>()
+      const crash = new Error("Stopped before the first handoff receipt committed")
+      // Roll back only the first receipt transaction, leaving the runner's real durable prefix.
+      yield* s.bus.project(SessionEvent.HandoffReceiptRecorded, (event) =>
+        Effect.gen(function* () {
+          if (event.data.sessionID !== sessionID || event.data.receipt.status !== "sent") return
+          if (yield* Deferred.isDone(stopped)) return
+          yield* Deferred.succeed(stopped, event.data.receipt.executionID)
+          yield* Effect.die(crash)
+        }),
+      )
+      const failed = yield* s.resume.pipe(Effect.exit)
+      expect(Exit.isFailure(failed)).toBe(true)
+      if (Exit.isFailure(failed)) expect(Cause.squash(failed.cause)).toBe(crash)
+      expect(yield* Deferred.isDone(stopped)).toBe(true)
+      const executionID = yield* Deferred.await(stopped)
+      const before = yield* s.session.bindings(sessionID)
+      expect(before.executions).toHaveLength(1)
+      const sent = before.executions[0]
+      expect(sent).toMatchObject({ executionID, inputID: previous.id, sourceID: "codex", phase: "sent" })
+      expect(typeof sent.assistantMessageID).toBe("string")
+      expect(before.receipts).toEqual([])
+      expect(yield* s.inbox).toEqual([])
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
+        status: "processing",
+      })
+      expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id)).toBe(
+        "codex",
+      )
+      expect(prompts).toEqual([])
+      expect(s.requests).toHaveLength(0)
+
+      const retained = next === "retained external input"
+      const legacy = next === "legacy execution followed by a failed local prompt"
+      // The upgrade adds nullable columns without inferring the admission of existing rows.
+      const upgrade = Effect.gen(function* () {
+        yield* s.db
+          .update(SessionExternalExecutionTable)
+          .set({ input_enqueued_seq: null })
+          .where(eq(SessionExternalExecutionTable.execution_id, executionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* s.db
+          .update(SessionInputResultTable)
+          .set({ enqueued_seq: null })
+          .where(eq(SessionInputResultTable.input_id, previous.id))
+          .run()
+          .pipe(Effect.orDie)
+      })
+      if (legacy) yield* upgrade
+      if (retained) {
+        // The fixture bypasses SessionExecution's terminal publication on a runner failure.
+        yield* s.bus.publish(SessionEvent.Execution.Failed, {
+          sessionID,
+          resultAnchorInputID: previous.id,
+          error: { type: "unknown", message: crash.message },
+        })
+      }
+      yield* s.resume
+      const recovered = yield* s.session.bindings(sessionID)
+      expect(recovered.executions).toHaveLength(1)
+      expect(recovered.executions).toMatchObject([
+        {
+          executionID,
+          inputID: previous.id,
+          sourceID: "codex",
+          assistantMessageID: sent.assistantMessageID,
+          phase: "unknown",
+          errorCode: "restart_unsettled",
+        },
+      ])
+      expect(recovered.receipts).toEqual([])
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
+        status: retained ? "failed" : "unverified",
+      })
+      expect((yield* s.messages).filter((message) => message.type === "assistant")).toMatchObject([
+        { id: sent.assistantMessageID, error: { type: "external.unknown" } },
+      ])
+      expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id)).toBe(
+        "codex",
+      )
+      expect(prompts).toEqual([])
+      expect(s.requests).toHaveLength(0)
+      expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+
+      yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "builtin" } })
+      yield* removed.dispose
+      if (retained) {
+        const assistant = (yield* s.messages).find((message) => message.type === "assistant")!
+        yield* s.session.revert.stage({ sessionID, messageID: assistant.id, files: false })
+        yield* s.session.revert.commit(sessionID)
+        expect(yield* s.messages).toMatchObject([{ id: previous.id, type: "user" }])
+        expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toMatchObject({
+          status: "failed",
+        })
+        const title = yield* SessionTitle.Service
+        yield* s.llm.push(TestLLM.text("Unexpected generated title", "unexpected"))
+        yield* title.generate(sessionID, "automatic")
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+        yield* upgrade
+        // Replaying the original input rebuilds its membership, but never rebinds the retained execution.
+        yield* s.db
+          .delete(SessionInputResultTable)
+          .where(eq(SessionInputResultTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* replaySessionProjection(sessionID)
+        expect(
+          (yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id),
+        ).toBe("codex")
+        yield* title.generate(sessionID, "automatic")
+        expect(s.requests).toHaveLength(0)
+        yield* s.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run().pipe(Effect.orDie)
+        yield* title.generate(sessionID, "automatic")
+        yield* title.generate(sessionID)
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toMatch(/^Omnixa · /)
+        expect(
+          (yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [previous.id])).get(previous.id),
+        ).toBe("codex")
+        return
+      }
+      yield* s.session.revert.stage({ sessionID, messageID: previous.id, files: false })
+      yield* s.session.revert.commit(sessionID)
+      expect(yield* s.messages).toHaveLength(0)
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID: previous.id })).toEqual({ status: "missing" })
+      expect((yield* s.session.bindings(sessionID)).executions).toEqual(recovered.executions)
+      expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+
+      const inputID = next === "fresh ID" ? SessionMessage.ID.create() : previous.id
+      const input = yield* s.session.prompt({
+        sessionID,
+        id: inputID,
+        text: next === "reused ID on Codex" ? "New external input" : "New local input after recovery",
+        selection: { model: Model.Ref.parse("fake/fake-model") },
+        resume: false,
+      })
+      expect(input.id).toBe(inputID)
+      expect(input.payload.executionSource).toBeUndefined()
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toEqual({ status: "pending" })
+      if (next === "reused ID on Codex")
+        yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "codex" } })
+      if (next === "reused ID followed by a failed local prompt") {
+        // A late update to the old execution must not adopt the new admission with the same input ID.
+        const original = recovered.executions[0]
+        yield* s.bus.publish(SessionEvent.ExternalExecutionUpdated, { sessionID, execution: original })
+        expect((yield* s.session.bindings(sessionID)).executions).toEqual([original])
+      }
+      const sources: (string | undefined)[] = []
+      const observe = Effect.gen(function* () {
+        const inputs = yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])
+        sources.push(inputs.get(inputID))
+      })
+      yield* s.bus.project(SessionEvent.InboxDelivered, (event) =>
+        event.data.sessionID === sessionID && event.data.inboxID === inputID ? observe : Effect.void,
+      )
+      yield* s.bus.project(SessionEvent.HandoffReceiptRecorded, (event) =>
+        event.data.sessionID === sessionID && event.data.receipt.status === "sent" ? observe : Effect.void,
+      )
+      if (next === "reused ID on Codex") {
+        yield* s.resume
+        expect(sources).toEqual(["codex", "codex"])
+        expect(prompts).toEqual(["New external input"])
+        expect(s.requests).toHaveLength(0)
+        expect((yield* s.session.get(sessionID)).title).toMatch(/^Codex · /)
+        expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+          status: "completed",
+          assistant: { executionMeta: { sourceID: "codex" }, content: [Expected.text("Private external reply")] },
+        })
+        const after = yield* s.session.bindings(sessionID)
+        expect(after.executions).toHaveLength(2)
+        expect(after.receipts).toHaveLength(1)
+        expect(after.executions.find((execution) => execution.executionID === executionID)).toEqual(
+          recovered.executions[0],
+        )
+        const current = after.executions.filter((execution) => execution.executionID !== executionID)
+        expect(current).toHaveLength(1)
+        expect(current).toMatchObject([{ inputID, sourceID: "codex", phase: "completed" }])
+        expect(after.receipts).toMatchObject([{ executionID: current[0]?.executionID, status: "accepted" }])
+        return
+      }
+
+      const lateUpgrade = next === "failure before upgrade after input reuse"
+      if (legacy || lateUpgrade || next === "reused ID followed by a failed local prompt") {
+        yield* s.llm.push(Stream.fail(invalidRequest()), Stream.fail(invalidRequest()))
+        expect((yield* s.resume.pipe(Effect.exit))._tag).toBe("Failure")
+        expect(s.requests).toHaveLength(2)
+        // This fixture invokes the runner directly. Publish the terminal event normally owned by SessionExecution.
+        yield* s.bus.publish(SessionEvent.Execution.Failed, {
+          sessionID,
+          resultAnchorInputID: inputID,
+          error: { type: "unknown", message: "Local prompt failed" },
+        })
+        expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({ status: "failed" })
+        if (lateUpgrade) yield* upgrade
+        expect((yield* ExecutionSourceStore.implicitInputSources(s.db, sessionID, [inputID])).get(inputID)).toBe(
+          "builtin",
+        )
+        const title = yield* SessionTitle.Service
+        yield* s.llm.push(TestLLM.text("Recovered local title", "recovered-title"))
+        // Fold the same history into empty ownership projections, then discard the original event payloads.
+        yield* s.db
+          .delete(SessionExternalExecutionTable)
+          .where(eq(SessionExternalExecutionTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* s.db
+          .delete(SessionInputResultTable)
+          .where(eq(SessionInputResultTable.session_id, sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* replaySessionProjection(sessionID)
+        yield* s.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run().pipe(Effect.orDie)
+        expect((yield* s.session.bindings(sessionID)).executions).toEqual(recovered.executions)
+        yield* title.generate(sessionID, "automatic")
+        expect((yield* s.session.get(sessionID)).title).toBe("Recovered local title")
+        expect(s.requests).toHaveLength(3)
+        expect(userTexts(s.requests[2])).toEqual(["New local input after recovery"])
+        return
+      }
+
+      const renamed = yield* watchRename(sessionID)
+      yield* s.llm.always(TestLLM.textWithUsage("Local title after recovery", "local", 7))
+      const run = yield* s.resumePaused
+      yield* Effect.gen(function* () {
+        expect(
+          yield* s.db
+            .select({
+              status: SessionInputResultTable.status,
+              assistantMessageID: SessionInputResultTable.assistant_message_id,
+            })
+            .from(SessionInputResultTable)
+            .where(
+              and(eq(SessionInputResultTable.session_id, sessionID), eq(SessionInputResultTable.input_id, inputID)),
+            )
+            .get()
+            .pipe(Effect.orDie),
+        ).toEqual({ status: "processing", assistantMessageID: null })
+        expect(sources).toEqual(["builtin"])
+        yield* TestClock.withLive(awaitWithTimeout(s.llm.wait(2), "Expected both requests before settlement"))
+      }).pipe(Effect.ensuring(run.finish.pipe(Effect.orDie)))
+      yield* TestClock.withLive(awaitWithTimeout(Fiber.join(renamed), "Automatic title was not saved after recovery"))
+      expect(s.requests).toHaveLength(2)
+      const titles = s.requests.filter((request) => request.system.some((part) => part.text === "Generate a title."))
+      expect(titles.map(userTexts)).toEqual([["New local input after recovery"]])
+      expect(yield* s.session.get(sessionID)).toMatchObject({
+        title: "Local title after recovery",
+        tokens: { input: 14 },
+      })
+      expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+        status: "completed",
+        assistant: {
+          content: [Expected.text("Local title after recovery")],
+          attempts: [{ resultAnchorInputID: inputID }],
+        },
+      })
+      expect(prompts).toEqual([])
+      expect((yield* s.session.bindings(sessionID)).executions).toEqual(recovered.executions)
+      expect((yield* s.session.bindings(sessionID)).receipts).toEqual([])
+    })
+  }
+
+  for (const position of ["first", "recent"]) {
+    for (const reuse of [false, true]) {
+      testEffect(Layer.empty).live(`keeps explicit title reads consistent for ${position} input, reuse=${reuse}`, () =>
+        Effect.gen(function* () {
+          // Separate WAL connections let the replacement commit while the title read is open.
+          const runtime = layerFor(false, false, false, `${(yield* tmpdirScoped()).path}/titles.sqlite`)
+          const writer = yield* Layer.build(Layer.fresh(runtime))
+          const reader = yield* Layer.build(Layer.fresh(runtime))
+          const s = yield* setup.pipe(Effect.provideContext(writer))
+          const title = Context.get(reader, SessionTitle.Service)
+          const llm = Context.get(reader, TestLLM.Service)
+          expect(Context.get(reader, Database.Service).db).not.toBe(s.db)
+          expect(llm).not.toBe(s.llm)
+          yield* prepareTitleGeneration.pipe(Effect.provideContext(reader))
+          yield* s.session.rename({ sessionID, title: "Custom label" })
+          const selection = { model: Model.Ref.parse("fake/fake-model") }
+          if (position === "recent") {
+            yield* s.session.prompt({ sessionID, text: "Local original", selection, resume: false })
+            yield* s.llm.push(TestLLM.text("Original answer", "start"))
+            yield* s.resume
+          }
+          const previous = yield* deliverWithSwitchedSource(s).pipe(Effect.provideContext(writer))
+          yield* llm.always(TestLLM.text("Local title", "title"))
+
+          // Match the old ID so a recent input cannot pause the earlier first-user lookup.
+          const ready = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          const pause: Statement.Transformer = (statement) => {
+            const [query, params] = statement.compile()
+            if (!query.includes("session_external_execution") || !params.includes(previous))
+              return Effect.succeed(statement)
+            return Deferred.succeed(ready, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(statement),
+            )
+          }
+          const pending = yield* title
+            .generate(sessionID)
+            .pipe(
+              Effect.provideService(Statement.CurrentTransformer, pause),
+              Effect.forkScoped({ startImmediately: true }),
+            )
+          yield* Effect.gen(function* () {
+            yield* awaitWithTimeout(Deferred.await(ready), "The title read missed the source lookup")
+            yield* s.session.revert.stage({ sessionID, messageID: previous, files: false })
+            yield* s.session.revert.commit(sessionID)
+            expect((yield* s.messages).some((message) => message.id === previous)).toBe(false)
+            const inputID = reuse ? previous : SessionMessage.ID.create()
+            yield* s.session.prompt({ sessionID, id: inputID, text: "New local input", selection, resume: false })
+            yield* s.llm.push(TestLLM.text("Local response", "local"))
+            yield* s.resume
+            expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+              status: "completed",
+              assistant: { content: [Expected.text("Local response")], attempts: [{ resultAnchorInputID: inputID }] },
+            })
+            expect(pending.pollUnsafe()).toBeUndefined()
+            expect(llm.requests).toHaveLength(0)
+          }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
+          yield* awaitWithTimeout(Fiber.join(pending), "The title read did not finish")
+
+          const captured = llm.requests.flatMap(userTexts).join("\n")
+          expect(captured).not.toContain("Private external")
+          const expected = position === "first" ? 0 : 1
+          expect(llm.requests).toHaveLength(expected)
+          if (position === "first") expect((yield* s.session.get(sessionID)).title).toMatch(/^Omnixa · /)
+          if (position === "recent") {
+            expect(captured).toContain("Local original")
+            expect(captured).toContain("Original answer")
+            expect(captured).not.toContain("New local input")
+            expect(captured).not.toContain("Local response")
+          }
+
+          yield* title.generate(sessionID)
+          expect(llm.requests).toHaveLength(expected + 1)
+          const current = userTexts(llm.requests[expected]).join("\n")
+          expect(current).toContain("New local input")
+          expect(current).not.toContain("Private external")
+        }),
+      )
+    }
+  }
+
+  scenario("titles a built-in input reusing a reverted Codex input ID", function* (s) {
+    yield* prepareTitleGeneration
+    const inputID = yield* deliverWithSwitchedSource(s)
+    yield* s.session.revert.stage({ sessionID, messageID: inputID, files: false })
+    yield* s.session.revert.commit(sessionID)
+    expect((yield* s.messages).some((message) => message.id === inputID)).toBe(false)
+    yield* s.session.rename({ sessionID, title: "Before regeneration" })
+    yield* s.session.prompt({
+      sessionID,
+      id: inputID,
+      text: "New local input",
+      selection: { model: Model.Ref.parse("fake/fake-model") },
+      resume: false,
+    })
+    yield* s.llm.push(TestLLM.text("Local response", "local"))
+    yield* s.resume
+    expect((yield* s.session.bindings(sessionID)).executions[0]).toMatchObject({ inputID, sourceID: "codex" })
+    expect(yield* SessionInputResult.read(s.db, { sessionID, inputID })).toMatchObject({
+      status: "completed",
+      assistant: { content: [Expected.text("Local response")] },
+    })
+    expect(s.requests).toHaveLength(1)
+    yield* s.llm.push(TestLLM.text("Built-in title", "text-title"))
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(s.requests).toHaveLength(2)
+    expect(userTexts(s.requests[1]).join("\n")).toContain("New local input")
+    expect((yield* s.session.get(sessionID)).title).toBe("Built-in title")
+  })
+
+  scenario("titles a retained legacy delivery without input membership", function* (s) {
+    yield* prepareTitleGeneration
+    yield* s.session.prompt({
+      sessionID,
+      text: "Legacy local input",
+      selection: { model: Model.Ref.parse("fake/fake-model") },
+      resume: false,
+    })
+    yield* SessionInbox.promote(s.db, s.bus, sessionID, "steer")
+    expect((yield* s.messages)[0]).toMatchObject({ type: "user", origin: { kind: "historical" } })
+    yield* s.llm.push(TestLLM.text("Legacy title", "text-title"))
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(s.requests).toHaveLength(1)
+    expect(userTexts(s.requests[0])).toEqual(["Legacy local input"])
+    expect((yield* s.session.get(sessionID)).title).toBe("Legacy title")
+  })
+
+  scenario("keeps an input routed to Codex after admission out of automatic titles after re-enabling", function* (s) {
+    yield* prepareTitleGeneration
+    const agents = yield* Agent.Service
+    const removed = yield* agents.transform((editor) => editor.remove(Agent.ID.make("title")))
+    yield* deliverWithSwitchedSource(s)
+    expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+    yield* removed.dispose
+    yield* s.runPrompt("Continue in built-in")
+    expect(s.requests).toHaveLength(1)
+    expect(userTexts(s.requests[0]).join("\n")).toContain("Continue in built-in")
+    expect((yield* s.session.get(sessionID)).title).toBeUndefined()
+  })
+
+  scenario("filters recent external title context and retains a parked input delivered by built-in", function* (s) {
+    yield* prepareTitleGeneration
+    yield* s.session.rename({ sessionID, title: "Existing title" })
+    const first = yield* s.admit("Keep this original")
+    yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "unavailable" } })
+    yield* s.resume
+    const parked = (yield* s.session.bindings(sessionID)).executions[0]
+    expect(parked).toMatchObject({ phase: "admitted", inputID: first.id })
+    expect(parked?.assistantMessageID).toBeUndefined()
+    expect((yield* s.inbox).map((item) => item.id)).toEqual([first.id])
+    yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "builtin" } })
+    yield* s.resume
+    yield* deliverWithSwitchedSource(s)
+    yield* s.runPrompt("Keep this follow-up")
+    yield* s.llm.push(TestLLM.text("Safe title", "text-title"))
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(s.requests).toHaveLength(3)
+    const context = userTexts(s.requests[2]).join("\n")
+    expect(context).toContain("Keep this original")
+    expect(context).toContain("Keep this follow-up")
+    expect(context).not.toContain("Private external")
+    expect((yield* s.session.get(sessionID)).title).toBe("Safe title")
+  })
+
   scenario("generates the title while the first model step is still running", function* (s) {
     yield* prepareTitleGeneration
 
@@ -5673,6 +6340,27 @@ describe("SessionRunnerLLM", () => {
 
     expect(s.requests).toHaveLength(1)
     expect((yield* s.session.get(sessionID)).title).toBe("Manual title")
+  })
+
+  scenario("keeps a manual title set between input promotion and automatic title generation", function* (s) {
+    yield* prepareTitleGeneration
+    yield* s.admit("First prompt")
+    s.modelResolveHook = Effect.gen(function* () {
+      s.modelResolveHook = Effect.void
+      expect(yield* s.inbox).toHaveLength(0)
+      yield* s.session.rename({ sessionID, title: "Manual title" })
+    }).pipe(Effect.orDie)
+    yield* s.llm.push(TestLLM.text("Assistant response", "text-response"))
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(1)
+    expect((yield* s.session.get(sessionID)).title).toBe("Manual title")
+
+    yield* s.llm.push(TestLLM.text("Requested title", "text-title"))
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(s.requests).toHaveLength(2)
+    expect((yield* s.session.get(sessionID)).title).toBe("Requested title")
   })
 
   scenario("coalesces title generation while a request is active", function* (s) {

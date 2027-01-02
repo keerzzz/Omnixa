@@ -14,10 +14,10 @@ test("failed event-driven reads report an error and recover without an unhandled
   await palette.push([
     {
       id: "evt_failed_refresh",
-      created: 2,
+      created: paletteSession.time.updated + 1,
       type: "session.viewed",
       durable: { aggregateID: paletteSession.id, seq: 1, version: 1 },
-      data: { sessionID: paletteSession.id, idle: 2 },
+      data: { sessionID: paletteSession.id, idle: paletteSession.time.updated + 1 },
     } as OmnixaEvent,
   ])
   await requested
@@ -29,7 +29,7 @@ test("failed event-driven reads report an error and recover without an unhandled
   await palette.push([
     {
       id: "evt_recovered_refresh",
-      created: 3,
+      created: paletteSession.time.updated + 2,
       type: "session.renamed",
       durable: { aggregateID: paletteSession.id, seq: 2, version: 1 },
       data: { sessionID: paletteSession.id, title: "Recovered session" },

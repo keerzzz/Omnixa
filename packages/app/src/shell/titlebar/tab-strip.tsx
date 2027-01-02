@@ -9,6 +9,7 @@ import { arrayMove } from "@dnd-kit/helpers"
 import { tabHref, tabKey, type SessionTab, type Tab } from "@/shell/tabs/tabs"
 import { DraftTabItem, TabNavItem } from "@/shell/titlebar/tab-nav"
 import { useGlobal, type ServerCtx } from "@/runtime/server/runtime"
+import { renameSession } from "@/session/title"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useCommand } from "@/shell/commands/command"
 import { useTabs } from "@/shell/tabs/tabs"
@@ -117,20 +118,12 @@ function SessionTabEntry(props: {
 
     if (!value || !ctx) return
 
-    ctx.data.session.remember({ ...value, title })
-
-    try {
-      await ctx.sdk.api.session.update({ sessionID: value.id, title })
-    } catch (err) {
-      const current = session()
-      const currentCtx = props.serverCtx
-
-      if (current && currentCtx) currentCtx.data.session.remember({ ...current, title: value.title })
+    await renameSession(ctx, value, title).catch((err) => {
       showToast({
         title: language.t("common.requestFailed"),
         description: err instanceof Error ? err.message : undefined,
       })
-    }
+    })
   }
 
   createEffect(() => props.onVisibleChange(visible()))

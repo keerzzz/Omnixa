@@ -583,6 +583,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`
         CREATE TABLE \`session_external_execution\` (
           \`execution_id\` text PRIMARY KEY,
+          \`input_enqueued_seq\` integer,
           \`session_id\` text NOT NULL,
           \`binding_id\` text,
           \`generation\` integer,
@@ -662,6 +663,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`operation_ref\` text,
           \`joined_event_id\` text NOT NULL,
           \`joined_event_seq\` integer NOT NULL,
+          \`enqueued_seq\` integer,
           \`status\` text NOT NULL,
           \`assistant_message_id\` text,
           \`terminal_event_id\` text,

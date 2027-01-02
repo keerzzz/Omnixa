@@ -132,6 +132,9 @@ export function useExtensionHost() {
   return host
 }
 
+// Method signatures belong to each token. The host only wraps event subscriptions.
+type HostIpcClient = Pick<IpcClient<IpcSpec>, "state" | "on">
+
 type HostInput = {
   definitions: readonly Definition[]
   disabled: Accessor<ReadonlySet<string> | undefined>
@@ -143,7 +146,7 @@ type HostInput = {
    */
   whenMounted: (run: () => void) => () => void
   /** The renderer client of an Ipc while it is available; omitted where there is no main process. */
-  ipc?: (token: Ipc) => IpcClient<IpcSpec> | undefined
+  ipc?: (token: Ipc) => HostIpcClient | undefined
   /** How many times an Ipc became available. Reactive. */
   generation?: (token: Ipc) => number
   /** An extension's main entry failed. Reactive. */
@@ -553,7 +556,7 @@ function createHost(input: HostInput) {
       return cleanup
     }
 
-    const clients = new Map<string, { client: IpcClient<IpcSpec>; live: Live<unknown> }>()
+    const clients = new Map<string, { client: HostIpcClient; live: Live<unknown> }>()
 
     // One accessor per token, and one Live object per transition, so readers re-run only when the provider changes.
     const ipcLive = (token: Ipc | IpcRef): Live<unknown> => {
