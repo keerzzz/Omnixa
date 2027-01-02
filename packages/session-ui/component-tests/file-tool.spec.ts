@@ -55,6 +55,27 @@ for (const tool of ["edit", "write"]) {
   })
 }
 
+story("a failed highlighting worker leaves the edit readable without an unhandled error", async ({ mount, page }) => {
+  const root = await mount("current-session-file-changes--file-tool-fallbacks", { args: { tool: "edit" } })
+  await page.context().route(
+    (url) => url.pathname.endsWith("/@pierre/diffs/dist/worker/worker.js") && url.searchParams.has("worker_file"),
+    (route) => route.abort(),
+    { times: 1 },
+  )
+
+  const file = root.getByRole("button", { name: /example\.ts/ })
+  await Promise.all([
+    page.waitForEvent("console", (message) => message.text().startsWith("Worker error:")),
+    file.click(),
+  ])
+  const diff = root.locator('[data-component="file"]')
+  await expect(diff).toContainText("before")
+  await expect(diff).toContainText("after")
+  await root.getByRole("button", { name: "Complete file tool" }).click()
+  await expect(root.getByText("Example diagnostic")).toBeVisible()
+  expect(await page.pageErrors()).toEqual([])
+})
+
 story("empty writes still show a file row", async ({ mount, page }) => {
   const warnings: string[] = []
   page.on("console", (message) => {

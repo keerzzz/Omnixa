@@ -9,7 +9,7 @@ function workerFactory(): Worker {
 }
 
 function createPool(lineDiffType: "none" | "word-line") {
-  const pool = new WorkerPoolManager(
+  return new WorkerPoolManager(
     {
       workerFactory,
       // poolSize defaults to 8. More workers = more parallelism but
@@ -28,10 +28,6 @@ function createPool(lineDiffType: "none" | "word-line") {
       preferredHighlighter: "shiki-wasm",
     },
   )
-
-  void pool.initialize()
-
-  return pool
 }
 
 let plain: WorkerPoolManager | undefined
