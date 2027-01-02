@@ -1,5 +1,6 @@
 import { createMemo, createSignal, createUniqueId, on, onCleanup, For, Show, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
+import { Dynamic } from "solid-js/web"
 import { checksum } from "@omnixa/util/encode"
 import { Icon } from "@omnixa/ui/icon"
 import { Button } from "@omnixa/ui/button"
@@ -9,7 +10,7 @@ import { StickyAccordionHeader } from "@omnixa/ui/sticky-accordion-header"
 import { ScrollView } from "@omnixa/ui/scroll-view"
 import { showToast } from "@omnixa/ui/toast"
 import { useI18n } from "@omnixa/ui/context/i18n"
-import { File } from "@omnixa/session-ui/file"
+import { useFileComponent } from "@omnixa/ui/context/file"
 import { Markdown } from "@omnixa/session-ui/markdown"
 import type { SessionMessageInfo, SessionInstanceToolSummary } from "@omnixa/client/promise"
 import type { InputCategoryKey } from "@omnixa/schema/session-attempt"
@@ -66,6 +67,8 @@ function Stat(props: { label: string; value: JSX.Element }) {
 }
 
 function RawMessageContent(props: { message: SessionMessageInfo; onRendered: () => void }) {
+  const fileComponent = useFileComponent()
+
   const file = createMemo(() => {
     const contents = JSON.stringify(props.message, null, 2)
 
@@ -77,7 +80,8 @@ function RawMessageContent(props: { message: SessionMessageInfo; onRendered: () 
   })
 
   return (
-    <File
+    <Dynamic
+      component={fileComponent}
       mode="text"
       file={file()}
       overflow="wrap"
